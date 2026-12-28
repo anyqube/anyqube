@@ -1,0 +1,36 @@
+# Design
+
+## What is kept and what is replaced
+
+| Part | Treatment |
+| --- | --- |
+| Private disk of the qube | Kept; always run a copy |
+| Template | Rebuilt from a script and a package list |
+| Xen vchan | Replaced by a vchan library that uses vsock |
+| Xen shared memory for window pixels | Replaced by a shared memory device |
+| `qubesd` | Replaced by a small runner |
+
+## vsock addresses
+
+The host is always CID 2. Each qube has its own CID, from 3 up to 65535.
+
+- **Host listens, qube connects** (settings, vchan port 111): the host port is
+  `(qube CID << 16) | vchan port`. Two qubes can then never share a host port.
+- **Qube listens, host connects** (qrexec 512, sound 4713 and 4714, display 6000):
+  the qube port is `65536 + vchan port`. This avoids ports below 1024, which need
+  extra privileges.
+
+Each side must check the peer's CID. The host accepts only the qube a port belongs
+to. A qube accepts only CID 2.
+
+## Test levels
+
+| Level | What | Where |
+| --- | --- | --- |
+| 1 | Build, unit tests | Every push |
+| 2 | Tiny VM on KVM | Every push |
+| 3 | A window on a virtual screen | Not written yet |
+| 4 | Full template rebuild | Not written yet, nightly |
+| 5 | GPU, webcam, real USB | By hand, on reviewed code only |
+
+Do not attach a personal PC as a CI runner to a public repository.
