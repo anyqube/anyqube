@@ -14,6 +14,7 @@ host can talk over vsock, the channel everything else will be built on.
 ## Run the tests
 
 ```
+make            # shows the list of targets (the default; it does not run tests)
 make test       # level 1: fast, no VM
 make test-vm    # level 2: boots a tiny VM, needs Linux with KVM
 ```

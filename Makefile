@@ -2,6 +2,8 @@
 CFLAGS ?= -std=c11 -O2 -g -Wall -Wextra -Werror
 B := build
 
+# help is the first target, so plain `make` shows this list instead of running
+# the tests. This is the default on purpose; run `make test` to test.
 .PHONY: help test test-vm clean
 help: ## Show this list of targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/^([a-z-]+):.*## /\1\t/'
