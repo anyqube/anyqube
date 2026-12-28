@@ -6,7 +6,7 @@ B := build
 test: $(B)/unit_hello $(B)/unix_client
 	$(B)/unit_hello
 	python3 -m unittest discover -s tests/unit -v
-	bash -n tests/vsock/run.sh scripts/setup-github.sh
+	for f in tests/vsock/run.sh scripts/*.sh; do bash -n $$f || exit 1; done
 
 test-vm: $(B)/init
 	tests/vsock/run.sh

@@ -1,0 +1,19 @@
+# Notices that the owner rejected a pull request of the agent. agent.yml does the rest.
+# This runs from the pull request's branch, so it has no permissions and no secrets.
+name: Agent rejected
+on:
+  pull_request_review:
+    types: [submitted]
+
+permissions: {}
+
+jobs:
+  rejected:
+    if: >-
+      github.event.review.state == 'changes_requested' &&
+      github.actor == github.repository_owner &&
+      github.event.pull_request.user.login == 'claude[bot]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - run: echo "Rejected. The Agent workflow continues."

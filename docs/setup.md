@@ -14,14 +14,9 @@
 4. In Settings > Actions > General, require approval for workflow runs from all
    outside contributors.
 
-## Agents
+## Agent
 
-- Give the agent its own bot account or GitHub App. GitHub does not let you approve
-  a pull request that your own account opened.
-- Give it write access to this repository only, and no admin rights.
-- Let only the maintainer start it. Issues from strangers can contain instructions.
-- Set a spending limit with your agent provider.
-- Hand it one file from `issues/` at a time, starting with 01.
+See [agent.md](agent.md). Only you can start it, with a label or by requesting changes.
 
 `main` needs one approval from the code owner. As the administrator you can bypass
 that on your own pull requests, because you cannot approve them yourself.
