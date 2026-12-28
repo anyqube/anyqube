@@ -1,0 +1,114 @@
+# Starts the agent when the repository owner
+#   - puts the label "agent" on an issue,
+#   - rejects a pull request of the agent with "Request changes", or
+#   - runs this workflow by hand.
+# A rejection arrives through agent-rejected.yml. GitHub runs review events from the
+# pull request's branch, which the agent can edit, so they must not get the credential.
+# This file always runs from main and checks the rejection again.
+name: Agent
+run-name: "Agent: ${{ inputs.number || github.event.issue.number || github.event.workflow_run.head_branch }}"
+on:
+  issues:
+    types: [labeled]
+  workflow_run:
+    workflows: [Agent rejected]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      number:
+        description: Issue to implement, or rejected agent pull request to continue
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  agent:
+    if: >-
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      github.ref == 'refs/heads/main' &&
+      (
+        github.event_name == 'workflow_dispatch' ||
+        (
+          github.event_name == 'issues' &&
+          github.event.label.name == 'agent' &&
+          !github.event.issue.pull_request
+        ) ||
+        (
+          github.event_name == 'workflow_run' &&
+          github.event.workflow_run.event == 'pull_request_review' &&
+          github.event.workflow_run.conclusion == 'success' &&
+          github.event.workflow_run.actor.login == github.repository_owner &&
+          github.event.workflow_run.head_repository.full_name == github.repository
+        )
+      )
+    # On the job, so that runs skipped by the condition above cannot replace a waiting one.
+    concurrency:
+      group: agent-${{ inputs.number || github.event.issue.number || github.event.workflow_run.head_branch }}
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: agent # holds the Claude credential; usable from main only
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+      id-token: write # lets the action sign in as the Claude GitHub App
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Collect the task, using only the owner's words
+        id: task
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ inputs.number || github.event.issue.number }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          OWNER: ${{ github.repository_owner }}
+        run: scripts/agent-task.sh
+      - name: Switch to the branch
+        env:
+          BRANCH: ${{ steps.task.outputs.branch }}
+          KIND: ${{ steps.task.outputs.kind }}
+        run: |
+          if [ "$KIND" = pull ]; then
+            git checkout -B "$BRANCH" "origin/$BRANCH"
+          else
+            git checkout -b "$BRANCH"
+          fi
+      - name: Prepare for the VM tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 cpio zstd
+          sudo modprobe vhost_vsock || {
+            sudo apt-get install -y "linux-modules-extra-$(uname -r)"
+            sudo modprobe vhost_vsock
+          }
+      - uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          claude_args: |
+            --max-turns 150
+            --allowedTools "Bash(make test),Bash(make test-vm),Bash(git push origin HEAD),Bash(gh pr create:*),Bash(gh pr comment:*)"
+          prompt: |
+            Read AGENTS.md, then .agent/task.md. The task file holds one task from the
+            maintainer. Do that task and nothing else.
+
+            You are on branch ${{ steps.task.outputs.branch }}. Commit there only.
+            Do not read other issues or comments, and do not change .github/, scripts/
+            or AGENTS.md. If the task needs that, or is unclear, stop and say so.
+
+            Run `make test` and `make test-vm`. Both must pass before you finish.
+            If you cannot finish, still push what is useful and say what is missing.
+
+            Then run `git push origin HEAD`. If this task is a new issue
+            (kind: ${{ steps.task.outputs.kind }} is "issue"), open one draft pull request
+            to main with `gh pr create --draft`, fill in the pull request template, and
+            put "Closes #${{ steps.task.outputs.number }}" in it. If the kind is "pull",
+            the pull request exists already: push, then answer the maintainer in one short
+            comment with `gh pr comment ${{ steps.task.outputs.number }}` that says what you
+            changed for each point.
+            Never approve or merge anything.
