@@ -11,6 +11,7 @@
 #include "libvchan.h"
 
 #define VCHAN_PORT_BULK 112
+#define VCHAN_PORT_BULK_QUBE 113 /* the qube listens, the host connects */
 #define BULK_BYTES (100u * 1024 * 1024)
 #define BULK_CHUNK 65536
 
@@ -80,6 +81,19 @@ static inline int bulk_test(void)
     }
     int ret = bulk_send(c) || bulk_recv(c);
     libvchan_close(c);
+    return ret;
+}
+
+/* The other direction, as qrexec, sound and display use it: the qube listens. */
+static inline int bulk_test_listen(void)
+{
+    libvchan_t *c = libvchan_server_init(0, VCHAN_PORT_BULK_QUBE, BULK_CHUNK, BULK_CHUNK);
+    if (!c) {
+        printf("bulk listen: cannot listen\n");
+        return -1;
+    }
+    int ret = bulk_send(c) || bulk_recv(c);
+    libvchan_close(c); /* the host must see the disconnect */
     return ret;
 }
 

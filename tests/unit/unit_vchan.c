@@ -336,6 +336,25 @@ static void test_peer_disappears(void)
     libvchan_close(host); /* must return */
 }
 
+/* The peer sends part of what a blocking recv wants, then leaves. The recv
+ * fails, but the bytes that arrived must stay readable. */
+static void test_data_survives_failed_recv(void)
+{
+    libvchan_t *host, *qube;
+    char buf[16];
+
+    pair_host_listens(&host, &qube, 4096);
+    CHECK(libvchan_send(qube, "12345", 5) == 5);
+    pthread_t t;
+    pthread_create(&t, NULL, closer, qube); /* leaves after 200 ms */
+    CHECK(libvchan_recv(host, buf, 10) == -1);
+    pthread_join(t, NULL);
+    CHECK(libvchan_data_ready(host) == 5);
+    CHECK(libvchan_recv(host, buf, 5) == 5 && !memcmp(buf, "12345", 5));
+    CHECK(libvchan_recv(host, buf, 1) == -1);
+    libvchan_close(host);
+}
+
 static void test_wrong_cid_is_refused(void)
 {
     char b;
@@ -555,6 +574,7 @@ int main(void)
     test_full_buffers();
     test_blocking_transfer_bigger_than_ring();
     test_peer_disappears();
+    test_data_survives_failed_recv();
     test_wrong_cid_is_refused();
     test_close_while_waiting();
     test_receive_after_write_error();

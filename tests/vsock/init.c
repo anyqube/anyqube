@@ -82,7 +82,7 @@ int main(void)
     load_modules();
     int bad = greet_host();
     if (!bad)
-        bad = bulk_test();
+        bad = bulk_test() || bulk_test_listen();
     printf("ANYQUBE-GUEST %s\n", bad ? "FAIL" : "PASS");
     sync();
     reboot(RB_AUTOBOOT); /* QEMU runs with -no-reboot, so this ends the VM */
