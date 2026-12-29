@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The template's fstab expects swap here.
+SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", ATTR{serial}=="anyqube-swap", SYMLINK+="xvdc1"

@@ -1,0 +1,13 @@
+ANYQUBE-STATE degraded
+ANYQUBE-TARGET multi-user.target active
+ANYQUBE-TARGET emergency.target inactive
+ANYQUBE-TARGET rescue.target inactive
+ANYQUBE-FAILED qubes-db.service
+ANYQUBE-FAILED qubes-gui-agent.service
+ANYQUBE-FAILED qubes-qrexec-agent.service
+ANYQUBE-FAILED qubes-sync-time.service
+ANYQUBE-SWAP 1024M
+ANYQUBE-RNG virtio_rng.0
+ANYQUBE-SELINUX Permissive
+ANYQUBE-ETC changed
+ANYQUBE-BOOT END
