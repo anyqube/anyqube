@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* The only program in the test VM: load drivers, greet the host, power off. */
+/* The only program in the test VM: load drivers, greet the host, move 100 MiB
+ * each way over a vchan, power off. */
 #define _GNU_SOURCE
 #include <fcntl.h>
 #include <linux/vm_sockets.h>
@@ -10,6 +11,7 @@
 #include <sys/stat.h>
 #include <sys/syscall.h>
 
+#include "bulk.h"
 #include "hello.h"
 
 static void load_modules(void)
@@ -78,7 +80,10 @@ int main(void)
     if (mount("devtmpfs", "/dev", "devtmpfs", 0, NULL))
         printf("devtmpfs: %s\n", strerror(errno));
     load_modules();
-    printf("ANYQUBE-GUEST %s\n", greet_host() ? "FAIL" : "PASS");
+    int bad = greet_host();
+    if (!bad)
+        bad = bulk_test();
+    printf("ANYQUBE-GUEST %s\n", bad ? "FAIL" : "PASS");
     sync();
     reboot(RB_AUTOBOOT); /* QEMU runs with -no-reboot, so this ends the VM */
     for (;;)
