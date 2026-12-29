@@ -6,13 +6,13 @@ B := build
 VCHAN_SRC := $(addprefix vchan-vsock/,init.c io.c ring.c socket.c)
 VCHAN_HDR := $(wildcard vchan-vsock/*.h)
 
-test: $(B)/unit_hello $(B)/unix_client $(B)/unit_vchan
+test: $(B)/unit_hello $(B)/unix_client $(B)/unit_vchan $(B)/vchan_host
 	$(B)/unit_hello
 	$(B)/unit_vchan
 	python3 -m unittest discover -s tests/unit -v
 	for f in tests/vsock/run.sh scripts/*.sh; do bash -n $$f || exit 1; done
 
-test-vm: $(B)/init
+test-vm: $(B)/init $(B)/vchan_host
 	tests/vsock/run.sh
 
 $(B):
@@ -25,5 +25,7 @@ $(B)/unit_vchan: tests/unit/unit_vchan.c $(VCHAN_SRC) $(VCHAN_HDR) | $(B)
 	$(CC) $(CFLAGS) -pthread -Ivchan-vsock tests/unit/unit_vchan.c $(VCHAN_SRC) -o $@
 $(B)/init: tests/vsock/init.c tests/vsock/hello.h tests/vsock/bulk.h $(VCHAN_SRC) $(VCHAN_HDR) | $(B)
 	$(CC) $(CFLAGS) -static -pthread -Itests/vsock -Ivchan-vsock tests/vsock/init.c $(VCHAN_SRC) -o $@
+$(B)/vchan_host: tests/vsock/vchan_host.c tests/vsock/bulk.h $(VCHAN_SRC) $(VCHAN_HDR) | $(B)
+	$(CC) $(CFLAGS) -pthread -Itests/vsock -Ivchan-vsock tests/vsock/vchan_host.c $(VCHAN_SRC) -o $@
 clean:
 	rm -rf $(B)

@@ -14,6 +14,9 @@ for dev in /dev/kvm /dev/vhost-vsock; do
     [ -e "$dev" ] || { echo "missing $dev" >&2; exit 2; }
 done
 
+# Lets the host connect to itself, for the wrong-CID check.
+"${as_root[@]}" modprobe vsock_loopback
+
 rm -rf "$root"
 mkdir -p "$root/modules"
 cp build/init "$root/init"
@@ -39,9 +42,13 @@ done
 
 python3 tests/vsock/host.py "$cid" > build/host.log 2>&1 &
 host=$!
-trap 'kill "$host" 2>/dev/null || true' EXIT
-for _ in $(seq 50); do grep -q listening build/host.log && break; sleep 0.1; done
-grep -q listening build/host.log || { cat build/host.log >&2; exit 1; }
+build/vchan_host "$cid" > build/vchan_host.log 2>&1 &
+vchan_host=$!
+trap 'kill "$host" "$vchan_host" 2>/dev/null || true' EXIT
+for log in build/host.log build/vchan_host.log; do
+    for _ in $(seq 100); do grep -q listening "$log" && break; sleep 0.1; done
+    grep -q listening "$log" || { cat "$log" >&2; exit 1; }
+done
 
 "${as_root[@]}" timeout 60 qemu-system-x86_64 \
     -machine q35,accel=kvm -cpu host -m 512 -smp 1 \
@@ -50,10 +57,10 @@ grep -q listening build/host.log || { cat build/host.log >&2; exit 1; }
     -kernel build/vmlinuz -initrd build/initramfs.cpio \
     -append "console=ttyS0 panic=-1 quiet" < /dev/null 2>&1 | tee build/guest.log
 
-if grep -q "ANYQUBE-GUEST PASS" build/guest.log && wait "$host"; then
+if grep -q "ANYQUBE-GUEST PASS" build/guest.log && wait "$host" && wait "$vchan_host"; then
     echo "PASS: the VM and the host exchanged messages over vsock"
 else
-    cat build/host.log >&2
+    cat build/host.log build/vchan_host.log >&2
     echo "FAIL" >&2
     exit 1
 fi

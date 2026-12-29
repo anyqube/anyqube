@@ -80,8 +80,11 @@ static int do_read(libvchan_t *ctrl, void *data, size_t size, int all) {
     if (!ctrl->blocking && all && ring_filled(&ctrl->read_ring) < size) {
         int state = ctrl->state;
         pthread_mutex_unlock(&ctrl->mutex);
-        errno = state == VCHAN_DISCONNECTED ? EPIPE : EAGAIN;
-        return -1;
+        if (state == VCHAN_DISCONNECTED) {
+            errno = EPIPE;
+            return -1;
+        }
+        return 0;
     }
 
     for (;;) {
@@ -92,7 +95,7 @@ static int do_read(libvchan_t *ctrl, void *data, size_t size, int all) {
             memcpy((uint8_t *)data + done, ring_head(&ctrl->read_ring), n);
             ring_advance_head(&ctrl->read_ring, n);
             done += n;
-            libvchan__drain_pipe(ctrl->socket_event_pipe[0]);
+            libvchan__clear_events(ctrl);
             kick_thread(ctrl);
         }
         if (done == size || (done > 0 && !all))
@@ -130,18 +133,18 @@ static int do_write(libvchan_t *ctrl, const void *data, size_t size, int all) {
         size = INT_MAX; /* the return value is an int */
 
     pthread_mutex_lock(&ctrl->mutex);
-    if (ctrl->state == VCHAN_DISCONNECTED) {
-        pthread_mutex_unlock(&ctrl->mutex);
-        errno = EPIPE;
-        return -1;
-    }
-    if (!ctrl->blocking && all && ring_available(&ctrl->write_ring) < size) {
-        pthread_mutex_unlock(&ctrl->mutex);
-        errno = EAGAIN;
-        return -1;
-    }
-
     for (;;) {
+        /* Checked before queueing: after a failed send the ring is empty. */
+        if (ctrl->state == VCHAN_DISCONNECTED || ctrl->write_closed) {
+            pthread_mutex_unlock(&ctrl->mutex);
+            errno = EPIPE;
+            return -1;
+        }
+        if (!ctrl->blocking && all && ring_available(&ctrl->write_ring) < size - done) {
+            pthread_mutex_unlock(&ctrl->mutex);
+            return 0;
+        }
+
         size_t n = ring_available(&ctrl->write_ring);
         if (n > size - done)
             n = size - done;
@@ -157,11 +160,6 @@ static int do_write(libvchan_t *ctrl, const void *data, size_t size, int all) {
             /* only write gets here: no room right now */
             pthread_mutex_unlock(&ctrl->mutex);
             return (int)done;
-        }
-        if (ctrl->state == VCHAN_DISCONNECTED) {
-            pthread_mutex_unlock(&ctrl->mutex);
-            errno = EPIPE;
-            return -1;
         }
         pthread_mutex_unlock(&ctrl->mutex);
         if (libvchan_wait(ctrl) < 0)
@@ -184,8 +182,20 @@ int libvchan_wait(libvchan_t *ctrl) {
         }
     }
 
-    libvchan__drain_pipe(ctrl->socket_event_pipe[0]);
+    pthread_mutex_lock(&ctrl->mutex);
+    libvchan__clear_events(ctrl);
+    pthread_mutex_unlock(&ctrl->mutex);
     return 0;
+}
+
+void libvchan__clear_events(libvchan_t *ctrl) {
+    libvchan__drain_pipe(ctrl->socket_event_pipe[0]);
+    /* Nothing else will happen after a disconnect, so stay readable. */
+    uint8_t byte = 0;
+    if (ctrl->state == VCHAN_DISCONNECTED &&
+        write(ctrl->socket_event_pipe[1], &byte, 1) != 1 &&
+        errno != EAGAIN && errno != EWOULDBLOCK)
+        perror("write");
 }
 
 int libvchan__drain_pipe(int fd) {

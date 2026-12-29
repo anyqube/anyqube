@@ -65,14 +65,27 @@ struct libvchan {
     struct ring read_ring;
     struct ring write_ring;
 
-    // used for cleanup after libvchan_client_init_async()
+    // Sending failed; the peer may still have data for us
+    int write_closed;
+
+    // Client connection: where to, and 0 pending, 1 connected, -1 failed
+    uint32_t connect_cid;
+    uint32_t connect_port;
+    int connect_result;
+
+    // Pipe behind libvchan_client_init_async(): the user's end and the thread's
     int connect_watch_fd;
+    int connect_notify_fd;
 };
 
 void *libvchan__server(void *arg);
 void *libvchan__client(void *arg);
+void *libvchan__connector(void *arg);
+/* Clears libvchan_fd_for_select(), unless disconnected. Call with the mutex held. */
+void libvchan__clear_events(libvchan_t *ctrl);
 int libvchan__drain_pipe(int fd);
-int libvchan__connect(uint32_t cid, uint32_t port);
+/* Retries until connected, or until libvchan_close() asks the thread to stop. */
+int libvchan__connect(libvchan_t *ctrl);
 
 /* The system calls behind the vchan. The real one uses AF_VSOCK; the unit tests
  * replace it with local sockets. */

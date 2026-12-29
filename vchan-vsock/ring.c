@@ -62,7 +62,6 @@ int ring_init(struct ring *ring, size_t min_size) {
         perror("mmap");
         ring->data = NULL;
         goto fail_fd;
-        goto fail_mmap;
     }
 
     if (mmap(ring->data, ring->size,

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* The qube's half of the bulk test: 100 MiB each way over a vchan, with a CRC-32
- * after each direction. tests/vsock/host.py is the other half. */
+ * after each direction. tests/vsock/vchan_host.c is the other half. */
 #ifndef ANYQUBE_BULK_H
 #define ANYQUBE_BULK_H
 

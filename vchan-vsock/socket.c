@@ -39,10 +39,14 @@
 #include "libvchan_private.h"
 
 #define CONNECT_DELAY_MS 100
+/* How long libvchan_close() tries to send what is still queued. */
+#define FLUSH_TIMEOUT_MS 5000
 
 static void run_server(libvchan_t *ctrl);
 static void comm_loop(libvchan_t *ctrl, int socket_fd);
 static void change_state(libvchan_t *ctrl, int state);
+static void notify_user(libvchan_t *ctrl);
+static int is_shutdown(libvchan_t *ctrl);
 
 /* ---- the vsock transport ---- */
 
@@ -169,13 +173,37 @@ void *libvchan__client(void *arg) {
     return NULL;
 }
 
-int libvchan__connect(uint32_t cid, uint32_t port) {
+void *libvchan__connector(void *arg) {
+    if (block_signals())
+        return NULL;
+
+    libvchan_t *ctrl = arg;
+    int fd = libvchan__connect(ctrl);
+
+    pthread_mutex_lock(&ctrl->mutex);
+    ctrl->socket_fd = fd;
+    ctrl->state = fd < 0 ? VCHAN_DISCONNECTED : VCHAN_CONNECTED;
+    ctrl->connect_result = fd < 0 ? -1 : 1;
+    uint8_t byte = 0;
+    if (write(ctrl->connect_notify_fd, &byte, 1) != 1)
+        perror("write watch pipe");
+    notify_user(ctrl);
+    pthread_mutex_unlock(&ctrl->mutex);
+
+    if (fd >= 0) {
+        comm_loop(ctrl, fd);
+        change_state(ctrl, VCHAN_DISCONNECTED);
+    }
+    return NULL;
+}
+
+int libvchan__connect(libvchan_t *ctrl) {
     struct timespec ts;
     ts.tv_sec = 0;
     ts.tv_nsec = CONNECT_DELAY_MS * 1000 * 1000;
 
-    for (;;) {
-        int fd = transport->connect(cid, port);
+    while (!is_shutdown(ctrl)) {
+        int fd = transport->connect(ctrl->connect_cid, ctrl->connect_port);
         if (fd >= 0) {
             if (fcntl(fd, F_SETFL, O_NONBLOCK)) {
                 perror("fcntl socket");
@@ -184,14 +212,22 @@ int libvchan__connect(uint32_t cid, uint32_t port) {
             }
             return fd;
         }
-        /* The server may not be listening yet: wait and try again. */
+        /* The server may not be listening, or the qube not running, yet. */
         if (errno != ECONNRESET && errno != ECONNREFUSED && errno != ENOENT &&
-            errno != ETIMEDOUT && errno != EINTR) {
+            errno != ETIMEDOUT && errno != EINTR && errno != ENODEV) {
             perror("connect");
             return -1;
         }
         nanosleep(&ts, NULL);
     }
+    errno = ECANCELED;
+    return -1;
+}
+
+static long long now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1000LL + ts.tv_nsec / 1000000;
 }
 
 static int is_shutdown(libvchan_t *ctrl) {
@@ -270,6 +306,7 @@ static void comm_loop(libvchan_t *ctrl, int socket_fd) {
     fds[1].events = POLLIN;
     int done = 0;
     int shutdown = 0;
+    long long deadline = 0; /* set once libvchan_close() is waiting */
     while (!done) {
         pthread_mutex_lock(&ctrl->mutex);
         fds[0].events = 0;
@@ -277,14 +314,24 @@ static void comm_loop(libvchan_t *ctrl, int socket_fd) {
             fds[0].events |= POLLIN;
         if (ring_filled(&ctrl->write_ring) > 0)
             fds[0].events |= POLLOUT;
+        if (ctrl->shutdown && !deadline)
+            deadline = now_ms() + FLUSH_TIMEOUT_MS;
         pthread_mutex_unlock(&ctrl->mutex);
+
+        int timeout = -1;
+        if (deadline) {
+            long long left = deadline - now_ms();
+            if (left <= 0)
+                break; /* the peer is not reading: drop the rest */
+            timeout = (int)left;
+        }
 
         /* With no events wanted, poll would still report POLLHUP over and
          * over; ignore the socket until the user makes room. */
         int saved_fd = fds[0].fd;
         if (!fds[0].events)
             fds[0].fd = -1;
-        int ret = poll(fds, 2, -1);
+        int ret = poll(fds, 2, timeout);
         fds[0].fd = saved_fd;
         if (ret < 0 && errno != EINTR) {
             perror("poll comm_loop");
@@ -331,8 +378,13 @@ static void comm_loop(libvchan_t *ctrl, int socket_fd) {
                 if (count < 0) {
                     count = 0;
                     if (errno != EAGAIN && errno != EWOULDBLOCK &&
-                        errno != EINTR)
-                        done = 1; /* EPIPE, reset, ...: peer is gone */
+                        errno != EINTR) {
+                        /* Nothing more can be sent. Drop what is queued, but
+                         * keep reading until end of file. */
+                        ctrl->write_closed = 1;
+                        count = size;
+                        notify = 1;
+                    }
                 } else if (count > 0)
                     notify = 1;
                 ring_advance_head(&ctrl->write_ring, count);

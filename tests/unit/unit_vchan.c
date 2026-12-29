@@ -4,6 +4,7 @@
  * library's own. */
 #define _GNU_SOURCE
 #include <errno.h>
+#include <poll.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
@@ -11,6 +12,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "libvchan.h"
@@ -26,6 +28,7 @@ static char dir[] = "/tmp/unit_vchan.XXXXXX";
 static uint32_t fake_local = QUBE;
 static uint32_t fake_peer = QUBE;
 static uint32_t last_listen_port, last_connect_cid, last_connect_port;
+static int connect_error; /* when set, every connect fails with it */
 
 static void path_for(uint32_t port, struct sockaddr_un *a)
 {
@@ -64,6 +67,11 @@ static int t_connect(uint32_t cid, uint32_t port)
     path_for(port, &a);
     last_connect_cid = cid;
     last_connect_port = port;
+    if (connect_error) {
+        close(fd);
+        errno = connect_error;
+        return -1;
+    }
     if (connect(fd, (struct sockaddr *)&a, sizeof(a))) {
         int e = errno;
         close(fd);
@@ -210,7 +218,7 @@ static void test_full_buffers(void)
     CHECK(n == 0);
     CHECK(total > 0 && total < (int)sizeof(big) * 4);
     CHECK(libvchan_buffer_space(qube) == 0);
-    CHECK(libvchan_send(qube, "z", 1) == -1 && errno == EAGAIN);
+    CHECK(libvchan_send(qube, "z", 1) == 0); /* would have to wait */
     CHECK(libvchan_write(qube, "z", 1) == 0);
 
     /* Reading on the host makes room again. */
@@ -229,7 +237,8 @@ static void test_full_buffers(void)
 
     /* Non-blocking read with nothing to read, and recv of more than is there. */
     libvchan_set_blocking(host, false);
-    CHECK(libvchan_recv(host, got, 2) == -1 && errno == EAGAIN);
+    CHECK(libvchan_recv(host, got, 2) == 0);
+    CHECK(libvchan_send(host, big, sizeof(big)) == 0); /* more than the ring */
     for (int i = 0; i < 500 && libvchan_data_ready(host) == 0; i++)
         usleep(1000);
     CHECK(libvchan_read(host, got, 10) == 1 && got[0] == 'z');
@@ -391,6 +400,133 @@ static void test_close_while_waiting(void)
     libvchan_close(NULL);
 }
 
+/* The peer sends and leaves while we still have something to say. */
+static void test_receive_after_write_error(void)
+{
+    libvchan_t *host, *qube;
+    static char data[60000], got[60000];
+
+    for (size_t i = 0; i < sizeof(data); i++)
+        data[i] = (char)(i % 251);
+    pair_host_listens(&host, &qube, 4096);
+    CHECK(libvchan_send(qube, data, sizeof(data)) == sizeof(data));
+    libvchan_close(qube);
+    usleep(100000);
+    CHECK(libvchan_write(host, "x", 1) == 1); /* queued; sending it fails */
+    usleep(100000);
+    CHECK(libvchan_recv(host, got, sizeof(got)) == sizeof(got));
+    CHECK(!memcmp(data, got, sizeof(got)));
+    wait_state(host, VCHAN_DISCONNECTED);
+    CHECK(libvchan_write(host, "x", 1) == -1);
+    libvchan_close(host);
+}
+
+/* The peer stays connected but never reads. */
+static void test_close_is_bounded(void)
+{
+    libvchan_t *host, *qube;
+    static char big[1 << 20];
+
+    pair_host_listens(&host, &qube, 4096);
+    libvchan_set_blocking(host, false);
+    while (libvchan_write(host, big, sizeof(big)) > 0)
+        usleep(1000);
+    time_t start = time(NULL);
+    alarm(30);
+    libvchan_close(host);
+    alarm(120);
+    CHECK(time(NULL) - start <= 10);
+    libvchan_close(qube);
+}
+
+static int readable(int fd, int timeout_ms)
+{
+    struct pollfd p = { .fd = fd, .events = POLLIN };
+    return poll(&p, 1, timeout_ms) == 1;
+}
+
+static void test_fd_stays_readable_after_disconnect(void)
+{
+    libvchan_t *host, *qube;
+    char buf[4];
+
+    pair_host_listens(&host, &qube, 4096);
+    CHECK(libvchan_send(qube, "data", 4) == 4);
+    libvchan_close(qube);
+    wait_state(host, VCHAN_DISCONNECTED);
+    CHECK(libvchan_recv(host, buf, 4) == 4);
+    CHECK(readable(libvchan_fd_for_select(host), 1000));
+    CHECK(libvchan_wait(host) == 0);
+    CHECK(readable(libvchan_fd_for_select(host), 1000));
+    libvchan_close(host);
+}
+
+static void test_async_connect(void)
+{
+    EVTCHN watch = -1;
+    char b[2];
+
+    /* Nobody is listening yet: the call returns and the watch stays quiet. */
+    fake_local = QUBE;
+    fake_peer = QUBE;
+    alarm(30);
+    libvchan_t *qube = libvchan_client_init_async(0, PORT + 1, &watch);
+    CHECK(qube);
+    CHECK(!readable(watch, 300));
+    CHECK(libvchan_client_init_async_finish(qube, true) == 1);
+
+    fake_local = 2;
+    libvchan_t *host = libvchan_server_init(QUBE, PORT + 1, 4096, 4096);
+    CHECK(host);
+    CHECK(readable(watch, 5000));
+    CHECK(libvchan_client_init_async_finish(qube, true) == 0);
+    CHECK(libvchan_send(qube, "ok", 2) == 2);
+    CHECK(libvchan_recv(host, b, 2) == 2);
+    libvchan_close(qube);
+    libvchan_close(host);
+
+    /* Closing cancels a connection that is still being tried. */
+    fake_local = QUBE;
+    qube = libvchan_client_init_async(0, PORT + 2, &watch);
+    CHECK(qube);
+    usleep(200000);
+    libvchan_close(qube);
+
+    /* A connection that cannot succeed is reported. */
+    connect_error = EACCES;
+    qube = libvchan_client_init_async(0, PORT + 2, &watch);
+    CHECK(qube);
+    CHECK(readable(watch, 5000));
+    CHECK(libvchan_client_init_async_finish(qube, true) == -1);
+    libvchan_close(qube);
+    connect_error = 0;
+    alarm(120);
+}
+
+/* Connecting to a qube that is not running yet fails with ENODEV. */
+static void test_client_waits_for_qube(void)
+{
+    EVTCHN watch = -1;
+
+    fake_local = QUBE;
+    fake_peer = 2;
+    libvchan_t *qube = libvchan_server_init(0, 513, 4096, 4096);
+    CHECK(qube);
+    connect_error = ENODEV;
+    fake_local = 2;
+    alarm(30);
+    libvchan_t *host = libvchan_client_init_async(QUBE, 513, &watch);
+    CHECK(host);
+    CHECK(!readable(watch, 300));
+    connect_error = 0; /* the qube has booted */
+    CHECK(readable(watch, 5000));
+    CHECK(libvchan_client_init_async_finish(host, true) == 0);
+    wait_state(qube, VCHAN_CONNECTED);
+    libvchan_close(host);
+    libvchan_close(qube);
+    alarm(120);
+}
+
 static void test_address_scheme(void)
 {
     CHECK(libvchan__host_port(3, 111) == 196719);
@@ -421,6 +557,11 @@ int main(void)
     test_peer_disappears();
     test_wrong_cid_is_refused();
     test_close_while_waiting();
+    test_receive_after_write_error();
+    test_close_is_bounded();
+    test_fd_stays_readable_after_disconnect();
+    test_async_connect();
+    test_client_waits_for_qube();
 
     char cmd[64];
     snprintf(cmd, sizeof(cmd), "rm -rf %s", dir);

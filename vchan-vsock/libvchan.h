@@ -47,13 +47,13 @@ typedef struct libvchan libvchan_t;
 libvchan_t *libvchan_server_init(int domain, int port, size_t read_min, size_t write_min);
 
 libvchan_t *libvchan_client_init(int domain, int port);
-/* An alternative path for client connection:
+/* An alternative path for client connection, which connects in the background:
  * 1. Call libvchan_client_init_async().
  * 2. Wait for watch_fd to become readable.
  * 3. When readable, call libvchan_client_init_async_finish().
  *
- * Repeat steps 2-3 until libvchan_client_init_async_finish returns 0. Abort on
- * negative values (error).
+ * Repeat steps 2-3 until libvchan_client_init_async_finish returns 0. It returns
+ * 1 while the connection is still being tried. Abort on negative values (error).
  * If connection attempt failed or should be aborted, call libvchan_close() to
  * clean up.
  */
@@ -73,8 +73,9 @@ int libvchan_data_ready(libvchan_t *ctrl);
 int libvchan_buffer_space(libvchan_t *ctrl);
 /* Must be called only after successful libvchan_*_init(). In blocking mode
  * (the default) read, recv, write and send wait. In non-blocking mode read and
- * write return what is possible now (0 if nothing), and recv and send return -1
- * with errno EAGAIN unless all of the data can be moved at once.
+ * write return what is possible now (0 if nothing), and recv and send return 0
+ * unless all of the data can be moved at once, as in libxenvchan. All four
+ * return -1 when the vchan is disconnected and they can do nothing.
  */
 void libvchan_set_blocking(libvchan_t *ctrl, bool blocking);
 

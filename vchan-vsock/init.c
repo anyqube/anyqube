@@ -86,6 +86,7 @@ static libvchan_t *init(size_t read_min, size_t write_min) {
     ctrl->socket_fd = -1;
     ctrl->blocking = 1;
     ctrl->connect_watch_fd = -1;
+    ctrl->connect_notify_fd = -1;
     ctrl->user_event_pipe[0] = ctrl->user_event_pipe[1] = -1;
     ctrl->socket_event_pipe[0] = ctrl->socket_event_pipe[1] = -1;
 
@@ -141,7 +142,15 @@ libvchan_t *libvchan_server_init(int domain, int port, size_t read_min, size_t w
     return ctrl;
 }
 
-libvchan_t *libvchan_client_init(int domain, int port) {
+static void close_fd(int *fd) {
+    if (*fd >= 0) {
+        close(*fd);
+        *fd = -1;
+    }
+}
+
+/* A client vchan that knows where to connect, with no thread yet. */
+static libvchan_t *client_new(int domain, int port) {
     uint32_t cid, vport, peer;
 
     if (resolve(0, domain, port, &cid, &vport, &peer))
@@ -152,31 +161,40 @@ libvchan_t *libvchan_client_init(int domain, int port) {
         return NULL;
 
     ctrl->peer_cid = peer;
-    ctrl->socket_fd = libvchan__connect(cid, vport);
+    ctrl->connect_cid = cid;
+    ctrl->connect_port = vport;
+    return ctrl;
+}
+
+static libvchan_t *start(libvchan_t *ctrl, void *(*thread)(void *)) {
+    if (pthread_create(&ctrl->thread, NULL, thread, ctrl)) {
+        perror("pthread_create");
+        libvchan_close(ctrl);
+        return NULL;
+    }
+    ctrl->thread_started = 1;
+    return ctrl;
+}
+
+libvchan_t *libvchan_client_init(int domain, int port) {
+    libvchan_t *ctrl = client_new(domain, port);
+    if (!ctrl)
+        return NULL;
+
+    ctrl->socket_fd = libvchan__connect(ctrl);
     if (ctrl->socket_fd < 0) {
         libvchan_close(ctrl);
         return NULL;
     }
 
     ctrl->state = VCHAN_CONNECTED;
-
-    if (pthread_create(&ctrl->thread, NULL, libvchan__client, ctrl)) {
-        perror("pthread_create");
-        libvchan_close(ctrl);
-        return NULL;
-    }
-    ctrl->thread_started = 1;
-
-    return ctrl;
+    ctrl->connect_result = 1;
+    return start(ctrl, libvchan__client);
 }
 
 libvchan_t *libvchan_client_init_async(int domain, int port, int *watch_fd) {
     int pipe_fds[2];
-    libvchan_t *ctrl;
-
-    /* The connection is made here, so the watch is readable at once. */
-    ctrl = libvchan_client_init(domain, port);
-
+    libvchan_t *ctrl = client_new(domain, port);
     if (!ctrl)
         return NULL;
 
@@ -184,33 +202,24 @@ libvchan_t *libvchan_client_init_async(int domain, int port, int *watch_fd) {
         libvchan_close(ctrl);
         return NULL;
     }
-
-    if (write(pipe_fds[1], "a", 1) != 1) {
-        close(pipe_fds[0]);
-        close(pipe_fds[1]);
-        libvchan_close(ctrl);
-        return NULL;
-    }
-    close(pipe_fds[1]);
     ctrl->connect_watch_fd = pipe_fds[0];
+    ctrl->connect_notify_fd = pipe_fds[1];
     *watch_fd = pipe_fds[0];
-    return ctrl;
+
+    ctrl->state = VCHAN_WAITING;
+    return start(ctrl, libvchan__connector);
 }
 
 int libvchan_client_init_async_finish(libvchan_t *ctrl, bool blocking) {
-    if (ctrl->connect_watch_fd >= 0) {
-        close(ctrl->connect_watch_fd);
-        ctrl->connect_watch_fd = -1;
-    }
+    pthread_mutex_lock(&ctrl->mutex);
+    int result = ctrl->connect_result;
+    pthread_mutex_unlock(&ctrl->mutex);
+    if (result <= 0)
+        return result ? -1 : 1;
+
+    close_fd(&ctrl->connect_watch_fd);
     libvchan_set_blocking(ctrl, blocking);
     return 0;
-}
-
-static void close_fd(int *fd) {
-    if (*fd >= 0) {
-        close(*fd);
-        *fd = -1;
-    }
 }
 
 void libvchan_close(libvchan_t *ctrl) {
@@ -232,6 +241,7 @@ void libvchan_close(libvchan_t *ctrl) {
 
     close_fd(&ctrl->socket_fd);
     close_fd(&ctrl->connect_watch_fd);
+    close_fd(&ctrl->connect_notify_fd);
     close_fd(&ctrl->user_event_pipe[0]);
     close_fd(&ctrl->user_event_pipe[1]);
     close_fd(&ctrl->socket_event_pipe[0]);
