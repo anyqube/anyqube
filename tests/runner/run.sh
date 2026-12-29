@@ -1,0 +1,49 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Builds a tiny VM with QubesDB in it and runs check.py, which starts it with the runner.
+# "make test-vm" calls this after tests/vsock/run.sh, which leaves the kernel and drivers.
+# The daemons get private /run and /var/log. See tests/qubesdb/guard.sh.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+
+own_sockets() { stat -c '%i %F %Y %n' /var/run/qubes/qubesdb* 2>/dev/null || true; }
+
+root=build/runner-initramfs
+qdb=build/qubesdb/src
+export LD_LIBRARY_PATH=$PWD/build:$PWD/$qdb/client
+
+rm -rf "$root"
+mkdir -p "$root"/{bin,dev,lib64,run/qubes,var/log/qubes}
+ln -s lib64 "$root/lib"
+ln -s ../run "$root/var/run"
+cp -r build/initramfs/modules "$root/modules"
+cp build/init build/runner_test "$root/"
+cp "$qdb/daemon/qubesdb-daemon" "$root/bin/"
+ldd "$root/runner_test" "$root/bin/qubesdb-daemon" | grep -o '/[^ ]*\.so[^ ]*' | sort -u |
+    xargs cp -Lt "$root/lib64"
+(cd "$root" && find . | cpio -o -H newc --quiet) > build/runner-initramfs.cpio
+
+as_root=(); [ "$(id -u)" = 0 ] || as_root=(sudo)
+before=$(own_sockets)
+status=0
+# /mnt: root in the inner namespace may not look into a private home directory.
+# shellcheck disable=SC2016
+"${as_root[@]}" timeout 300 unshare --mount bash -euc '
+    mount --bind "$1" /mnt
+    cd /mnt
+    exec unshare --user --map-root-user --mount --pid --fork --kill-child --mount-proc \
+        env PATH="/mnt/$2/daemon:/mnt/$2/client:$3" \
+            LD_LIBRARY_PATH="/mnt/build:/mnt/$2/client" bash -euc "
+        for dir in /run /var/log; do
+            mount -t tmpfs tmpfs \$dir
+            mkdir \$dir/qubes
+            mount -t tmpfs tmpfs \$dir/qubes
+        done
+        tests/qubesdb/guard.sh
+        exec python3 -u tests/runner/check.py"' - "$PWD" "$qdb" "$PATH" 2>&1 |
+    tee build/runner.log || status=$?
+after=$(own_sockets)
+printf 'QubesDB sockets of this computer before:\n%s\nand after:\n%s\n' \
+    "${before:-none}" "${after:-none}"
+[ "$before" = "$after" ] || { echo "FAIL: they changed" >&2; exit 1; }
+exit "$status"

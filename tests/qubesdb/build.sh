@@ -33,5 +33,5 @@ export PKG_CONFIG_PATH=$out
 # Objects do not depend on libvchan.h upstream, so always start clean.
 for part in daemon client; do
     make -C "$src/$part" clean
-    make -C "$src/$part" SYSTEMD=0
+    make -C "$src/$part" SYSTEMD="${SYSTEMD:-0}"
 done
