@@ -6,7 +6,7 @@ Let your qubes run anywhere.
 
 Anyqube aims to run app qubes from Qubes OS on an ordinary Ubuntu desktop, using
 QEMU/KVM instead of Xen. A qube keeps its private disk. The template around it is
-rebuilt from a script.
+an official Qubes template, which is never modified.
 
 **Status: early.** The only working code is a test that checks whether a VM and its
 host can talk over vsock, the channel everything else will be built on.

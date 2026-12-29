@@ -5,11 +5,22 @@
 | Part | Treatment |
 | --- | --- |
 | Private disk of the qube | Kept; always run a copy |
-| Template | Rebuilt from a script and a package list |
+| Template | An official Qubes template, pinned by checksum and signature, never modified. Our changes are copied into the temporary layer at each start |
+| Kernel | A pinned Fedora kernel and our own small initramfs, kept outside the template |
 | Xen vchan | Replaced by a vchan library that uses vsock |
 | Xen shared memory for window pixels | Replaced by a shared memory device |
 | QubesDB (settings) | Kept, unchanged where possible |
 | `qubesd` | Replaced by a small runner |
+
+## Template start
+
+Until QubesDB works in the VM (issue #4), one of our files lets the boot go on without the
+random seed from QubesDB, which Qubes makes mandatory. The host gives randomness through
+virtio-rng instead. Remove `template/files/etc/systemd/system/systemd-random-seed.service.d`
+after that.
+
+SELinux stays on. The template asks for a relabel, which would replace the normal boot, so
+the kernel option `systemd.unit=multi-user.target` selects the normal one.
 
 ## vsock addresses
 
@@ -42,7 +53,7 @@ free, a second daemon starts, and the qube moves to it when the first one stops.
 | 1 | Build, unit tests, QubesDB without a VM | Every push |
 | 2 | Tiny VM on KVM | Every push |
 | 3 | A window on a virtual screen | Not written yet |
-| 4 | Full template rebuild | Not written yet, nightly |
+| 4 | The official template, booted twice | Every push |
 | 5 | GPU, webcam, real USB | By hand, on reviewed code only |
 
 Do not attach a personal PC as a CI runner to a public repository.
