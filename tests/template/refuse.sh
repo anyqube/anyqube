@@ -1,0 +1,65 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Checks that bad packages are refused. Uses small fake packages and a throwaway key.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+tmp=$(mktemp -d)
+trap 'gpgconf --homedir "$tmp/gpg" --kill all; rm -rf "$tmp"' EXIT
+
+mkdir -m 700 "$tmp/gpg"
+gpg="gpg --homedir $tmp/gpg --batch --quiet"
+$gpg --passphrase '' --quick-generate-key 'Fake test key' rsa3072 sign never 2> /dev/null
+$gpg --armor --export > "$tmp/fake.asc"
+
+cat > "$tmp/fake.spec" <<'SPEC'
+Name: fake
+Version: 1
+Release: 1
+Summary: Fake package
+License: None
+BuildArch: noarch
+%description
+Fake package
+%files
+SPEC
+rpmbuild --quiet --define "_topdir $tmp/rpm" -bb "$tmp/fake.spec"
+cp "$tmp"/rpm/RPMS/noarch/*.rpm "$tmp/unsigned.rpm"
+cp "$tmp/unsigned.rpm" "$tmp/signed.rpm"
+rpmsign --define "_gpg_path $tmp/gpg" --define "_gpg_name Fake test key" \
+    --addsign "$tmp/signed.rpm" > /dev/null
+# The last byte belongs to the content, which the signed header protects.
+cp "$tmp/signed.rpm" "$tmp/changed.rpm"
+printf 'X' | dd of="$tmp/changed.rpm" bs=1 conv=notrunc status=none \
+    seek=$(($(stat -c %s "$tmp/changed.rpm") - 1))
+
+sum() { sha256sum "$1" | cut -d' ' -f1; }
+refused() { # WHAT PACKAGE SHA256 KEYFILE
+    if template/verify.sh "${@:2}" > "$tmp/log" 2>&1; then
+        echo "FAIL: accepted $1" >&2; exit 1
+    fi
+    echo "refused: $1"
+}
+template/verify.sh "$tmp/signed.rpm" "$(sum "$tmp/signed.rpm")" "$tmp/fake.asc" > /dev/null
+echo "accepted: good package"
+refused "wrong checksum" "$tmp/signed.rpm" "$(sum "$tmp/unsigned.rpm")" "$tmp/fake.asc"
+for key in template/keys/*.asc; do
+    refused "signed by another key than $key" \
+        "$tmp/signed.rpm" "$(sum "$tmp/signed.rpm")" "$key"
+done
+refused "no signature" "$tmp/unsigned.rpm" "$(sum "$tmp/unsigned.rpm")" "$tmp/fake.asc"
+refused "changed content" "$tmp/changed.rpm" "$(sum "$tmp/changed.rpm")" "$tmp/fake.asc"
+
+# The fetch script itself must stop and leave nothing behind.
+mkdir "$tmp/bin"
+cat > "$tmp/bin/curl" <<'CURL'
+#!/bin/bash
+while [ "$1" != --output ]; do shift; done
+echo "not the real file" > "$2"
+CURL
+chmod +x "$tmp/bin/curl"
+if PATH="$tmp/bin:$PATH" template/fetch.sh "$tmp/out/template" > "$tmp/log" 2>&1; then
+    echo "FAIL: fetch.sh accepted a wrong download" >&2; exit 1
+fi
+grep -q 'checksum did NOT match' "$tmp/log" || { cat "$tmp/log" >&2; exit 1; }
+[ -z "$(ls -A "$tmp/out")" ] || { echo "FAIL: fetch.sh left files behind" >&2; exit 1; }
+echo "refused: fetch.sh with a wrong download"

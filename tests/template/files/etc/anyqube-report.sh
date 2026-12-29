@@ -1,0 +1,23 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Runs in the VM. Waits for the end of the boot, reports, and turns the VM off.
+state=$(timeout 400 systemctl is-system-running --wait)
+# A timer starts this 10 seconds after power-on. Wait for it, so that it is always listed.
+systemctl start qubes-sync-time.service
+# Not earlier: the login service resets the console, which cuts off older writers.
+exec > /dev/ttyS0 2>&1
+dmesg --console-off
+echo
+echo "ANYQUBE-STATE $state"
+for unit in multi-user.target emergency.target rescue.target; do
+    echo "ANYQUBE-TARGET $unit $(systemctl is-active "$unit")"
+done
+systemctl list-units --state=failed --plain --no-legend | sed 's/^\([^ ]*\).*/ANYQUBE-FAILED \1/'
+systemctl list-jobs --plain --no-legend | sed 's/^/ANYQUBE-JOB /'
+echo "ANYQUBE-SWAP $(swapon --noheadings --show=SIZE)"
+echo "ANYQUBE-RNG $(cat /sys/class/misc/hw_random/rng_current)"
+echo "ANYQUBE-SELINUX $(getenforce)"
+[ ! -e /etc/anyqube-change ] || echo "ANYQUBE-ETC old change found"
+echo changed > /etc/anyqube-change && sync && echo "ANYQUBE-ETC $(cat /etc/anyqube-change)"
+echo "ANYQUBE-BOOT END"
+systemctl poweroff

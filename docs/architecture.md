@@ -18,7 +18,7 @@ The planned system. Only the vchan library exists today.
 ```
  Ubuntu host                                    Qube (VM on QEMU/KVM)
  +------------------------------+               +------------------------------+
- | runner (replaces qubesd)     |  starts VM    | rebuilt template, read-only  |
+ | runner (replaces qubesd)     |  starts VM    | Qubes template, read-only    |
  |   libvirt, QEMU              | ------------> |   + temporary layer          |
  |                              |               | copy of the private disk     |
  | qubesdb-daemon               |               | QubesDB client               |
@@ -39,7 +39,7 @@ right to left is hostile input.
 | --- | --- | --- |
 | vchan library | `vchan-vsock/` | Works in tests |
 | VM test | `tests/vsock/` | Runs in CI |
-| Template build | `template/` | Not started, issue #3 |
+| Template start | `template/` | Boots in tests, without working Qubes programs |
 | QubesDB | `patches/` if needed | Not started, issue #4 |
 | qrexec and policy | `patches/` if needed | Not started, issue #5 |
 | Runner, network, display, sound, devices | open | No issue yet |
