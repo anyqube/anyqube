@@ -1,0 +1,126 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+# Architecture
+
+How the parts fit together, and what we know about Qubes OS and about running a qube
+without it. The aim is in [goal.md](goal.md), decisions are in [design.md](design.md).
+Every fact is marked:
+
+- **tested**: we ran it
+- **read**: seen in the source code or official documentation, not run by us
+- **assumed**: not checked yet
+
+Collected on 29 December 2026 from the development branches (Qubes 4.4 components).
+
+## Overview
+
+The planned system. Only the vchan library exists today.
+
+```
+ Ubuntu host                                    Qube (VM on QEMU/KVM)
+ +------------------------------+               +------------------------------+
+ | runner (replaces qubesd)     |  starts VM    | rebuilt template, read-only  |
+ |   libvirt, QEMU              | ------------> |   + temporary layer          |
+ |                              |               | copy of the private disk     |
+ | qubesdb-daemon               |               | QubesDB client               |
+ | qrexec-daemon + policy       |  vchan over   | qrexec agent                 |
+ | qubes-guid                   | <--vsock----> | GUI agent                    |
+ | sound program                |               | sound agent                  |
+ |                              |               |                              |
+ | shared memory                | <--ivshmem--> | window pixels                |
+ | network, firewall            | <--virtio---> | network card                 |
+ | USB, PCI                     | -QEMU/VFIO--> | attached devices             |
+ +------------------------------+               +------------------------------+
+```
+
+The line between the two boxes is the security boundary. Everything that crosses it from
+right to left is hostile input.
+
+| Component | Where | State |
+| --- | --- | --- |
+| vchan library | `vchan-vsock/` | Works in tests |
+| VM test | `tests/vsock/` | Runs in CI |
+| Template build | `template/` | Not started, issue #3 |
+| QubesDB | `patches/` if needed | Not started, issue #4 |
+| qrexec and policy | `patches/` if needed | Not started, issue #5 |
+| Runner, network, display, sound, devices | open | No issue yet |
+
+## Parts of a qube
+
+- An app qube owns only its private disk. The system comes from its template. A backup of
+  an app qube holds the private disk; settings are in `qubes.xml`. (read)
+- Disks: `xvda` root, `xvdb` private, `xvdc` swap and temporary data, `xvdd` kernel
+  modules. The template's `fstab` expects `/dev/mapper/dmroot` and `/dev/xvdb`. (read)
+- Kernel, initramfs and modules normally come from the Qubes host, not from the
+  template. (read)
+- `qubes-sysinit` waits for `/dev/xen/xenbus` without a time limit. It also needs
+  QubesDB. Both block a start without Xen. (read)
+
+## Channels
+
+Qubes programs talk through the vchan library. The library is the main place to replace Xen.
+
+| Channel | vchan port | Listens | Host program |
+| --- | --- | --- | --- |
+| Settings (QubesDB) | 111 | host | `qubesdb-daemon` |
+| Commands (qrexec) | 512 | qube | `qrexec-daemon` |
+| qrexec data | 513 and up | either | `qrexec-daemon`, `qrexec-client` |
+| Sound, microphone | 4713, 4714 | qube | `pacat-simple-vchan` |
+| Display, input, clipboard | 6000 | qube | `qubes-guid` |
+
+(read)
+
+- `qrexec-daemon` takes a `--policy-program` option, so it can run without `qubesd`. (read)
+- Software updates in a template use a proxy at `127.0.0.1:8082`. (read)
+
+## Our vchan library
+
+- Works over vsock in both directions between a real VM and its host, 100 MiB each way
+  with checksums, also on a GitHub runner. (tested)
+- Refuses a peer with the wrong CID. (tested in unit tests, with simulated CIDs)
+- `libvchan_close` tries to send what is queued for about 5 seconds, then drops it, so a
+  qube can't hang the host. (tested)
+- After a disconnect, `libvchan_fd_for_select` stays readable. (tested)
+- Non-blocking `send` and `recv` return 0 when they would have to wait, like Xen. (tested)
+- A blocking connect waits forever for a qube that never starts. (read)
+- No Qubes program has been run with it yet. There is no shared library build yet.
+- It derives from `qubes-core-vchan-socket`, which is GPL 2 or later.
+  `qubes-core-vchan-xen` is GPL 2 only. (read)
+
+## Display
+
+- Window messages use port 6000. The pixels do not: the qube shares its memory pages with
+  the host through Xen, and sends only the references. (read)
+- Plan: QEMU's `ivshmem-plain` device as shared memory, a change in the qube's X driver
+  (`xf86-video-dummy` in `qubes-gui-agent-linux`), and a change in `qubes-guid`. (assumed)
+- `ivshmem` in QEMU is built for Linux hosts only. (read)
+- Reading that memory in the qube may be slow, depending on caching. Measure first. (assumed)
+- `qubes-guid` is an X11 program. On Ubuntu it needs XWayland. (assumed to work)
+
+## Network
+
+- The qube's scripts expect a Xen network card, take the address from QubesDB, and expect
+  the gateway at MAC `fe:ff:ff:ff:ff:ff`. DNS is 10.139.1.1 and 10.139.1.2. (read)
+- Qubes enforces firewall rules in the network qube, not in the qube itself. Without
+  Qubes, the host must do it. (read)
+
+## Devices
+
+- USB: QEMU's own passthrough needs no Qubes software. The host sees the device first, so
+  this isolates less than `sys-usb`. (read)
+- PCI and NVIDIA GPUs: VFIO on Linux. Needs an IOMMU and another GPU for the host. (read)
+
+## Testing
+
+- Free GitHub runners start KVM and vsock. GitHub calls nested VMs unsupported, so this
+  can stop working. (tested)
+- They have 14 GB of disk. (read)
+
+## Open questions
+
+Settle these with a small test before building on top of them.
+
+1. Do the Qubes programs work unchanged with our vchan library?
+2. How does the qube start without `/dev/xen/xenbus`: a patch, or a stand-in?
+3. Is shared memory through `ivshmem` fast enough for video?
+4. Does `qubes-guid` behave well under XWayland?
+5. Which part of the host creates the network card and enforces the firewall rules?
