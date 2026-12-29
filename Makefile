@@ -2,7 +2,7 @@
 CFLAGS ?= -std=c11 -O2 -g -Wall -Wextra -Werror
 B := build
 
-.PHONY: test test-vm clean
+.PHONY: test test-vm test-qubesdb clean
 VCHAN_SRC := $(addprefix vchan-vsock/,init.c io.c ring.c socket.c)
 VCHAN_HDR := $(wildcard vchan-vsock/*.h)
 
@@ -10,10 +10,14 @@ test: $(B)/unit_hello $(B)/unix_client $(B)/unit_vchan $(B)/vchan_host
 	$(B)/unit_hello
 	$(B)/unit_vchan
 	python3 -m unittest discover -s tests/unit -v
-	for f in tests/vsock/run.sh scripts/*.sh; do bash -n $$f || exit 1; done
+	for f in tests/vsock/run.sh tests/qubesdb/*.sh scripts/*.sh; do bash -n $$f || exit 1; done
 
 test-vm: $(B)/init $(B)/vchan_host
 	tests/vsock/run.sh
+
+test-qubesdb: $(B)/libvchan.so $(B)/standin.so
+	tests/qubesdb/build.sh
+	tests/qubesdb/run.sh
 
 $(B):
 	mkdir -p $@
@@ -27,5 +31,9 @@ $(B)/init: tests/vsock/init.c tests/vsock/hello.h tests/vsock/bulk.h $(VCHAN_SRC
 	$(CC) $(CFLAGS) -static -pthread -Itests/vsock -Ivchan-vsock tests/vsock/init.c $(VCHAN_SRC) -o $@
 $(B)/vchan_host: tests/vsock/vchan_host.c tests/vsock/bulk.h $(VCHAN_SRC) $(VCHAN_HDR) | $(B)
 	$(CC) $(CFLAGS) -pthread -Itests/vsock -Ivchan-vsock tests/vsock/vchan_host.c $(VCHAN_SRC) -o $@
+$(B)/libvchan.so: $(VCHAN_SRC) $(VCHAN_HDR) | $(B)
+	$(CC) $(CFLAGS) -fPIC -shared -pthread -Wl,-soname,libvchan.so $(VCHAN_SRC) -o $@
+$(B)/standin.so: tests/qubesdb/standin.c $(VCHAN_HDR) $(B)/libvchan.so | $(B)
+	$(CC) $(CFLAGS) -fPIC -shared -Ivchan-vsock $< -L$(B) -lvchan -o $@
 clean:
 	rm -rf $(B)
