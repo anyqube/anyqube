@@ -8,6 +8,7 @@
 | Template | Rebuilt from a script and a package list |
 | Xen vchan | Replaced by a vchan library that uses vsock |
 | Xen shared memory for window pixels | Replaced by a shared memory device |
+| QubesDB (settings) | Kept, unchanged where possible |
 | `qubesd` | Replaced by a small runner |
 
 ## vsock addresses
@@ -23,11 +24,21 @@ The host is always CID 2. Each qube has its own CID, from 3 up to 65535.
 Each side must check the peer's CID. The host accepts only the qube a port belongs
 to. A qube accepts only CID 2.
 
+## QubesDB
+
+The runner starts one QubesDB daemon per qube start. When the VM process has ended, it
+stops the daemon and waits for it to exit before it reuses the qube name or CID. The
+vchan library does not report a dead qube.
+
+Do not rely on a second daemon for the same CID being refused. The library refuses it
+only while the first one waits for the qube. Once the qube has connected, the port is
+free, a second daemon starts, and the qube moves to it when the first one stops.
+
 ## Test levels
 
 | Level | What | Where |
 | --- | --- | --- |
-| 1 | Build, unit tests | Every push |
+| 1 | Build, unit tests, QubesDB without a VM | Every push |
 | 2 | Tiny VM on KVM | Every push |
 | 3 | A window on a virtual screen | Not written yet |
 | 4 | Full template rebuild | Not written yet, nightly |
