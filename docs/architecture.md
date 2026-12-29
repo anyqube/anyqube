@@ -13,7 +13,7 @@ Collected on 29 December 2026 from the development branches (Qubes 4.4 component
 
 ## Overview
 
-The planned system. Only the vchan library exists today.
+The planned system. The vchan library and a small runner exist today.
 
 ```
  Ubuntu host                                    Qube (VM on QEMU/KVM)
@@ -40,9 +40,10 @@ right to left is hostile input.
 | vchan library | `vchan-vsock/` | Works in tests |
 | VM test | `tests/vsock/` | Runs in CI |
 | Template build | `template/` | Not started, issue #3 |
-| QubesDB | `patches/` if needed | Not started, issue #4 |
+| QubesDB | upstream, unchanged | Runs in a tiny VM in CI; not in a real qube, issue #4 |
 | qrexec and policy | `patches/` if needed | Not started, issue #5 |
-| Runner, network, display, sound, devices | open | No issue yet |
+| Runner | `runner/` | Starts and stops a tiny VM and its QubesDB in CI |
+| Network, display, sound, devices | open | No issue yet |
 
 ## Parts of a qube
 
@@ -82,7 +83,8 @@ Qubes programs talk through the vchan library. The library is the main place to 
 - After a disconnect, `libvchan_fd_for_select` stays readable. (tested)
 - Non-blocking `send` and `recv` return 0 when they would have to wait, like Xen. (tested)
 - A blocking connect waits forever for a qube that never starts. (read)
-- No Qubes program has been run with it yet. There is no shared library build yet.
+- QubesDB runs with it unchanged, between a tiny VM and its host. No other Qubes program
+  has been run with it yet. (tested)
 - It derives from `qubes-core-vchan-socket`, which is GPL 2 or later.
   `qubes-core-vchan-xen` is GPL 2 only. (read)
 

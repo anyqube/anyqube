@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 CFLAGS ?= -std=c11 -O2 -g -Wall -Wextra -Werror
 B := build
+QDB := $(B)/qubesdb/src
 
 .PHONY: test test-vm test-qubesdb clean
 VCHAN_SRC := $(addprefix vchan-vsock/,init.c io.c ring.c socket.c)
@@ -10,10 +11,14 @@ test: $(B)/unit_hello $(B)/unix_client $(B)/unit_vchan $(B)/vchan_host
 	$(B)/unit_hello
 	$(B)/unit_vchan
 	python3 -m unittest discover -s tests/unit -v
-	for f in tests/vsock/run.sh tests/qubesdb/*.sh scripts/*.sh; do bash -n $$f || exit 1; done
+	for f in tests/vsock/run.sh tests/qubesdb/*.sh tests/runner/run.sh scripts/*.sh; do bash -n $$f || exit 1; done
 
-test-vm: $(B)/init $(B)/vchan_host
+test-vm: $(B)/init $(B)/vchan_host $(B)/libvchan.so
 	tests/vsock/run.sh
+	SYSTEMD=1 tests/qubesdb/build.sh # the runner needs a daemon that stays its child
+	$(CC) $(CFLAGS) -Itests/vsock -I$(QDB)/include tests/runner/guest.c \
+		-L$(QDB)/client -lqubesdb -o $(B)/runner_test
+	tests/runner/run.sh
 
 test-qubesdb: $(B)/libvchan.so $(B)/standin.so
 	tests/qubesdb/build.sh

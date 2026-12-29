@@ -80,6 +80,7 @@ int main(void)
     if (mount("devtmpfs", "/dev", "devtmpfs", 0, NULL))
         printf("devtmpfs: %s\n", strerror(errno));
     load_modules();
+    execl("/runner_test", "runner_test", NULL); /* only in the VM of tests/runner */
     int bad = greet_host();
     if (!bad)
         bad = bulk_test() || bulk_test_listen();

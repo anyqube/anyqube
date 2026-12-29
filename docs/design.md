@@ -35,6 +35,17 @@ Do not rely on a second daemon for the same CID being refused. The library refus
 only while the first one waits for the qube. Once the qube has connected, the port is
 free, a second daemon starts, and the qube moves to it when the first one stops.
 
+## Runner
+
+- **The settings file of a qube holds only what the owner chose.** The runner never writes
+  to it. The CID, for example, is chosen at each start and is not in the file.
+- **There is no permanent service of ours.** One runner process runs per qube and ends
+  with it. The kernel kills the VM and the daemon if the runner dies, even by `SIGKILL`.
+
+All three share one lock per qube name, so a name is free only when all have ended. A qube
+cannot be called `ro` or `*.ro`: its daemon would delete a socket of the computer itself
+or of another qube.
+
 ## Test levels
 
 | Level | What | Where |

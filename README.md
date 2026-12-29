@@ -8,8 +8,8 @@ Anyqube aims to run app qubes from Qubes OS on an ordinary Ubuntu desktop, using
 QEMU/KVM instead of Xen. A qube keeps its private disk. The template around it is
 rebuilt from a script.
 
-**Status: early.** The only working code is a test that checks whether a VM and its
-host can talk over vsock, the channel everything else will be built on.
+**Status: early.** A runner starts a tiny test VM and its QubesDB settings over vsock, the
+channel everything else will be built on. No real qube starts yet.
 
 ## Run the tests
 
@@ -19,10 +19,17 @@ make test-vm    # level 2: boots a tiny VM, needs Linux with KVM
 make test-qubesdb  # level 1: passes settings between two QubesDB daemons, no VM
 ```
 
-`make test-vm` needs `qemu-system-x86`, `gcc`, `cpio`, `zstd` and `sudo`.
+`make test-vm` needs `qemu-system-x86`, `gcc`, `cpio`, `zstd`, `sudo`, `libsystemd-dev`
+and what `make test-qubesdb` needs, except user namespaces.
 `make test-qubesdb` needs `git`, `pkg-config`, network access and unprivileged user
 namespaces. It fetches a pinned QubesDB into `build/` and installs nothing. Do not run
 QubesDB from `build/` by hand on a Qubes computer: it would replace the real sockets.
+
+## Run a VM
+
+`sudo runner/run.py FILE` runs one VM until it shuts down. FILE is named after the qube and
+holds JSON: `version` (1), `memory` (MiB), `kernel` and `initrd` (full paths). It needs
+`qubesdb-daemon`, built with systemd support, and `qubesdb-cmd` in root's `PATH`.
 
 ## Where to look
 
