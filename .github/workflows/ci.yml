@@ -41,7 +41,7 @@ jobs:
       - name: Install QEMU
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 cpio zstd
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 cpio zstd libsystemd-dev
       - name: Load vhost-vsock
         run: |
           sudo modprobe vhost_vsock || {
