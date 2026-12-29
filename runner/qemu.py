@@ -3,6 +3,8 @@
 import json
 import socket
 
+# QEMU's own seccomp filter. QEMU ends if it cannot set it.
+SANDBOX = ["-sandbox", "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny"]
 # A kernel panic also resets the VM.
 ENDS = {"guest-shutdown": 0, "guest-reset": "the VM crashed or restarted"}
 
@@ -24,7 +26,7 @@ def start(spawn, settings, vhost, cid, console):
             # QEMU sets the CID again. The kernel allows that on the same open device.
             "-device", f"vhost-vsock-pci,guest-cid={cid},vhostfd={vhost.fileno()}",
             "-kernel", settings["kernel"], "-initrd", settings["initrd"],
-            "-append", "console=ttyS0 panic=-1 quiet",
+            "-append", "console=ttyS0 panic=-1 quiet", *SANDBOX,
         ], (theirs.fileno(), vhost.fileno()), stdout=console)
 
     control = ours.makefile("rw")

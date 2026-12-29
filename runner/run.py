@@ -8,6 +8,7 @@ import argparse
 import ctypes
 import errno
 import fcntl
+import functools
 import json
 import os
 import pathlib
@@ -23,6 +24,7 @@ import sys
 import threading
 import time
 
+import lockdown
 import qemu
 
 STATE = "/run/anyqube"
@@ -106,14 +108,19 @@ def claim_cid():
 
 
 def spawner(lock, children):
-    def spawn(arguments, fds=(), **options):
+    def spawn(arguments, fds=(), lock_down=None, **options):
+        """lock_down is the CID of the qube whose QEMU this is."""
         runner = os.getpid()
+        if lock_down is not None:
+            options.update(lockdown.identity(lock_down))
 
         def tie():
             """Have the kernel kill this child when the runner ends in any way."""
             failed = libc.prctl(PR_SET_PDEATHSIG, ctypes.c_ulong(signal.SIGKILL))
             if failed or os.getppid() != runner:  # or it ended before that call
                 os._exit(126)
+            if lock_down is not None:
+                lockdown.apply()
 
         children.append(subprocess.Popen(
             arguments, pass_fds=(lock.fileno(), *fds), preexec_fn=tie,
@@ -154,7 +161,8 @@ def run(name, settings, console):
     spawn = spawner(take_lock(name), children)
     vhost, cid = claim_cid()  # stays open, so the CID is ours until the daemon has ended
     try:
-        vm, resume, wait = qemu.start(spawn, settings, vhost, cid, console)
+        vm, resume, wait = qemu.start(
+            functools.partial(spawn, lock_down=cid), settings, vhost, cid, console)
         daemon = start_qubesdb(spawn, program, name, cid)
         if spawn(["qubesdb-cmd", "-c", "write", "-d", name, "/name", name]).wait(10):
             raise Refused("could not write /name to QubesDB")
@@ -184,7 +192,7 @@ def main():
         name = check_name(os.path.basename(options.file))
         with open(options.console, "ab") as console:
             return run(name, read_settings(options.file), console)
-    except (ValueError, OSError, subprocess.TimeoutExpired) as error:
+    except (ValueError, OSError, subprocess.SubprocessError) as error:
         return f"not started or stopped early: {error}"
     except KeyboardInterrupt:
         return 1
