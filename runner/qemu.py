@@ -3,12 +3,16 @@
 import json
 import socket
 
+# A kernel panic also resets the VM.
+ENDS = {"guest-shutdown": 0, "guest-reset": "the VM crashed or restarted"}
+
 
 def start(spawn, settings, vhost, cid, console):
     """Start a paused VM. The open device vhost already has the CID.
 
     spawn(arguments, fds, ...) starts a child process that inherits fds.
-    Returns the process and a function that lets the VM run."""
+    Returns the process, a function that lets the VM run, and one that waits for its end
+    and returns 0 if the VM powered itself off, or else what happened."""
     ours, theirs = socket.socketpair()
     with theirs:
         process = spawn([
@@ -23,16 +27,26 @@ def start(spawn, settings, vhost, cid, console):
             "-append", "console=ttyS0 panic=-1 quiet",
         ], (theirs.fileno(), vhost.fileno()), stdout=console)
 
+    control = ours.makefile("rw")
+
     def resume():
         ours.settimeout(10)
-        with ours, ours.makefile("rw") as control:
-            for command in "qmp_capabilities", "cont":
-                control.write(json.dumps({"execute": command}) + "\n")
-                control.flush()
-                reply = {}
-                while "return" not in reply:  # skip the greeting and events
-                    reply = json.loads(control.readline() or '{"error": "QEMU ended"}')
-                    if "error" in reply:
-                        raise OSError(f"QEMU refused {command}: {reply['error']}")
+        for command in "qmp_capabilities", "cont":
+            control.write(json.dumps({"execute": command}) + "\n")
+            control.flush()
+            reply = {}
+            while "return" not in reply:  # skip the greeting and events
+                reply = json.loads(control.readline() or '{"error": "QEMU ended"}')
+                if "error" in reply:
+                    raise OSError(f"QEMU refused {command}: {reply['error']}")
 
-    return process, resume
+    def wait():
+        ours.settimeout(None)
+        reason = None
+        for line in control:  # until QEMU ends
+            message = json.loads(line)
+            if message.get("event") == "SHUTDOWN":
+                reason = message["data"]["reason"]
+        return ENDS.get(reason, "the VM or its QubesDB was stopped")
+
+    return process, resume, wait

@@ -2,6 +2,7 @@
 """Starts the tiny VM with the runner and ends it in every way. Called by run.sh."""
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -52,12 +53,21 @@ def start(file=FILE, **options):
     return subprocess.Popen(["runner/run.py", "--console", CONSOLE, file], **options)
 
 
-def refused(what, file, reason):
+def refused(what, file, reason, **options):
     before = processes()
-    runner = start(file, stderr=subprocess.PIPE, text=True)
+    runner = start(file, stderr=subprocess.PIPE, text=True, **options)
     error = runner.communicate(timeout=20)[1]
     check(f"refused: {what}", runner.returncode == 1 and reason in error)
     check("  and nothing else started or ended", processes() == before)
+
+
+def with_daemon(name, content):
+    """An environment in which qubesdb-daemon is a program with this content."""
+    os.mkdir(f"/run/{name}")
+    with open(f"/run/{name}/qubesdb-daemon", "wb") as program:
+        program.write(content)
+    os.chmod(f"/run/{name}/qubesdb-daemon", 0o755)
+    return {**os.environ, "PATH": f"/run/{name}:" + os.environ["PATH"]}
 
 
 def write_file(path, **extra):
@@ -66,10 +76,10 @@ def write_file(path, **extra):
                    "initrd": "/mnt/build/runner-initramfs.cpio", **extra}, file)
 
 
-def end(how, runner, kind=None, number=signal.SIGKILL):
+def end(how, runner, kind=None, number=signal.SIGKILL, stop="off"):
     before = processes()
     check(f"{how}: all three run before", len(before) == 3)
-    os.kill(before[kind][0], number) if kind else qubesdb("write", "/stop", "1")
+    os.kill(before[kind][0], number) if kind else qubesdb("write", "/stop", stop)
     began = time.monotonic()
     gone = wait_for(lambda: not processes(), 10)
     check(f"{how}: nothing is left after {time.monotonic() - began:.1f} seconds", gone)
@@ -88,15 +98,15 @@ write_file("/run/bad name")
 write_file("/run/unknown", colour="red")
 refused("a bad qube name", "/run/bad name", "bad qube name")
 refused("an unknown key", "/run/unknown", "colour")
+real = shutil.which("qubesdb-daemon")
+with open(real, "rb") as program:  # goes to the background, as if built without systemd
+    forks = with_daemon("forks", program.read().replace(b"NOTIFY_SOCKET", b"NOTIFY_NOBODY"))
+refused("a daemon that goes to the background", FILE, "without systemd", env=forks)
 check("  and no lock was made", not os.path.exists("/run/anyqube"))
 
 # A daemon that needs 5 seconds to start: the VM must not run before it is ready.
-os.mkdir("/run/slow")
-real = subprocess.check_output(["which", "qubesdb-daemon"], text=True).strip()
-with open("/run/slow/qubesdb-daemon", "w", encoding="utf-8") as script:
-    script.write(f'#!/bin/sh\nsleep 5\nexec {real} "$@"\n')
-os.chmod("/run/slow/qubesdb-daemon", 0o755)
-slow = start(env={**os.environ, "PATH": "/run/slow:" + os.environ["PATH"]})
+slow = start(env=with_daemon(
+    "slow", f'#!/bin/sh\n# passes NOTIFY_SOCKET on\nsleep 5\nexec {real} "$@"\n'.encode()))
 check("a VM waits for a slow daemon", wait_for(lambda: "vm" in processes(), 5))
 time.sleep(4)
 check("  and has not run yet", os.path.getsize(CONSOLE) == 0)
@@ -107,6 +117,7 @@ cid = int(processes()["daemon"][1][1])
 with mock.patch("random.randint", side_effect=[cid, cid, cid - 1 if cid > 3 else 4]) as pick:
     check("a CID in use is not taken again", run.claim_cid()[1] != cid and pick.call_count == 3)
 check("the runner reports success", end("the VM shuts down", slow) == 0)
+check("the runner reports an error", end("the kernel panics", running(), stop="panic") == 1)
 
 end("QEMU is killed", running(), "vm")
 end("the runner is killed", running(), "runner")

@@ -40,7 +40,9 @@ free, a second daemon starts, and the qube moves to it when the first one stops.
 - **The settings file of a qube holds only what the owner chose.** The runner never writes
   to it. The CID, for example, is chosen at each start and is not in the file.
 - **There is no permanent service of ours.** One runner process runs per qube and ends
-  with it. The kernel kills the VM and the daemon if the runner dies, even by `SIGKILL`.
+  with it. The VM and the daemon stay its children, and the kernel kills both if the
+  runner dies, even by `SIGKILL`. A QubesDB daemon built without systemd support would
+  leave the runner, so the runner refuses it.
 
 All three share one lock per qube name, so a name is free only when all have ended. A qube
 cannot be called `ro` or `*.ro`: its daemon would delete a socket of the computer itself

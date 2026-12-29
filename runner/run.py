@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Runs one qube until it shuts down. The name of FILE is the name of the qube.
 
+The exit code is 0 only if the VM powered itself off, not after a crash or a restart.
 Ctrl-C or SIGTERM ends the VM at once, like a power cut. See README.md."""
 import argparse
 import ctypes
@@ -12,12 +13,14 @@ import os
 import pathlib
 import random
 import re
-import select
+import shutil
 import signal
 import socket
+import stat
 import struct
 import subprocess
 import sys
+import threading
 import time
 
 import qemu
@@ -26,6 +29,7 @@ STATE = "/run/anyqube"
 STOP_SIGNALS = signal.SIGTERM, signal.SIGINT, signal.SIGHUP
 PR_SET_PDEATHSIG = 1
 VHOST_VSOCK_SET_GUEST_CID = 0x4008AF60
+MAX_SETTINGS = 65536
 libc = ctypes.CDLL(None)
 
 
@@ -44,15 +48,27 @@ def check_name(name):
     return name
 
 
+def unique(pairs):
+    if len(dict(pairs)) != len(pairs):
+        raise Refused("the settings contain the same key twice")
+    return dict(pairs)
+
+
 def read_settings(path):
-    with open(path, encoding="utf-8") as file:
-        settings = json.load(file)
+    # Without O_NONBLOCK, opening a named pipe waits for a writer.
+    with open(path, "rb", opener=lambda p, f: os.open(p, f | os.O_NONBLOCK)) as file:
+        if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+            raise Refused(f"{path}: not a regular file")
+        text = file.read(MAX_SETTINGS + 1)
+    if len(text) > MAX_SETTINGS:
+        raise Refused(f"{path}: larger than {MAX_SETTINGS} bytes")
+    settings = json.loads(text.decode("utf-8"), object_pairs_hook=unique)
     if not isinstance(settings, dict):
         raise Refused(f"{path}: not a JSON object")
     wrong = settings.keys() ^ {"version", "kernel", "initrd", "memory"}
     if wrong:
         raise Refused(f"{path}: unknown or missing: {', '.join(sorted(wrong))}")
-    if settings["version"] != 1:
+    if type(settings["version"]) is not int or settings["version"] != 1:
         raise Refused(f"{path}: version must be 1")
     if type(settings["memory"]) is not int or not 64 <= settings["memory"] <= 1 << 20:
         raise Refused(f"{path}: memory must be 64 to {1 << 20} (MiB)")
@@ -106,14 +122,24 @@ def spawner(lock, children):
     return spawn
 
 
-def start_qubesdb(spawn, name, cid):
+def find_qubesdb():
+    """Without systemd support the daemon leaves the runner, and nothing would stop it."""
+    program = shutil.which("qubesdb-daemon")
+    if not program:
+        raise Refused("qubesdb-daemon is not in PATH")
+    if b"NOTIFY_SOCKET" not in pathlib.Path(program).read_bytes():
+        raise Refused(f"{program} was built without systemd support")
+    return program
+
+
+def start_qubesdb(spawn, program, name, cid):
     """Start the daemon. With NOTIFY_SOCKET it stays our child and says when it is ready."""
     path = f"{STATE}/{name}.notify"
     pathlib.Path(path).unlink(missing_ok=True)
     with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as notify:
         notify.bind(path)
         notify.settimeout(10)
-        daemon = spawn(["qubesdb-daemon", str(cid), name],
+        daemon = spawn([program, str(cid), name],
                        env={**os.environ, "NOTIFY_SOCKET": path})
         if notify.recv(100) != b"READY=1":
             raise Refused("QubesDB did not start")
@@ -122,19 +148,20 @@ def start_qubesdb(spawn, name, cid):
 
 def run(name, settings, console):
     children = []
+    program = find_qubesdb()
     for number in STOP_SIGNALS:
         signal.signal(number, signal.default_int_handler)
     spawn = spawner(take_lock(name), children)
     vhost, cid = claim_cid()  # stays open, so the CID is ours until the daemon has ended
     try:
-        vm, resume = qemu.start(spawn, settings, vhost, cid, console)
-        daemon = start_qubesdb(spawn, name, cid)
+        vm, resume, wait = qemu.start(spawn, settings, vhost, cid, console)
+        daemon = start_qubesdb(spawn, program, name, cid)
         if spawn(["qubesdb-cmd", "-c", "write", "-d", name, "/name", name]).wait(10):
             raise Refused("could not write /name to QubesDB")
         resume()
         print(f"{name} is running with CID {cid}", flush=True)
-        select.select([os.pidfd_open(vm.pid), os.pidfd_open(daemon.pid)], [], [])
-        return 0 if vm.poll() == 0 else 1
+        threading.Thread(target=lambda: (daemon.wait(), vm.kill()), daemon=True).start()
+        return wait()
     finally:
         for number in STOP_SIGNALS:
             signal.signal(number, signal.SIG_IGN)
