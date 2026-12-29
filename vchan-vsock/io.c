@@ -89,6 +89,20 @@ static int do_read(libvchan_t *ctrl, void *data, size_t size, int all) {
 
     for (;;) {
         size_t n = ring_filled(&ctrl->read_ring);
+        if (all && ctrl->blocking && size <= ctrl->read_ring.size && n < size) {
+            /* The whole request fits in the ring: take nothing until all of
+             * it is there, so a failed recv leaves the data readable. */
+            if (ctrl->state == VCHAN_DISCONNECTED) {
+                pthread_mutex_unlock(&ctrl->mutex);
+                errno = EPIPE;
+                return -1;
+            }
+            pthread_mutex_unlock(&ctrl->mutex);
+            if (libvchan_wait(ctrl) < 0)
+                return -1;
+            pthread_mutex_lock(&ctrl->mutex);
+            continue;
+        }
         if (n > size - done)
             n = size - done;
         if (n > 0) {
