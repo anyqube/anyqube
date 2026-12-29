@@ -28,7 +28,8 @@ to. A qube accepts only CID 2.
 
 The runner starts one QubesDB daemon per qube start. When the VM process has ended, it
 stops the daemon and waits for it to exit before it reuses the qube name or CID. The
-vchan library does not report a dead qube.
+vchan library does not report a dead qube. If the host daemon restarts without a setting
+it had before, a running qube keeps the old value.
 
 Do not rely on a second daemon for the same CID being refused. The library refuses it
 only while the first one waits for the qube. Once the qube has connected, the port is
