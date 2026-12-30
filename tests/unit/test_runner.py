@@ -3,11 +3,15 @@ import json
 import os
 import pathlib
 import signal
+import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).parents[2] / "runner"))
+import lockdown  # noqa: E402
+import qemu  # noqa: E402
 import run  # noqa: E402
 
 
@@ -47,3 +51,38 @@ class Runner(unittest.TestCase):
             with self.subTest(special), self.assertRaises((run.Refused, IsADirectoryError)):
                 run.read_settings(special)
         signal.alarm(0)
+
+    def test_control_messages(self):
+        def read(text):
+            """What the runner makes of text from a QEMU that keeps its socket open."""
+            def spawn(_arguments, fds, **_options):
+                sender = os.dup(fds[0])
+                self.addCleanup(os.close, sender)
+                os.write(sender, text)
+            with open(os.devnull, "rb") as null:
+                return qemu.start(spawn, {"memory": 64, "kernel": "", "initrd": ""},
+                                  null, 3, null)[2]()
+
+        self.addCleanup(signal.alarm, 0)
+        signal.alarm(10)  # a runner that waits for the rest of a line must not hang the test
+        for text, reason in ((b"x" * (qemu.MAX_LINE + 1), "overlong"), (b"[]\n", "bad"),
+                             (b"[" * 60000 + b"\n", "nested|Expecting"), (b"\xff\n", "decode")):
+            with self.subTest(text[:9]), self.assertRaisesRegex(ValueError, reason):
+                read(text)
+
+    def test_no_new_sockets(self):
+        # 41 is socket, 53 socketpair, 425 io_uring_setup. The kernel must kill the last call.
+        code = ("import ctypes; c = ctypes.CDLL(None, use_errno=True)\n"
+                "for n in (41, 1, 1, 0), (53, 1, 1, 0, bytes(8)), (425, 0, 0):\n"
+                "    c.syscall(*n); print(ctypes.get_errno(), flush=True); ctypes.set_errno(0)\n"
+                "c.syscall(0x40000000 + 41, 1, 1, 0); print('alive')")
+        locked, free = (subprocess.run([sys.executable, "-c", code], preexec_fn=limit, text=True,
+                                       capture_output=True, check=False)
+                        for limit in (lockdown.apply, None))
+        self.assertEqual((locked.stdout, locked.returncode), ("1\n1\n1\n", -signal.SIGSYS))
+        self.assertEqual((free.stdout[:4], free.stdout[-6:]), ("0\n0\n", "alive\n"))
+
+    def test_user_in_use(self):
+        with mock.patch.object(lockdown, "FIRST_USER", os.getuid()):
+            self.assertTrue(lockdown.in_use(0))
+        self.assertFalse(lockdown.in_use(3))

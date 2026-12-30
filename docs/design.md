@@ -71,6 +71,9 @@ The host is always CID 2. Each qube has its own CID, from 3 up to 65535.
 Each side must check the peer's CID. The host accepts only the qube a port belongs
 to. A qube accepts only CID 2.
 
+The CID check does not tell host processes apart. A qube trusts every process on the host
+that may open a vsock socket.
+
 ## QubesDB
 
 The runner starts one QubesDB daemon per qube start. When the VM process has ended, it
@@ -82,6 +85,22 @@ Do not rely on a second daemon for the same CID being refused. The library refus
 only while the first one waits for the qube. Once the qube has connected, the port is
 free, a second daemon starts, and the qube moves to it when the first one stops.
 
+## qrexec
+
+- **Our own small program, `runner/qrexec_policy.py`, decides each call of a qube.** It
+  allows only what a rule names, logs every call it refuses, and never waits. If it is
+  missing or fails, the call is refused.
+- **A rule names one qube and one service, with its argument.** There are no wildcards. If
+  the rule file is not set, missing or malformed, every call is refused.
+- **Calls between two qubes are not supported.** vsock connects a qube only with the host.
+  An empty target and `@default` are refused too; this can be decided in issue #5.
+- Planned, until the runner starts `qrexec-daemon`: a service that a qube may call on the
+  host runs as the user of that daemon, which is never root.
+- Also planned: if the daemon ends, the qube ends. A running agent does not accept a second
+  daemon.
+
+Known limit: a hostile qube can call again and again, and so fill the log.
+
 ## Runner
 
 - **The settings file of a qube holds only what the owner chose.** The runner never writes
@@ -90,10 +109,29 @@ free, a second daemon starts, and the qube moves to it when the first one stops.
   with it. The VM and the daemon stay its children, and the kernel kills both if the
   runner dies, even by `SIGKILL`. A QubesDB daemon built without systemd support would
   leave the runner, so the runner refuses it.
+- **QEMU never runs as root.** Each running qube has its own user number, 0x70000000 + CID.
+  The runner does not take a CID while any process still has its user number. QEMU's user
+  must be able to read the kernel and the initramfs.
+- **The runner opens /dev/vhost-vsock and the console file and passes them to QEMU.** QEMU
+  opens /dev/kvm itself, through the group `kvm`.
+- **QEMU may not create sockets.** Every host process has CID 2, so a QEMU that was broken
+  into could otherwise pose as the host to another qube. A seccomp filter of ours refuses
+  it, and QEMU's own sandbox refuses new processes.
+- **Every limit is required.** If one cannot be set, the VM does not start. A control message
+  from QEMU that is malformed or longer than 64 KiB ends the qube.
 
 All three share one lock per qube name, so a name is free only when all have ended. A qube
 cannot be called `ro` or `*.ro`: its daemon would delete a socket of the computer itself
 or of another qube.
+
+Known limits, accepted for now:
+
+- The runner and the QubesDB daemon still run as root.
+- The kernel's kill on the runner's death covers crashes, not a hostile QEMU. That one could
+  live on, and could release the lock of its own qube.
+- The group `kvm` also opens /dev/vhost-vsock and /dev/vhost-net. A hostile QEMU could take
+  many free CIDs, so that new qubes cannot start. It cannot take CID 2.
+- A bug in KVM or in the kernel's vsock code is not covered.
 
 ## Test levels
 

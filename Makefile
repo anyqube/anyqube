@@ -24,7 +24,7 @@ test-qubesdb: $(B)/libvchan.so $(B)/standin.so
 	tests/qubesdb/build.sh
 	tests/qubesdb/run.sh
 
-test-qrexec: $(B)/libvchan.so $(B)/qrexec_adapter.so
+test-qrexec: $(B)/libvchan.so $(B)/qrexec_adapter.so $(B)/standin.so
 	tests/qrexec/build.sh
 	tests/qrexec/run.sh
 

@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Runs qrexec's own socket tests, and check.py, with our vchan library. Everything runs
+# Runs commands.py, qrexec's own socket tests and check.py with our vchan library. All run
 # in private namespaces where the computer is read-only. See guard.sh.
 set -euo pipefail
 
@@ -57,7 +57,9 @@ assert not ctypes.CDLL(None).syscall(442, -100, b\"/\", 0x8000, rdonly, 32)"
         still_refuses "$@"
         mount -n -t tmpfs tmpfs /tmp
         cd /
-        user "$@" bash --norc -euc "\"\$1/guard.sh\"; exec python3 \"\$1/check.py\"" - "$1"
+        user "$@" bash --norc -euc "
+            \"\$1/guard.sh\"; python3 \"\$1/commands.py\"
+            \"\$1/guard.sh\"; exec python3 \"\$1/check.py\"" - "$1"
     ' - "$here" "$(id -u)" "$(id -g)" || status=$?
 after=$(sockets)
 if [ "$before" != "$after" ]; then
