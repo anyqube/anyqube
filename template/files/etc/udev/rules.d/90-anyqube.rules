@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # The names that the template expects. A disk is recognised by its serial, never by its order.
-SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", ATTR{serial}=="anyqube-swap", SYMLINK+="xvdc1"
-SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", ATTR{serial}=="anyqube-private", SYMLINK+="xvdb"
+# Ours are virtio disks. Another type with the same serial is not ours.
+SUBSYSTEM=="block", KERNEL=="vd*", ENV{DEVTYPE}=="disk", ATTR{serial}=="anyqube-swap", SYMLINK+="xvdc1"
+SUBSYSTEM=="block", KERNEL=="vd*", ENV{DEVTYPE}=="disk", ATTR{serial}=="anyqube-private", SYMLINK+="xvdb"

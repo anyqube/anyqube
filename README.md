@@ -33,9 +33,9 @@ the PAM headers and Python's `psutil`.
 `make test-runner-fedora` starts the template with the runner. It needs what `make test-vm` and
 `make test-template` need.
 
-`make test-template` needs `qemu-system-x86`, `gcc`, `cpio`, `rpm`, `e2fsprogs` and network
-access. It is slow without KVM. It deletes `build/template`, downloads the packages once
-and unpacks them twice.
+`make test-template` needs `qemu-system-x86`, `gcc`, `cpio`, `rpm`, `kmod`, `e2fsprogs` and
+network access. It is slow without KVM. It deletes `build/template`, downloads the packages
+once and unpacks them twice.
 
 ## Run a VM
 
@@ -45,8 +45,9 @@ holds JSON: `version` (1), `memory` (MiB), `kernel` and `initrd` (full paths). I
 The kernel, the initrd and `qubesdb-daemon` with its libraries must be readable for everyone,
 because QEMU and the daemon do not run as root.
 
-To start the template, add `template` and `private` (full paths): `build/template/root.img` and
-a disk made by `template/new-private.sh`. The kernel is then `build/template/vmlinuz`, and
+To start the template, add `template`, `modules` and `private` (full paths):
+`build/template/root.img`, `build/template/modules.img` and a disk made by
+`template/new-private.sh`. The kernel is then `build/template/vmlinuz`, and
 `make build/template_init && template/initramfs.sh FILE` makes the initrd. Ctrl-C stops such a
 qube cleanly; a second Ctrl-C kills it, and unsaved work is lost.
 

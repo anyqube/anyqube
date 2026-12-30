@@ -77,3 +77,27 @@ for dir in old partial; do
     rm -r "$tmp/before"
     echo "refused: $dir output of an earlier run"
 done
+
+# The same for the modules disk, here with a small fake tree. Made twice, it is the same.
+disk=$tmp/modules/modules.img
+mkdir -p "$tmp/tree/lib/modules/1.2.3" "$tmp/modules" "$tmp/again"
+echo "a file" > "$tmp/tree/lib/modules/1.2.3/file"
+template/modules.sh "$disk" new 1.2.3 "$tmp/tree"
+sleep 1 # so that a time in the disk would differ
+touch "$tmp/tree/lib/modules/1.2.3/file"
+template/modules.sh "$tmp/again/modules.img" new 1.2.3 "$tmp/tree"
+cmp "$disk" "$tmp/again/modules.img"
+template/modules.sh "$disk" new
+echo "accepted: good modules disk, twice the same"
+no_disk() { # WHAT FROM
+    if template/modules.sh "$disk" "$2" > "$tmp/log" 2>&1; then
+        echo "FAIL: accepted $1" >&2; exit 1
+    fi
+    echo "refused: $1"
+}
+no_disk "modules disk made from other packages" old
+chmod u+w "$disk"
+printf X | dd of="$disk" bs=1 seek=100000000 conv=notrunc status=none
+no_disk "damaged modules disk" new
+rm "$disk.sha256"
+no_disk "modules disk without a checksum" new

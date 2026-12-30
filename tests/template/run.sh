@@ -17,12 +17,12 @@ trap 'wait; rm -rf "$tmp" "$packages"' EXIT
 mkdir -p build
 packages=$(mktemp -d build/packages.XXXXXX)
 
-boot() { # NAME PRIVATE EXTRA_FILES [KERNEL_OPTIONS]; leaves the report in $tmp/NAME
+boot() { # NAME PRIVATE EXTRA_FILES [KERNEL_OPTIONS [QEMU_OPTIONS...]]; leaves the report in $tmp/NAME
     local log=build/template-boot-$1.log start=$SECONDS
-    template/boot.sh "$2" "$3" "systemd.wants=anyqube-report.service ${4:-}" > "$log" 2>&1 ||
+    template/boot.sh "$2" "$3" "systemd.wants=anyqube-report.service ${4:-}" "${@:5}" > "$log" 2>&1 ||
         { tail -n 40 "$log"; echo "FAIL: boot $1 ended with an error" >&2; return 1; }
     tr -d '\r' < "$log" | grep -a '^ANYQUBE-' > "$tmp/$1.all" || true
-    grep -vE '^ANYQUBE-(HOME|PRIVATE-NAME) ' "$tmp/$1.all" > "$tmp/$1" || true
+    grep -vE '^ANYQUBE-(HOME|PRIVATE-NAME|OTHER-DISK) ' "$tmp/$1.all" > "$tmp/$1" || true
     echo "boot $1: ended after $((SECONDS - start)) s"
 }
 
@@ -50,8 +50,8 @@ repairs() { # The damaged disk loses a file. The host must see its name, and the
         { cat "$tmp/repairs.err"; echo "FAIL: the host did not see the repair" >&2; exit 1; }
     echo "repaired, and the host sees which file was removed"
 }
-boot_expected() { # NAME; boots with the private disk of the test
-    boot "$1" "$private" tests/template/files
+boot_expected() { # NAME [QEMU_OPTIONS...]; boots with the private disk of the test
+    boot "$1" "$private" "${FILES:-tests/template/files}" "" "${@:2}"
     diff -u "$expected" "$tmp/$1" || { echo "FAIL: boot $1 gave another report" >&2; exit 1; }
 }
 check_kept() { # NAME DEVICE; the file of boot 1 is there, on a disk that had this name
@@ -91,6 +91,8 @@ if template/new-private.sh "$private" 256M 2> /dev/null || [ "$sum" != "$(sha256
 fi
 echo "refused: new-private.sh on a file that exists"
 
+cp "$private" "$tmp/bare.img"
+cp build/template/modules.img.sha256 "$tmp/modules.sum"
 truncate --size 64M "$tmp"/{layer,swap,empty}.img
 PATH=$PATH:/usr/sbin:/sbin mkswap "$tmp/swap.img" > /dev/null 2>&1
 put() { printf data | dd of="$tmp/$1.img" bs=1 seek="$2" conv=notrunc status=none; } # NAME BYTE
@@ -136,6 +138,13 @@ for name in used-swap mixed-swap; do
     refused "$name" "the swap disk already contains data" "${system[0]}" \
         "$name.img:anyqube-swap" "$good"
 done
+MODULES=none refused no-modules "no disk has the serial 'anyqube-modules'" "${system[@]}" "$good"
+mkdir -p "$tmp/tree/lib/modules/6.19.10-other"
+template/modules.sh "$tmp/other-kernel.img" test 6.19.10-other "$tmp/tree"
+MODULES=$tmp/other-kernel.img refused other-kernel "the modules disk has no modules for the kernel" \
+    "${system[@]}" "$good"
+MODULES=$tmp/garbage.img refused bad-modules "the modules disk has no usable ext4 file system" \
+    "${system[@]}" "$good"
 
 cp -r tests/template/files "$tmp/files"
 cat > "$tmp/files/etc/systemd/system/missing.mount" <<'UNIT'
@@ -159,8 +168,28 @@ missing=$!
 boot_expected 1
 written=$(sed -n 's/^ANYQUBE-HOME new //p' "$tmp/1.all")
 [ -n "$written" ] || { echo "FAIL: boot 1 wrote no file in /home" >&2; exit 1; }
-DISK_ORDER="private swap layer root" boot_expected 2
+# Disks of other types, with the serial and the label of the private disk, must stay unchanged.
+# Today they lack the attribute that our udev rules read, so the rules would ignore them even
+# without asking for a virtio disk. A copy of the rules reads the serial that they do have.
+cp -r tests/template/files "$tmp/rules"
+mkdir -p "$tmp/rules/etc/udev/rules.d"
+sed 's/ATTR{serial}/ENV{ID_SERIAL_SHORT}/' template/files/etc/udev/rules.d/90-anyqube.rules \
+    > "$tmp/rules/etc/udev/rules.d/91-test.rules"
+grep -q 'ENV{ID_SERIAL_SHORT}=="anyqube-private", SYMLINK+="xvdb"' "$tmp/rules/etc/udev/rules.d/91-test.rules"
+others=(-device virtio-scsi-pci -device qemu-xhci)
+for type in nvme scsi-hd usb-storage; do
+    cp "$tmp/bare.img" "$tmp/$type.img"
+    others+=(-drive "if=none,id=$type,format=raw,file=$tmp/$type.img"
+        -device "$type,drive=$type,serial=anyqube-private")
+done
+FILES=$tmp/rules DISK_ORDER="private swap modules layer root" boot_expected 2 "${others[@]}"
 check_kept 2 /dev/vda
+[ "$(grep -cE '^ANYQUBE-OTHER-DISK [^ ]+ anyqube-private no name of ours$' "$tmp/2.all")" = 3 ] ||
+    { cat "$tmp/2.all"; echo "FAIL: not three other disks, or one has a name of ours" >&2; exit 1; }
+for type in nvme scsi-hd usb-storage; do
+    cmp "$tmp/bare.img" "$tmp/$type.img" || { echo "FAIL: $type was changed" >&2; exit 1; }
+done
+echo "Fedora sees an NVMe, a SCSI and a USB disk with our serial, and leaves them unchanged"
 stops bad-root "the private disk could not be checked" bad-root.img tests/template/files
 stops home-file "/home is not on the private disk" home-file.img tests/template/files
 stops no-rw "/rw is not on the private disk" other.img "$tmp/no-rw"
@@ -173,7 +202,8 @@ added=$(diff "$expected" "$tmp/missing" | grep '^[<>]' || true)
     { echo "FAIL: the missing mount was not noticed, difference: '$added'" >&2; exit 1; }
 echo "a unit that never started is noticed"
 
-unmodified() { (cd build/template && sha256sum --check ../../template/unpacked.sha256); }
+# The second time also shows that making the modules disk again gives the same file.
+unmodified() { (cd build/template && sha256sum --check ../../template/unpacked.sha256 "$tmp/modules.sum"); }
 unmodified
 rm -rf build/template
 refetch() { PATH="$tmp/bin:$PATH" template/fetch.sh "$1" "$packages" > "$tmp/fetch.log" 2>&1; }

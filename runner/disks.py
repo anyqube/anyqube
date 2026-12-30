@@ -47,6 +47,7 @@ def open_all(settings):
         raise ValueError(f"{settings['private']} does not have the label anyqube-private")
     files = {"private": private,
              "root": open_locked(settings["template"], "rb", fcntl.LOCK_SH),
+             "modules": open_locked(settings["modules"], "rb", fcntl.LOCK_SH),
              "kernel": open(settings["kernel"], "rb"), "initrd": open(settings["initrd"], "rb")}
     space = os.statvfs(TEMPORARY)
     if space.f_bavail * space.f_frsize < MIN_FREE:
