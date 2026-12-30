@@ -1,12 +1,17 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Takes rights away from the QEMU of a qube before it starts. See docs/design.md."""
+"""Takes rights away from the QEMU and the QubesDB daemon of a qube before they start.
+See docs/design.md."""
 import ctypes
 import grp
+import os
 import pathlib
 import re
+import stat
 import struct
 
 FIRST_USER = 0x70000000
+FIRST_DAEMON = 0x70010000  # also the group that all daemons share: no qube has CID 0
+SOCKETS = "/var/run/qubes"  # fixed in QubesDB
 PR_SET_SECCOMP, SECCOMP_MODE_FILTER = 22, 2
 PR_SET_NO_NEW_PRIVS = 38
 # Numbers of x86-64. QEMU inherits its only socket, so it never needs a new one.
@@ -41,15 +46,49 @@ def identity(cid):
     return {"user": FIRST_USER + cid, "group": FIRST_USER + cid, "extra_groups": [kvm]}
 
 
+def daemon_identity(cid):
+    """Options for Popen: a user and group of its own, and the group that may use SOCKETS."""
+    return {"user": FIRST_DAEMON + cid, "group": FIRST_DAEMON + cid,
+            "extra_groups": [FIRST_DAEMON]}
+
+
+def prepare_sockets(path=SOCKETS):
+    """Let only root and the daemons enter. The sticky bit keeps a daemon from the files of
+    others. A directory that something else uses, as on a Qubes computer, stays as it is."""
+    os.makedirs(path, mode=0o700, exist_ok=True)
+    folder = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        names = os.listdir(folder)  # before fstat: another runner may be doing the same
+        found = os.fstat(folder)
+        ready = (found.st_uid, found.st_gid, stat.S_IMODE(found.st_mode)) == (
+            0, FIRST_DAEMON, 0o1770)
+        if not ready and set(names) - {"policy.sock"}:
+            raise OSError(f"{path} is in use by something else")
+        # qrexec-daemon asks this socket before our own rule program. A file of root keeps
+        # the name taken, and connecting to it fails. It must exist before any daemon does.
+        try:
+            os.close(os.open("policy.sock", os.O_CREAT | os.O_EXCL, 0o600, dir_fd=folder))
+        except FileExistsError:
+            taken = os.stat("policy.sock", dir_fd=folder, follow_symlinks=False)
+            if taken.st_uid != 0 or not stat.S_ISREG(taken.st_mode):
+                raise OSError(f"{path}/policy.sock is not our placeholder") from None
+        if not ready:
+            os.fchown(folder, 0, FIRST_DAEMON)
+            os.fchmod(folder, 0o1770)
+    finally:
+        os.close(folder)
+
+
 def in_use(cid):
-    """Whether a process has the user of this CID. A hijacked QEMU can give its CID back and
+    """Whether a process has a user of this CID. A hijacked QEMU can give its CID back and
     live on. The next qube with that CID would have the same user and be open to it."""
+    ours = {str(FIRST_USER + cid), str(FIRST_DAEMON + cid)}
     for status in pathlib.Path("/proc").glob("[0-9]*/status"):
         try:
             users = re.search(r"^Uid:(.*)$", status.read_text(errors="replace"), re.MULTILINE)
         except (FileNotFoundError, ProcessLookupError):  # it has ended
             continue
-        if str(FIRST_USER + cid) in users[1].split():
+        if ours & set(users[1].split()):
             return True
     return False
 
@@ -67,3 +106,8 @@ def apply():
         struct.pack("@HP", len(program) // 8, ctypes.addressof(memory)))
     prctl(PR_SET_NO_NEW_PRIVS, 1)
     prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, ctypes.addressof(header))
+
+
+def apply_to_daemon():
+    """The same for the QubesDB daemon. It needs sockets, so it gets no filter."""
+    prctl(PR_SET_NO_NEW_PRIVS, 1)
