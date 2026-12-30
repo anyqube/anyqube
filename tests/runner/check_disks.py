@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Starts qubes with disks. Called by run.sh: "disks" uses the tiny VM, which ignores the
-power button, and "fedora", "qrexec" and "terminal" the template. All private disks are fake and
-made here."""
+power button, and "fedora", "qrexec", "terminal" and "windows" the template. All private disks are
+fake and made here."""
 import fcntl
 import hashlib
 import json
@@ -19,6 +19,7 @@ import time
 
 sys.path.insert(0, "runner")
 import lockdown  # noqa: E402
+import window_memory  # noqa: E402
 
 RUN = pathlib.Path("/run")
 DISKS = RUN / "disks"
@@ -55,7 +56,8 @@ class Qube:
         self.log = RUN / f"{name}.log"
         self.log.unlink(missing_ok=True)
         (RUN / name).write_text(json.dumps({"version": 1, **FIX, **{
-            key: str(value) for key, value in settings.items()}}), encoding="utf-8")
+            key: str(value) if isinstance(value, pathlib.Path) else value
+            for key, value in settings.items()}}), encoding="utf-8")
         self.name, self.errors = name, RUN / f"{name}.err"
         with open(self.errors, "wb") as errors:
             self.runner = subprocess.Popen(
@@ -698,10 +700,156 @@ def terminal():
           wait_for(lambda: not (alive() or processes_of(user) or os.listdir(lockdown.QREXEC)), 10))
 
 
+def holders():
+    """Every process that has window memory open, and the path of that open file."""
+    found = []
+    for link in pathlib.Path("/proc").glob("[0-9]*/fd/*"):
+        try:
+            if os.readlink(link).startswith("/memfd:anyqube-windows"):
+                found.append((int(link.parts[2]), link))
+        except OSError:  # it has ended
+            continue
+    return found
+
+
+def shared():
+    """The shared memory in use on this computer, in MB."""
+    text = pathlib.Path("/proc/meminfo").read_text(encoding="utf-8")
+    return int(re.search(r"^Shmem: +(\d+) kB$", text, re.MULTILINE)[1]) >> 10
+
+
+def window_file(qube):
+    """The memory of this qube, as its QEMU has it open."""
+    def found():
+        return [link for process, link in holders() if process in processes("-nodefaults")]
+    check(f"{qube.name}: QEMU has the window memory", wait_for(found, 20) and len(found()) == 1)
+    return found()[0]
+
+
+def only_zeros(link):
+    """Checks that the memory is new, and returns its header."""
+    with open(link, "rb", buffering=0) as file:
+        header = os.pread(file.fileno(), 4096, 4096)
+        parts = iter(lambda: file.read(window_memory.MB), b"")
+        used = [n for n, part in enumerate(parts)
+                if any(part[:4096] + part[8192:] if n == 0 else part)]
+    check(f"  and it holds only zeros and a header: {used}",
+          not used and header.startswith(b"NVDIMM_DAX_INFO\0"))
+    return header
+
+
+IN_FEDORA = """import mmap, os, sys
+size = int(open("/sys/bus/dax/devices/dax0.0/size").read())
+memory = mmap.mmap(os.open("/dev/dax0.0", os.O_RDWR), size)
+sys.stdout.buffer.write(b"%d " % size + memory[:4096] + memory[-4096:])
+sys.stdout.flush()
+block = sys.stdin.buffer.read()
+for at in range(0, size, len(block)):
+    memory[at:at + len(block)] = block"""
+RESIZE = """import os, sys
+file = os.open(sys.argv[1], os.O_RDWR)
+size = os.fstat(file).st_size
+for change in (lambda: os.ftruncate(file, size - 4096), lambda: os.ftruncate(file, size + 4096),
+               lambda: os.fchmod(file, 0o666)):
+    try:
+        change()
+        print("changed")
+    except PermissionError:
+        print("refused")"""
+
+
+def share(qube, link, size):
+    """Host and Fedora each read what the other wrote. Afterwards all of the memory is in use."""
+    mb, start = window_memory.MB, window_memory.START
+    first, last, block = os.urandom(4096), os.urandom(4096), os.urandom(mb)
+    before = shared()
+    with open(link, "r+b", buffering=0) as file:
+        os.pwrite(file.fileno(), first, start)
+        os.pwrite(file.fileno(), last, start + size * mb - 4096)
+        code, output, error = command(qube.name, f"python3 -c '{IN_FEDORA}'", "--root", data=block)
+        found, _, data = output.partition(b" ")
+        check(f"{qube.name}: /dev/dax0.0 has {size} MB: {code} {found} {error[-300:]}",
+              code == 0 and int(found) == size * mb)
+        check("  and Fedora reads what the host wrote", data == first + last)
+        file.seek(start)
+        check("  and the host reads what Fedora wrote",
+              all(file.read(mb) == block for _ in range(size)) and not file.read(1))
+    used = shared() - before
+    check(f"  and it takes memory of the host: {used} MB", used > size * 3 // 4)
+    return shared()
+
+
+def freed(what, full, size):
+    found = wait_for(lambda: not holders() and full - shared() > size * 3 // 4, 10)
+    check(f"{what}: nobody has the memory, and {full - shared()} MB are free again", found)
+
+
+def windows():
+    use_template()
+    first, second = new_private("a", "256M"), new_private("b", "256M")
+    a = Qube("a", private=first, windows=True, window_memory=130)
+    link = window_file(a)
+    old = only_zeros(link)
+    b = Qube("b", private=second)
+    check("Fedora runs commands with and without window memory", wait_for(
+        lambda: command("a", "true")[0] == command("b", "true")[0] == 0, 150))
+    found = command("b", "ls /dev /sys/bus/nd/devices | grep -E \"dax|pmem|nmem|region\"")
+    check(f"b: Fedora has no such device: {found}", found[:2] == (1, b""))
+    check("  and QEMU has none", len(processes("-nodefaults")) == 2 and len(
+        processes("nvdimm,memdev=windows")) == 1)
+    full = share(a, link, 130)
+
+    own, other = (pathlib.Path(lockdown.QREXEC, name).stat().st_uid - lockdown.FIRST_QREXEC
+                  for name in "ab")
+
+    def attempt(identity):
+        return subprocess.run([sys.executable, "-c", RESIZE, link], capture_output=True, text=True,
+                              check=False, **identity)
+    found = attempt(lockdown.identity(own))
+    check(f"the user of QEMU cannot resize it or open it to others: {found.stdout.split()}",
+          found.stdout.split() == ["refused"] * 3)
+    for what, user in (("QEMU of another qube", lockdown.identity(other)),
+                       ("QubesDB of another qube", lockdown.daemon_identity(other)),
+                       ("qrexec of another qube", lockdown.qrexec_identity(other))):
+        found = attempt(user)
+        check(f"  and the user of {what} cannot open it",
+              not found.stdout and "PermissionError" in found.stderr)
+    b.runner.send_signal(signal.SIGTERM)
+    a.runner.send_signal(signal.SIGTERM)
+    a.ends("SIGTERM", 0, "stopping")
+    b.ends("SIGTERM", 0, "stopping")
+    freed("a clean stop", full, 130)
+
+    a = Qube("a", private=first, windows=True)
+    link = window_file(a)
+    new = only_zeros(link)
+    check("  and the header is new", new != old)
+    check("Fedora starts again", wait_for(lambda: command("a", "true")[0] == 0, 150))
+    full = share(a, link, 512)
+    a.runner.kill()
+    check(f"the runner is killed: nothing is left: {alive()}", wait_for(lambda: not alive(), 10))
+    freed("  and", full, 512)
+
+    a = Qube("a", private=first, windows=True)
+    check("  and after a new start the header is new", only_zeros(window_file(a)) not in (old, new))
+    a.runner.kill()
+    wait_for(lambda: not alive(), 10)
+
+    closed = replaced("qemu-system-x86_64", """[[ $* =~ mem-path=/proc/self/fd/([0-9]+) ]]
+eval "exec ${BASH_REMATCH[1]}>&-"
+exec REAL "$@"
+""")
+    third = new_private("c", "256M")
+    c = Qube("c", private=third, windows=True, path=closed)
+    c.ends("QEMU cannot use the memory", 1, "can't open backing store", 20)
+    check("  and the runner says so too, and the VM never ran", "not started" in c.said()
+          and not mounted(third) and not c.log.read_bytes())
+
+
 DISKS.mkdir()
 temporary = set(os.listdir("/var/tmp"))
 {"disks": tiny, "fedora": fedora, "qrexec": qrexec,
- "terminal": terminal}[sys.argv[1]]()
+ "terminal": terminal, "windows": windows}[sys.argv[1]]()
 left = processes(), set(os.listdir("/var/tmp")) - temporary
 check(f"nothing is left: {left}", not any(left))
 print("PASS")

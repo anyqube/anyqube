@@ -9,6 +9,7 @@ import subprocess
 import time
 
 import disks
+import window_memory
 
 # QEMU's own seccomp filter. QEMU ends if it cannot set it.
 SANDBOX = ["-sandbox", "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny"]
@@ -105,11 +106,11 @@ def disk_options(files):
     return options
 
 
-def start(spawn, settings, vhost, cid, console, files=None):
+def start(spawn, settings, vhost, cid, console, files=None, windows=None):
     """Start a paused VM. The open device vhost already has the CID.
 
     spawn(arguments, fds, ...) starts a child process that inherits fds. files are the
-    disks from disks.open_all, or None.
+    disks from disks.open_all, or None. windows is the memory from window_memory.create, or None.
     Returns the process, a function that lets the VM run, and one that waits for its end
     and returns 0 if the VM powered itself off, or else what happened."""
     ours, theirs = socket.socketpair()
@@ -121,18 +122,23 @@ def start(spawn, settings, vhost, cid, console, files=None):
         extra, words = disk_options(files), disks.kernel_options()
         pipe, output = os.pipe()
         copy = Console(pipe, console)
+    machine, memory, more = "q35,accel=kvm", str(settings["memory"]), []
+    if windows:
+        machine += ",nvdimm=on"
+        memory, more = window_memory.options(windows, settings["memory"])
+    inherited = [*(files or {}).values(), *([windows] if windows else [])]
     with theirs:
         process = spawn([
-            "qemu-system-x86_64", "-S", "-machine", "q35,accel=kvm", "-cpu", "host",
-            "-m", str(settings["memory"]), "-smp", "1", "-nodefaults", "-no-user-config",
+            "qemu-system-x86_64", "-S", "-machine", machine, "-cpu", "host",
+            "-m", memory, "-smp", "1", "-nodefaults", "-no-user-config",
             "-no-reboot", "-display", "none", "-nic", "none", "-serial", "stdio",
             "-chardev", f"socket,id=control,fd={theirs.fileno()}",
             "-mon", "chardev=control,mode=control",
             # QEMU sets the CID again. The kernel allows that on the same open device.
             "-device", f"vhost-vsock-pci,guest-cid={cid},vhostfd={vhost.fileno()}",
-            *extra, "-kernel", kernel, "-initrd", initrd,
+            *extra, *more, "-kernel", kernel, "-initrd", initrd,
             "-append", " ".join(["console=ttyS0 panic=-1 quiet", *words]), *SANDBOX,
-        ], (theirs.fileno(), vhost.fileno(), *(file.fileno() for file in (files or {}).values())),
+        ], (theirs.fileno(), vhost.fileno(), *(file.fileno() for file in inherited)),
             stdout=output)
     if copy:
         os.close(output)

@@ -8,7 +8,7 @@
 | Template | An official Qubes template, pinned by checksum and signature, never modified. Our changes are copied into the temporary layer at each start |
 | Kernel | A pinned Fedora kernel with all its modules, and our own small initramfs, kept outside the template |
 | Xen vchan | Replaced by a vchan library that uses vsock |
-| Xen shared memory for window pixels | Replaced by a shared memory device |
+| Xen shared memory for window pixels | Replaced by a virtual memory module that the qube and the host share |
 | QubesDB (settings) | Kept, unchanged where possible |
 | `qubesd` | Replaced by a small runner |
 
@@ -225,6 +225,15 @@ Known limits:
   The VM can write such lines itself, so only printable ASCII, 200 characters per line and
   100 repair lines are shown. A refusal can turn success into an error, and nothing else
   depends on this text. The runner itself reads from the disk whether it was stopped cleanly.
+- **With `"windows": true` a qube shares memory with the host, for the pictures of its windows.**
+  Nothing shows them yet. `window_memory` is its size in MiB: even, from 64 to 4096, and 512 if it
+  is missing. Without `"windows": true` it is refused, because it would do nothing.
+- **That memory is a file without a name, in memory.** QEMU offers it as a virtual memory module.
+  It is new at every start and gone when the runner and QEMU have ended. The host needs real
+  memory only for the parts that were used, and gets it back only then.
+- **Nobody can change the size of that memory**, because the kernel seals it. A host program that
+  reads it would otherwise crash. It belongs to root, and only the group of this qube's QEMU may
+  open it too. So QEMU cannot open it to others.
 
 All of them share one lock per qube name, so a name is free only when all have ended. A qube
 cannot be called `ro` or `*.ro`: its daemon would delete a socket of the computer itself

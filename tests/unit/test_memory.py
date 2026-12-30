@@ -110,7 +110,7 @@ class Talk(unittest.TestCase):
 
 class Header(unittest.TestCase):
     def test_header(self):
-        header = measure.dax_header()
+        header = measure.dax_header(128 << 20)
         self.assertEqual(len(header), 4096)
         self.assertEqual(header[:16], b"NVDIMM_DAX_INFO\0")
         self.assertNotEqual(header[16:32], bytes(16))

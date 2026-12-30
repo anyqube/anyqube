@@ -15,10 +15,12 @@ import re
 import secrets
 import signal
 import statistics
-import struct
 import subprocess
 import sys
 import threading
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "runner"))
+from window_memory import START as DAX_START, dax_header  # noqa: E402
 
 KVM = "/dev/kvm"
 CPUINFO = "/proc/cpuinfo"
@@ -27,7 +29,6 @@ HALF = 64 * MB
 ROUNDS = 5
 TIME_LIMIT = 500  # seconds; more than all copies can take, because speed.c limits each
 PR_SET_PDEATHSIG = 1
-DAX_START = 2 * MB  # of the module's memory, before the part that the VM sees as /dev/dax0.0
 DECIDES = "dax"  # the plan is to share window memory this way
 WAYS = {
     "dax": "memory module (/dev/dax0.0)",
@@ -68,24 +69,6 @@ def pattern(seed, size):
     seeds = seed.to_bytes(8, "little") * (size // 8)
     mixed = int.from_bytes(words, "little") ^ int.from_bytes(seeds, "little")
     return mixed.to_bytes(size, "little")
-
-
-def dax_header():
-    """Tells Linux to offer the module as /dev/dax0.0. It is "struct nd_pfn_sb" in Linux'
-    drivers/nvdimm/pfn.h, and belongs 4096 bytes after the start of the module."""
-    page = 4096
-    head = struct.pack("<16s16s16sIHHQQIIIIIH", b"NVDIMM_DAX_INFO", secrets.token_bytes(16),
-                       bytes(16),  # the parent has no name
-                       0, 1, 4,  # flags, version 1.4
-                       DAX_START, 2 * HALF // page,
-                       1,  # Linux keeps its notes about the pages in normal memory
-                       0, 0, 2 * MB,  # nothing unused at the start and end; alignment
-                       page, 64).ljust(page - 8, b"\0")
-    low = high = 0  # Fletcher's checksum; the field itself counts as zero
-    for (word,) in struct.iter_unpack("<I", head + bytes(8)):
-        low = (low + word) % 2**32
-        high = (high + low) % 2**32
-    return head + struct.pack("<II", low, high)
 
 
 def talk(lines, send, ivshmem, dax):
@@ -174,7 +157,7 @@ def run(kernel, initramfs, stopper):
     os.ftruncate(fd, 2 * HALF)
     module = os.memfd_create("anyqube-memory-module")
     os.ftruncate(module, DAX_START + 2 * HALF)
-    os.pwrite(module, dax_header(), 4096)
+    os.pwrite(module, dax_header(2 * HALF), 4096)
     log = []
     libc, me = ctypes.CDLL(None), os.getpid()
 
