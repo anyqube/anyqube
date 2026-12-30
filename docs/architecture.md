@@ -14,7 +14,7 @@ Collected on 29 December 2026 from the development branches (Qubes 4.4 component
 ## Overview
 
 The planned system. The vchan library and a small runner exist today, and the official
-template boots in tests. The runner starts it with a private disk, still without QubesDB in it.
+template boots in tests. The runner starts it with a private disk and gives it its settings.
 
 ```
  Ubuntu host                                    Qube (VM on QEMU/KVM)
@@ -41,7 +41,7 @@ right to left is hostile input.
 | vchan library | `vchan-vsock/` | Works in tests |
 | VM test | `tests/vsock/` | Runs in CI |
 | Template start | `template/` | Boots in tests with a fake private disk, without working Qubes programs |
-| QubesDB | upstream, unchanged | Runs in a tiny VM in CI; not in a real qube, issue #4 |
+| QubesDB | upstream, unchanged | Runs in a tiny VM and in the template in CI; not in a real qube |
 | qrexec and policy | upstream, unchanged; `runner/qrexec_policy.py` | Runs in CI without a VM; not in a real qube, issue #5 |
 | Runner | `runner/` | Starts and stops a tiny VM with QubesDB, and the template with a fake private disk, in CI |
 | Network, display, sound, devices | open | No issue yet |
@@ -55,7 +55,7 @@ right to left is hostile input.
 - Kernel, initramfs and modules normally come from the Qubes host, not from the
   template. (read)
 - `qubes-sysinit` waits for `/dev/xen/xenbus` without a time limit. It also needs
-  QubesDB. Both block a start without Xen. (read)
+  QubesDB. The template start removes the wait. (tested)
 
 ## Channels
 
