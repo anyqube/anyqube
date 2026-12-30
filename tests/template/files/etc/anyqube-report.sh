@@ -30,8 +30,10 @@ done
 # These lines differ between boots, so they are not in the expected report.
 udevadm settle
 for disk in /dev/nvme?n? /dev/sd?; do
-    [ ! -b "$disk" ] || echo "ANYQUBE-OTHER-DISK ${disk%?}" \
-        "$(udevadm info --query=property --property=ID_SERIAL_SHORT,ID_SCSI_SERIAL --value "$disk" | tr '\n' ' ')"
+    [ -b "$disk" ] || continue
+    links=$(udevadm info --query=symlink "$disk" | grep -ow 'xvd[a-z0-9]*' | tr '\n' ' ')
+    echo "ANYQUBE-OTHER-DISK $disk" \
+        "$(udevadm info --query=property --property=ID_SERIAL_SHORT --value "$disk") ${links:-no name of ours}"
 done
 echo "ANYQUBE-PRIVATE-NAME $(readlink -f /dev/xvdb)"
 file=/home/user/anyqube-test

@@ -51,7 +51,7 @@ repairs() { # The damaged disk loses a file. The host must see its name, and the
     echo "repaired, and the host sees which file was removed"
 }
 boot_expected() { # NAME [QEMU_OPTIONS...]; boots with the private disk of the test
-    boot "$1" "$private" tests/template/files "" "${@:2}"
+    boot "$1" "$private" "${FILES:-tests/template/files}" "" "${@:2}"
     diff -u "$expected" "$tmp/$1" || { echo "FAIL: boot $1 gave another report" >&2; exit 1; }
 }
 check_kept() { # NAME DEVICE; the file of boot 1 is there, on a disk that had this name
@@ -169,16 +169,23 @@ boot_expected 1
 written=$(sed -n 's/^ANYQUBE-HOME new //p' "$tmp/1.all")
 [ -n "$written" ] || { echo "FAIL: boot 1 wrote no file in /home" >&2; exit 1; }
 # Disks of other types, with the serial and the label of the private disk, must stay unchanged.
+# Today they lack the attribute that our udev rules read, so the rules would ignore them even
+# without asking for a virtio disk. A copy of the rules reads the serial that they do have.
+cp -r tests/template/files "$tmp/rules"
+mkdir -p "$tmp/rules/etc/udev/rules.d"
+sed 's/ATTR{serial}/ENV{ID_SERIAL_SHORT}/' template/files/etc/udev/rules.d/90-anyqube.rules \
+    > "$tmp/rules/etc/udev/rules.d/91-test.rules"
+grep -q 'ENV{ID_SERIAL_SHORT}=="anyqube-private", SYMLINK+="xvdb"' "$tmp/rules/etc/udev/rules.d/91-test.rules"
 others=(-device virtio-scsi-pci -device qemu-xhci)
 for type in nvme scsi-hd usb-storage; do
     cp "$tmp/bare.img" "$tmp/$type.img"
     others+=(-drive "if=none,id=$type,format=raw,file=$tmp/$type.img"
         -device "$type,drive=$type,serial=anyqube-private")
 done
-DISK_ORDER="private swap modules layer root" boot_expected 2 "${others[@]}"
+FILES=$tmp/rules DISK_ORDER="private swap modules layer root" boot_expected 2 "${others[@]}"
 check_kept 2 /dev/vda
-[ "$(grep -c '^ANYQUBE-OTHER-DISK .*anyqube-private' "$tmp/2.all")" = 3 ] ||
-    { cat "$tmp/2.all"; echo "FAIL: Fedora did not see the three other disks" >&2; exit 1; }
+[ "$(grep -cE '^ANYQUBE-OTHER-DISK [^ ]+ anyqube-private no name of ours$' "$tmp/2.all")" = 3 ] ||
+    { cat "$tmp/2.all"; echo "FAIL: not three other disks, or one has a name of ours" >&2; exit 1; }
 for type in nvme scsi-hd usb-storage; do
     cmp "$tmp/bare.img" "$tmp/$type.img" || { echo "FAIL: $type was changed" >&2; exit 1; }
 done
