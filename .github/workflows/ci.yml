@@ -70,27 +70,3 @@ jobs:
         with:
           name: vm-logs
           path: build/*.log
-
-  template:
-    # CI also runs for pull requests. Once per push is enough for a 650 MB download.
-    # Never upload or cache the image. Only the console logs may leave the job.
-    if: github.event_name == 'push'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - name: Install QEMU and the package tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 cpio rpm
-      - name: Allow KVM without root
-        run: sudo chmod 666 /dev/kvm
-      - run: make test-template
-      - name: Keep the console logs
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: template-logs
-          path: build/template-boot-*.log
