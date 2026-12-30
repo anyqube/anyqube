@@ -14,5 +14,9 @@ settings="$(qubesdb-read /name 2>&1) $(uname -n) ${zone#*/zoneinfo/} $(date +%z)
 for unit in anyqube-settings qubes-sysinit qubes-meminfo-writer; do
     settings+=" $(systemctl is-active $unit)"
 done
-# The login service cuts off programs that opened the console before it. So open it each time.
-while printf '\nANYQUBE-SETTINGS %s\nANYQUBE-MODULES %s\nANYQUBE-WORK %s %s\n' "$settings" "${modules:-loaded }$place" "$found" "$(cat "$file")" > /dev/ttyS0; do sleep 1; done
+# The login service cuts off programs that opened the console before it. So open it each time,
+# and go on when a write fails.
+while true; do
+    printf '\nANYQUBE-SETTINGS %s\nANYQUBE-MODULES %s\nANYQUBE-WORK %s %s\n' "$settings" "${modules:-loaded }$place" "$found" "$(cat "$file")" > /dev/ttyS0
+    sleep 1
+done

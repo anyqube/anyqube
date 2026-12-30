@@ -55,7 +55,9 @@ qube cleanly; a second Ctrl-C kills it, and unsaved work is lost.
 Such a qube also needs `qrexec-daemon` and `qrexec-client` in root's `PATH`. They, their
 libraries and `runner/qrexec_policy.py` must be readable for everyone too.
 `sudo runner/command.py NAME 'COMMAND'` runs a command in it as the normal user, and with
-`--root` as root. The tests that start such a qube refuse to run on a Qubes computer.
+`--root` as root. `sudo runner/command.py --terminal NAME` opens a terminal in it; this needs
+`tmux` on the host, and `runner/` must be readable for everyone. The last line shows the name of
+the qube. The tests that start such a qube refuse to run on a Qubes computer.
 
 ## Where to look
 

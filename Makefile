@@ -3,7 +3,7 @@ CFLAGS ?= -std=c11 -O2 -g -Wall -Wextra -Werror
 B := build
 QDB := $(B)/qubesdb/src
 
-.PHONY: test test-vm test-memory test-qubesdb test-qrexec test-template test-runner-fedora clean
+.PHONY: test test-vm test-memory test-qubesdb test-qrexec test-template test-runner-fedora test-passt clean
 VCHAN_SRC := $(addprefix vchan-vsock/,init.c io.c ring.c socket.c)
 VCHAN_HDR := $(wildcard vchan-vsock/*.h)
 
@@ -12,7 +12,7 @@ test: $(B)/unit_hello $(B)/unix_client $(B)/unit_vchan $(B)/vchan_host $(B)/unit
 	$(B)/unit_vchan
 	$(B)/unit_memory
 	python3 -m unittest discover -s tests/unit -v
-	for f in tests/vsock/*.sh tests/memory/run.sh tests/qubesdb/*.sh tests/qrexec/*.sh tests/runner/*.sh scripts/*.sh template/*.sh template/files/etc/*.sh tests/template/*.sh tests/template/files/etc/*.sh; do bash -n $$f || exit 1; done
+	for f in tests/vsock/*.sh tests/memory/run.sh tests/qubesdb/*.sh tests/qrexec/*.sh tests/runner/*.sh tests/passt/run.sh scripts/*.sh template/*.sh template/files/etc/*.sh tests/template/*.sh tests/template/files/etc/*.sh; do bash -n $$f || exit 1; done
 
 test-vm: $(B)/init $(B)/vchan_host $(B)/libvchan.so $(B)/memory.cpio
 	tests/vsock/run.sh
@@ -43,9 +43,13 @@ test-runner-fedora: $(B)/template_init $(B)/libvchan.so
 	template/fetch.sh
 	SYSTEMD=1 tests/qubesdb/build.sh
 	HOST_ONLY=1 tests/qrexec/build.sh
+	tests/runner/run.sh terminal
 	tests/runner/run.sh qrexec
 	tests/runner/run.sh fedora
 	template/fetch.sh # checks that the template is unmodified
+
+test-passt:
+	tests/passt/run.sh
 
 $(B):
 	mkdir -p $@

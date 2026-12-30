@@ -1,15 +1,20 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Starts qubes with disks. Called by run.sh: "disks" uses the tiny VM, which ignores the
-power button, and "fedora" and "qrexec" the template. All private disks are fake and made here."""
+power button, and "fedora", "qrexec" and "terminal" the template. All private disks are fake and
+made here."""
+import fcntl
 import hashlib
 import json
 import os
 import pathlib
 import re
 import shutil
+import select
 import signal
+import struct
 import subprocess
 import sys
+import termios
 import time
 
 sys.path.insert(0, "runner")
@@ -503,9 +508,200 @@ def fedora():
     check("the modules disk is unchanged", state(modules) == before)
 
 
+class Screen:
+    """A terminal of the host. As with sudo, it belongs to a person, not to root."""
+    PERSON = lockdown.FIRST_USER + 196607  # the last user that run.sh maps
+
+    def __init__(self):
+        self.ours, self.theirs = os.openpty()
+        os.fchown(self.theirs, self.PERSON, -1)
+        os.fchmod(self.theirs, 0o620)
+        self.resize(24, 80)
+        self.before, self.seen, self.all = termios.tcgetattr(self.theirs), b"", b""
+
+    def resize(self, rows, columns):
+        fcntl.ioctl(self.theirs, termios.TIOCSWINSZ, struct.pack("4H", rows, columns, 0, 0))
+
+    def start(self, arguments, **options):
+        return subprocess.Popen(
+            arguments, stdin=self.theirs, stdout=self.theirs, stderr=self.theirs,
+            start_new_session=True, **options,
+            preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
+
+    def type(self, data):
+        os.write(self.ours, data)
+
+    def shows(self, what, text, seconds=20):
+        """Waits until the terminal received this. Forgets everything up to it."""
+        def found():
+            while select.select([self.ours], [], [], 0)[0]:
+                data = os.read(self.ours, 65536)
+                self.seen, self.all = self.seen + data, self.all + data
+            return text in self.seen
+        ok = wait_for(found, seconds)
+        check(f"{what}: {text!r}" + ("" if ok else f" is not in {self.seen!r}"), ok)
+        self.seen = self.seen.partition(text)[2]
+
+    def restored(self):
+        check("  and the terminal has its old screen and settings", b"\x1b[?1049l" in self.all
+              and termios.tcgetattr(self.theirs) == self.before)
+
+    def last_line(self):
+        """Lets another tmux draw everything that arrived here, and returns its last line."""
+        (RUN / "arrived").write_bytes(self.all)
+        tmux = ["tmux", "-f", "/dev/null", "-S", RUN / "judge"]
+        subprocess.run([*tmux, "new-session", "-d", "-x", "80", "-y", "24", ";", "set", "status",
+                        "off", ";", "respawn-pane", "-k", f"stty raw -echo; cat {RUN}/arrived; "
+                        f"touch {RUN}/drawn; sleep 100"], check=True)
+        wait_for((RUN / "drawn").exists, 10)
+        time.sleep(0.5)
+        lines = subprocess.check_output([*tmux, "capture-pane", "-p"], text=True).split("\n")
+        subprocess.run([*tmux, "kill-server"], check=True)
+        return lines[23]
+
+
+BECOME = """import os, sys
+sys.path.insert(0, "runner")
+import lockdown
+lockdown.become_qrexec(int(sys.argv[1]))
+try:
+    os.close(os.open(os.ttyname(0), os.O_RDWR))
+    sys.exit("this user can open the terminal by name, so the test shows nothing")
+except PermissionError:
+    os.execvp(sys.argv[2], sys.argv[2:])"""
+
+
+def tmux_alone():
+    """tmux works as the user of a qrexec-daemon, in a terminal that this user cannot open."""
+    check("tmux is installed", shutil.which("tmux"))
+    user = lockdown.FIRST_QREXEC + 1  # no VM has the CID 1
+    folder, screen = lockdown.prepare_qrexec("alone", 1), Screen()
+    inside = 'echo "user $(id -u)"; read -r x; echo "got $x"; read -r x; stty size; read -r x'
+    client = screen.start(
+        [sys.executable, "-c", BECOME, str(user), "tmux", "-f", "/dev/null",
+         "-S", f"{folder}/terminal", "new-session", "sh", "-c", inside],
+        env={"PATH": os.environ["PATH"], "TERM": "xterm-256color"})
+    screen.shows("tmux draws, as the user of the daemon", f"user {user}".encode())
+    screen.type(b"hello\r")
+    screen.shows("  and takes input", b"got hello")
+    screen.resize(30, 100)
+    time.sleep(1)
+    screen.type(b"\r")
+    screen.shows("  and follows the size, less its own line", b"29 100")
+    screen.type(b"\r")
+    check("  and ends without an error", client.wait(10) == 0)
+    screen.shows("  and says so", b"[exited]")
+    screen.restored()
+    check("  and nothing of that user is left", wait_for(lambda: not processes_of(user), 10))
+    lockdown.remove_qrexec("alone")
+
+
+def processes_of(user):
+    """The process IDs of this user, without ended ones that nobody here collects."""
+    lines = subprocess.check_output(["ps", "-eo", "pid=,uid=,stat="], text=True).splitlines()
+    return [pid for pid, owner, stat in map(str.split, lines)
+            if owner == str(user) and stat[0] != "Z"]
+
+
+# Window title, clipboard, a link, a title hidden in the passthrough of tmux, clear the screen,
+# then write to the last line.
+HOSTILE = (r"printf '\033]0;x\007\033]2;x\033\\\033]52;c;eHh4\007\033]8;;http://x.invalid\033\\"
+           r"link\033]8;;\033\\\033Ptmux;\033\033]2;x\007\033\\\033c\033[r\033[2J\033[3J"
+           r"\033[999;1Hfake'")
+REACHES = re.compile(rb"\x1b\](?:0|1|2|8|52);")
+
+
+def open_terminal(name, *options):
+    screen = Screen()
+    client = screen.start(["runner/command.py", "--terminal", *options, name],
+                          env={**os.environ, "TERM": "xterm-256color"})
+    screen.shows("tmux asks what the terminal is", b"\x1b[>q")
+    screen.type(b"\x1bP>|iTerm2 3.5\x1b\\")  # tmux passes links on to this one by default
+    screen.shows(f"a prompt appears {options}", b"# " if options else b"$ ")
+    return screen, client
+
+
+def use_terminal():
+    screen, client = open_terminal("a")
+    screen.type(b"echo I am $(id -un).\r")
+    screen.shows("commands work, as the normal user", b"I am user.")
+    screen.type(b"echo size $(stty size).\r")
+    screen.shows("the size is that of the host, less the last line", b"size 23 80.")
+    screen.resize(30, 100)
+    screen.type(b'until [ "$(stty size)" = "29 100" ]; do sleep 0.2; done; echo new $((1+1)).\r')
+    screen.shows("  also after a change", b"new 2.")
+    screen.type(b"echo go $((1+2)).; sleep 1000\r")
+    screen.shows("a program runs", b"go 3.")
+    screen.type(b"\x03")
+    screen.type(b"echo code $?.\r")
+    screen.shows("  and Ctrl-C ends it, not the session", b"code 130.")
+    screen.type(b"true\r\x04")
+    check(f"Ctrl-D ends the session: {client.wait(20)}", client.returncode == 0)
+    screen.shows("  and tmux says so", b"[exited]")
+    screen.restored()
+
+    screen, client = open_terminal("a", "--root")
+    screen.type(b"echo I am $(id -un).\r")
+    screen.shows("commands work, as root", b"I am root.")
+    screen.type(b"exit 7\r")
+    check(f"the exit code arrives: {client.wait(20)}", client.returncode == 7)
+
+    raw = command("a", HOSTILE)[1]
+    check("a hostile qube sends all this", len(REACHES.findall(raw)) == 6)
+    screen, client = open_terminal("a")
+    screen.type(HOSTILE.encode() + b"; echo; echo sent $((2+2)).\r")
+    screen.shows("  and it is drawn", b"sent 4.")
+    check(f"  but no command reaches the terminal: {REACHES.findall(screen.all)}",
+          not REACHES.search(screen.all))
+    line = screen.last_line()
+    check(f"  and the last line still shows the name: {line!r}", line.strip() == "qube a")
+    client.terminate()
+    check(f"SIGTERM ends the session: {client.wait(20)}", client.returncode == 255)
+    screen.shows("  and the program says so", b"the connection to a broke")
+    screen.restored()
+
+
+def refuses():
+    screen, empty = Screen(), RUN / "empty"
+    empty.mkdir()
+    for what, reason, options in [
+            ("input is not a terminal", b"must be a terminal", {"stdin": subprocess.DEVNULL}),
+            ("output is not a terminal", b"must be a terminal", {"stdout": subprocess.DEVNULL}),
+            ("no tmux", b"tmux is not in PATH", {"env": {**os.environ, "PATH": str(empty)}})]:
+        done = subprocess.run(
+            [sys.executable, "runner/command.py", "--terminal", "a"], timeout=20, check=False,
+            stderr=subprocess.PIPE, **{"stdin": screen.theirs, "stdout": screen.theirs, **options})
+        check(f"refused, {what}: {done.stderr}", done.returncode == 125 and reason in done.stderr)
+
+
+def terminal():
+    # In that of the host, the terminals have a group that is not mapped here.
+    subprocess.run(["mount", "-t", "devpts", "-o", "mode=620,ptmxmode=666", "devpts", "/dev/pts"],
+                   check=True)
+    tmux_alone()
+    use_template()
+    a = Qube("a", private=new_private("a", "256M"))
+    check("Fedora runs commands", wait_for(lambda: a.runner.poll() is not None or
+                                           command("a", "true")[0] == 0, 150)
+          and a.runner.poll() is None)
+    refuses()
+    use_terminal()
+
+    screen, client = open_terminal("a")
+    user = pathlib.Path(lockdown.QREXEC, "a").stat().st_uid
+    os.kill(processes("-nodefaults")[0], signal.SIGKILL)
+    check(f"the VM is killed: {client.wait(30)}", client.returncode == 255)
+    screen.shows("  and the program says so", b"the connection to a broke")
+    screen.restored()
+    a.ends("the VM is killed", 1, "")
+    check(f"  and nothing is left: {alive()} {processes_of(user)} {os.listdir(lockdown.QREXEC)}",
+          wait_for(lambda: not (alive() or processes_of(user) or os.listdir(lockdown.QREXEC)), 10))
+
+
 DISKS.mkdir()
 temporary = set(os.listdir("/var/tmp"))
-{"disks": tiny, "fedora": fedora, "qrexec": qrexec}[sys.argv[1]]()
+{"disks": tiny, "fedora": fedora, "qrexec": qrexec,
+ "terminal": terminal}[sys.argv[1]]()
 left = processes(), set(os.listdir("/var/tmp")) - temporary
 check(f"nothing is left: {left}", not any(left))
 print("PASS")
