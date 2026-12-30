@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Starts qubes with disks. Called by run.sh: "disks" uses the tiny VM, which ignores the
-power button, and "fedora" the template. All private disks are fake and made here."""
+power button, and "fedora" and "qrexec" the template. All private disks are fake and made here."""
 import hashlib
 import json
 import os
@@ -11,6 +11,9 @@ import signal
 import subprocess
 import sys
 import time
+
+sys.path.insert(0, "runner")
+import lockdown  # noqa: E402
 
 RUN = pathlib.Path("/run")
 DISKS = RUN / "disks"
@@ -241,11 +244,200 @@ exec REAL "$1" $(($2 > 3 ? $2 - 1 : 4)) "$3"
           and not pathlib.Path("/run/anyqube/mars.lock").exists())  # made before QEMU starts
 
 
-def fedora():
-    set_zone("Asia/Kathmandu")
+def use_template():
     FIX.update(kernel=f"{BUILD}/template/vmlinuz", template=f"{BUILD}/template/root.img",
                initrd=str(initrd("good")), memory=2048,
                modules=f"{BUILD}/template/modules.img")
+
+
+def command(name, text, *options, data=b""):
+    """Runs this in the qube. Returns the exit code, the output and the error output."""
+    done = subprocess.run(["runner/command.py", *options, name, text], input=data,
+                          capture_output=True, timeout=120, check=False)
+    return done.returncode, done.stdout, done.stderr
+
+
+def running(name, text):
+    """Starts this in the qube and waits until it runs there."""
+    client = subprocess.Popen(["runner/command.py", name, f"echo started; {text}"],
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL)
+    check(f"{name}: runs {text!r}", client.stdout.readline() == b"started\n")
+    return client
+
+
+def alive(*words):
+    """The process IDs of everything that belongs to a qube, also qrexec and the runner.
+    Not those in state Z: they have ended, and nobody here collects them."""
+    lines = subprocess.check_output(["ps", "-eww", "-o", "pid=,stat=,args="], text=True)
+    return [int(line.split()[0]) for line in lines.splitlines() if re.search(
+        r"^ *\d+ [^Z].*(qemu-system-x86_64 |qubesdb-daemon |qrexec-|run\.py |command\.py )", line)
+        and set(words) <= set(re.split(r"[ /]", line))]
+
+
+def cut_off(what, clients):
+    codes = [client.wait(30) for client in clients]
+    check(f"{what}: no command looks like success: {codes}", 0 not in codes)
+
+
+CONNECT = """import socket, sys
+with socket.socket(socket.AF_UNIX) as s:
+    print(s.connect_ex(sys.argv[1]))"""
+
+
+def check_socket(name, other):
+    """Who can open the socket for the commands of this qube?"""
+    folder = pathlib.Path(lockdown.QREXEC, name)
+    own = folder.stat().st_uid - lockdown.FIRST_QREXEC
+    cid = pathlib.Path(lockdown.QREXEC, other).stat().st_uid - lockdown.FIRST_QREXEC
+
+    def connects(identity):
+        return int(subprocess.check_output(
+            [sys.executable, "-c", CONNECT, folder / f"qrexec.{name}"], **identity)) == 0
+    others = [lockdown.daemon_identity(cid), lockdown.qrexec_identity(cid), lockdown.identity(cid),
+              lockdown.daemon_identity(own), lockdown.identity(own)]
+    check("no other daemon and no QEMU can open the socket for commands",
+          not any(map(connects, others)) and connects(lockdown.qrexec_identity(own)))
+    folder.chmod(0o711)  # without the protection the same attempt works
+    check("  and only the mode of the directory stops them", all(map(connects, others)))
+    folder.chmod(0o700)
+
+
+def check_rights(name):
+    """qrexec-daemon and qrexec-client have no rights of root while a command runs."""
+    client = running(name, "exec sleep 1000")
+    user = str(pathlib.Path(lockdown.QREXEC, name).stat().st_uid)
+    wanted = {"Uid": [user] * 4, "Gid": [user] * 4, "Groups": [], "CapPrm": ["0" * 16],
+              "CapEff": ["0" * 16], "NoNewPrivs": ["1"]}
+    daemon = alive("qrexec-daemon", name)
+    for process in *daemon, client.pid:
+        lines = pathlib.Path(f"/proc/{process}/status").read_text().splitlines()
+        status = dict(line.split(":", 1) for line in lines)
+        found = {key: status[key].split() for key in wanted}
+        check(f"{status['Name'].strip()} has no root rights: {found}", found == wanted)
+    check("  and these were both", len(daemon) == 1)
+    client.kill()
+    client.wait()
+
+
+def calls(ran):
+    """Two functions with which Fedora calls the host."""
+    def call(name, target, service="test.Host"):
+        ran.unlink(missing_ok=True)
+        code, output, _ = command(name, f"echo hi | qrexec-client-vm {target} {service}")
+        return code, output, ran.exists()
+
+    def refused(qube, target, reason):
+        found = call(qube.name, target)
+        lines = [line for line in qube.said().splitlines() if line.startswith(
+            f"qrexec-policy: refused test.Host from {qube.name} to {target}: {reason}")]
+        check(f"{qube.name}: a call to {target} is refused and logged: {found} {lines}",
+              found == (126, b"", False) and len(lines) == 1)
+    return call, refused
+
+
+def qrexec():
+    use_template()
+    services, rules, ran = RUN / "services", RUN / "rules", RUN / "ran/file"
+    services.mkdir()
+    ran.parent.mkdir()
+    ran.parent.chmod(0o777)
+    (services / "test.Host").write_text(f"""#!/bin/sh
+read -r line
+echo "$QREXEC_REMOTE_DOMAIN sent $line to $(id -u)"
+touch {ran}
+exit 5
+""", encoding="utf-8")
+    (services / "test.Host").chmod(0o755)
+    path = replaced("qrexec-daemon", f"""export QREXEC_SERVICE_PATH={services}
+export ANYQUBE_QREXEC_RULES={rules}
+exec REAL "$@"
+""")
+
+    def no_agent(etc):
+        folder = etc / "systemd/system/qubes-qrexec-agent.service.d"
+        folder.mkdir()
+        (folder / "50_test.conf").write_text(
+            "[Unit]\nConditionPathExists=/missing\n", encoding="utf-8")
+
+    first, second = new_private("a", "256M"), new_private("b", "256M")
+    a, b = Qube("a", path=path, private=first), Qube("b", private=second)
+    c = Qube("c", private=new_private("c", "256M"), initrd=initrd("no-agent", no_agent))
+    began = time.monotonic()
+    ready = wait_for(lambda: a.runner.poll() is not None or
+                     command("a", "echo ready")[:2] == (0, b"ready\n"), 150)
+    check(f"Fedora runs commands after {time.monotonic() - began:.0f} s",
+          ready and a.runner.poll() is None)
+    found = command("a", "echo hello; exit 7")
+    check(f"output and exit code arrive: {found}", found == (7, b"hello\n", b""))
+    found = command("a", "echo out; echo err >&2; exit 3")
+    check(f"error output arrives by itself: {found}", found == (3, b"out\n", b"err\n"))
+    found = command("a", "id -un"), command("a", "id -un", "--root")
+    check(f"a command runs as user, and as root when asked for: {found}",
+          found == ((0, b"user\n", b""), (0, b"root\n", b"")))
+    data = os.urandom(3_000_000)
+    code, output, _ = command("a", "cat", data=data)
+    check(f"3 MB arrive unchanged in both directions: {len(output)}", code == 0 and output == data)
+    found = command("nobody", "true")
+    check(f"a qube that does not run: {found}", found[0] == 125 and b"not running" in found[2])
+    ours, theirs = os.openpty()
+    subprocess.run(["runner/command.py", "a", r"printf 'x\033[1m'"], stdout=theirs,
+                   stdin=subprocess.DEVNULL, check=True)
+    check("a terminal gets no control characters", os.read(ours, 100) == b"x_[1m")
+
+    call, refused = calls(ran)
+    check("b runs commands too", command("b", "true")[0] == 0)
+    refused(b, "dom0", "no usable rules: ANYQUBE_QREXEC_RULES is not set")
+    refused(a, "dom0", "no usable rules")
+    rules.write_text("a test.Host\n", encoding="utf-8")
+    user = pathlib.Path(lockdown.QREXEC, "a").stat().st_uid
+    found = call("a", "dom0")
+    check(f"with a rule the same call works, without root: {found}",
+          found == (5, f"a sent hi to {user}\n".encode(), True))
+    refused(a, "b", "the target is not the host")
+    check_socket("a", "b")
+    check_rights("a")
+
+    worked(c)
+    found = command("c", "true")
+    check(f"Fedora runs but never answers: {found}",
+          found[0] == 125 and b"does not answer" in found[2])
+    c.runner.send_signal(signal.SIGTERM)
+    c.ends("SIGTERM without an answer", 0, "stopping")
+
+    # Each shell could see its own program end first, and go on to a real exit code 0.
+    ends = ["exec sleep 1000", "sleep 1000; exit 0", "sleep 1000 | cat; echo done"]
+    clients = [running("a", text) for text in ends * 5]
+    a.runner.send_signal(signal.SIGTERM)
+    cut_off("Fedora stops", clients)
+    a.ends("SIGTERM", 0, "stopping")
+
+    clients = [running("b", text) for text in ends]
+    b.runner.kill()
+    cut_off("the runner is killed", clients)
+    check(f"  and nothing is left: {alive()}", wait_for(lambda: not alive(), 10))
+
+    a, b = Qube("a", private=first), Qube("b", private=second)
+    check("both start again, one after its runner was killed",
+          wait_for(lambda: command("a", "true")[0] == command("b", "true")[0] == 0, 150))
+    clients = [running("b", text) for text in ends]
+    cid = pathlib.Path(lockdown.QREXEC, "b").stat().st_uid - lockdown.FIRST_QREXEC
+    os.kill(next(vm for vm in processes("-nodefaults") if os.stat(f"/proc/{vm}").st_uid ==
+                 lockdown.FIRST_USER + cid), signal.SIGKILL)
+    cut_off("the VM is killed", clients)
+    b.ends("the VM is killed", 1, "")
+    clients = [running("a", text) for text in ends]
+    os.kill(alive("qrexec-daemon", "a")[0], signal.SIGKILL)
+    a.ends("its qrexec-daemon died", 1, "stopped cleanly because its qrexec-daemon ended")
+    check("  and the disk was stopped cleanly", not needs_recovery(first))
+    cut_off("qrexec-daemon died", clients)
+    check(f"nothing of any qube is left: {alive()} {os.listdir(lockdown.QREXEC)}",
+          not alive() and not os.listdir(lockdown.QREXEC))
+
+
+def fedora():
+    set_zone("Asia/Kathmandu")
+    use_template()
     modules = pathlib.Path(FIX["modules"])
     before = state(modules)
     first, second = new_private("a", "256M"), new_private("b", "256M")
@@ -313,7 +505,7 @@ def fedora():
 
 DISKS.mkdir()
 temporary = set(os.listdir("/var/tmp"))
-{"disks": tiny, "fedora": fedora}[sys.argv[1]]()
+{"disks": tiny, "fedora": fedora, "qrexec": qrexec}[sys.argv[1]]()
 left = processes(), set(os.listdir("/var/tmp")) - temporary
 check(f"nothing is left: {left}", not any(left))
 print("PASS")

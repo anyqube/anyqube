@@ -22,7 +22,8 @@ class Runner(unittest.TestCase):
         for name in "a", "Work-1", "x.y_z", "row", "ro.x", "a" * 31:
             self.assertEqual(run.check_name(name), name)
         for name in ("", "1a", ".x", "-x", "a b", "a/b", "a\n", "é", "a" * 32,
-                     "ro", "x.ro"):  # the last two would delete sockets of others
+                     "ro", "x.ro",  # these two would delete sockets of others
+                     "dom0"):
             with self.subTest(name), self.assertRaises(run.Refused):
                 run.check_name(name)
 
@@ -132,6 +133,30 @@ class Runner(unittest.TestCase):
                 self.assertRaisesRegex(run.Refused, "stop here"):
             run.run("work", {}, None)
         self.assertEqual(found, [True])
+
+    def test_qrexec_gets_no_rules_and_a_closed_directory(self):
+        folder = self.sockets()
+        spawn = mock.Mock()
+        with mock.patch.object(lockdown, "QREXEC", f"{folder}/qrexec"), mock.patch.dict(
+                os.environ, {"ANYQUBE_QREXEC_RULES": "/x", "QREXEC_SERVICE_PATH": "/x"}):
+            (folder / "qrexec/work").mkdir(parents=True)
+            (folder / "qrexec/work/old").touch()  # left by a killed runner
+            run.start_qrexec(spawn, "qrexec-daemon", "work", 3)
+            self.assertEqual(list((folder / "qrexec/work").iterdir()), [])
+            self.assertEqual((folder / "qrexec/work").stat().st_mode & 0o777, 0o700)
+            os.chown.assert_called_once_with(f"{folder}/qrexec/work", *[0x70020003] * 2)
+            # A directory that is left keeps its CID from another qube.
+            with mock.patch.object(lockdown, "FIRST_QREXEC", os.getuid() - 3):
+                self.assertTrue(lockdown.in_use(3))
+        self.assertLessEqual(spawn.call_args.kwargs["env"].keys(),
+                             {"PATH", "LD_LIBRARY_PATH", "QREXEC_STARTUP_NOWAIT",
+                              "QUBES_RPC_CONFIG_PATH"})
+        self.assertEqual(spawn.call_args.kwargs["qrexec_of"], 3)
+
+    def test_only_a_qrexec_user_is_taken(self):
+        for user in 0, 1000, lockdown.FIRST_DAEMON + 3, lockdown.FIRST_QREXEC:
+            with self.subTest(user), self.assertRaises(OSError):
+                lockdown.become_qrexec(user)
 
     def test_user_in_use(self):
         with mock.patch.object(lockdown, "FIRST_USER", os.getuid()):
