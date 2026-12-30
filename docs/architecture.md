@@ -75,8 +75,8 @@ Qubes programs talk through the vchan library. The library is the main place to 
 - It asks the socket `/run/qubes/policy.sock` before that program. Whoever starts the daemon
   must make sure that no such socket answers. (read)
 - The runner puts a file of root in that place before any QubesDB daemon starts. A QubesDB
-  daemon cannot replace or delete it, and connecting to it fails. (tested) `qrexec-daemon`
-  then goes on to our program. (read)
+  daemon cannot replace or delete it, and connecting to it fails. `qrexec-daemon`
+  then goes on to our program. (tested)
 - It refuses a call if the program is missing, fails or is killed, but waits for one that
   hangs. (tested; the waiting is read)
 - Software updates in a template use a proxy at `127.0.0.1:8082`. (read)
@@ -91,6 +91,9 @@ Qubes programs talk through the vchan library. The library is the main place to 
 - A disconnect is signalled once. Programs must check `libvchan_is_open`. (tested)
 - Non-blocking `send` and `recv` return 0 when they would have to wait, like Xen. (tested)
 - A blocking connect waits forever for a qube that never starts. (read)
+- A program in a qube gives up connecting to the host after about 10 seconds. (tested)
+- Two threads must not wait on the same connection: after a disconnect one of them can wait
+  forever. Check this again before the display and sound programs are added. (read)
 - QubesDB runs with it unchanged, between a tiny VM and its host. (tested)
 - qrexec runs with it unchanged and passes its own socket tests, over local sockets in
   place of vsock. Not in a VM yet. (tested)

@@ -72,8 +72,10 @@ normal one after a VM was killed. If errors remain, the VM stops. Before anyone 
 `anyqube-private.service` checks that `/rw` and `/home` are on the private disk and
 writable, and stops the VM if not, or if the check itself cannot run. `/usr/local` is not
 part of this check. So the VM does not go on with a temporary `/home`, where work would be
-lost. `template/boot.sh` prints the reason of each stop and ends with an error. It does the
-same when the VM crashes or resets: every stop is a reset, never a normal power-off.
+lost. `template/boot.sh` ends with an error after each stop, and after a crash or reset of
+the VM: every stop is a reset, never a normal power-off. It prints the reason of a stop, with
+one exception. If the check before login cannot run, it prints only "The VM crashed or
+restarted", and the cause is in the console output.
 
 Known limits:
 
@@ -117,11 +119,12 @@ free, a second daemon starts, and the qube moves to it when the first one stops.
 
 ## qrexec
 
-- **Our own small program, `runner/qrexec_policy.py`, decides each call of a qube.** It
+- **Our own small program, `runner/qrexec_policy.py`, will decide each call of a qube.** So
+  far only tests use it, because the runner does not start `qrexec-daemon` yet. It
   allows only what a rule names, logs every call it refuses, and never waits. If it is
   missing or fails, the call is refused.
 - **A rule names one qube and one service, with its argument.** There are no wildcards. If
-  the rule file is not set, missing or malformed, every call is refused.
+  the rule file is not set, missing, malformed or not a regular file, every call is refused.
 - **Calls between two qubes are not supported.** vsock connects a qube only with the host.
   An empty target and `@default` are refused too; this can be decided in issue #5.
 - Planned, until the runner starts `qrexec-daemon`: a service that a qube may call on the
@@ -177,6 +180,9 @@ or of another qube.
 Known limits, accepted for now:
 
 - If the runner is killed with `SIGKILL`, the qube stops like in a power cut.
+- If the runner, QEMU and the QubesDB daemon get SIGTERM at the same moment, the VM is cut off,
+  and a file written just before can be lost. A shutdown of Ubuntu probably does this:
+  [issue #43](https://github.com/anyqube/anyqube/issues/43).
 - Nothing backs up the copy on Ubuntu yet. That is needed before a real qube is used daily.
 - When the host's disk is full, QEMU pauses the VM. The runner does not say so yet and does not
   let it continue.
@@ -184,12 +190,12 @@ Known limits, accepted for now:
 - **A hijacked QubesDB daemon can still reach other qubes over vsock.** It needs vsock, and
   every host process has CID 2. It can connect to the ports of another qube. It can also listen
   on another qube's settings port while that is free, and give false settings to a qube that
-  connects then.
+  connects then. While it holds that port, the other qube cannot start.
 - A hijacked QubesDB daemon can read the settings of other qubes, because QubesDB opens its
   read-only sockets to everyone who can enter the directory. It can also take unused names
   there, including those of qrexec, so that another qube cannot start.
-- The kernel's kill on the runner's death covers crashes, not a hostile QEMU. That one could
-  live on, and could release the lock of its own qube.
+- The kernel's kill on the runner's death covers crashes, not a hostile QEMU or a hijacked
+  QubesDB daemon. Either could live on, and could release the lock of its own qube.
 - The group `kvm` also opens /dev/vhost-vsock and /dev/vhost-net. A hostile QEMU could take
   many free CIDs, so that new qubes cannot start. It cannot take CID 2.
 - A bug in KVM or in the kernel's vsock code is not covered.

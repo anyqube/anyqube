@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
+import functools
 import json
 import os
 import pathlib
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -86,6 +88,50 @@ class Runner(unittest.TestCase):
                         for limit in (lockdown.apply, None))
         self.assertEqual((locked.stdout, locked.returncode), ("1\n1\n1\n", -signal.SIGSYS))
         self.assertEqual((free.stdout[:4], free.stdout[-6:]), ("0\n0\n", "alive\n"))
+
+    def sockets(self):
+        """A directory of our own in place of /var/run/qubes. Only root may give files away."""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        for target, name, value in ((lockdown, "SOCKETS", folder.name), (os, "chown", mock.Mock()),
+                                    (os, "fchown", mock.Mock())):
+            patch = mock.patch.object(target, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        return pathlib.Path(folder.name)
+
+    def test_cleanup_spares_longer_names(self):
+        folder = self.sockets()
+        ends = "sock", "ro.sock", "pid", "notify"
+        for name in "work", "work.x", "work-2":
+            for end in ends:
+                (folder / f"qubesdb.{name}.{end}").touch()
+
+        def spawn(_arguments, env, **_options):
+            with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as ready:
+                ready.sendto(b"READY=1", env["NOTIFY_SOCKET"])
+        run.start_qubesdb(spawn, "", "work", 3)
+        self.assertEqual({path.name for path in folder.iterdir()},
+                         {f"qubesdb.{name}.{end}" for name in ("work.x", "work-2") for end in ends})
+
+    def test_policy_socket_is_taken_before_the_daemon_starts(self):
+        folder = self.sockets()
+        found = []
+
+        def spawn(_arguments, daemon_of=None, **_options):
+            if daemon_of is not None:
+                found.append((folder / "policy.sock").is_file())
+            raise run.Refused("stop here")
+        with mock.patch.multiple(
+                run, find_qubesdb=mock.Mock(), take_lock=mock.Mock(),
+                spawner=lambda *_: spawn, claim_cid=lambda: (None, 3)), \
+                mock.patch.object(lockdown, "prepare_sockets",
+                                  functools.partial(lockdown.prepare_sockets, str(folder))), \
+                mock.patch.object(qemu, "start", return_value=(None, None, None)), \
+                mock.patch.object(signal, "signal"), \
+                self.assertRaisesRegex(run.Refused, "stop here"):
+            run.run("work", {}, None)
+        self.assertEqual(found, [True])
 
     def test_user_in_use(self):
         with mock.patch.object(lockdown, "FIRST_USER", os.getuid()):
