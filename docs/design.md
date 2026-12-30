@@ -31,7 +31,7 @@ The template asks for a relabel, which would replace the normal boot, so the ker
 | Units | Why |
 | --- | --- |
 | `qubes-db` | Fails: there is no daemon on the host |
-| `qubes-qrexec-agent` | Fails: it loads a Xen kernel module |
+| `qubes-qrexec-agent` | Fails: this VM has no vsock device |
 | `qubes-gui-agent` | Fails: it reads settings from QubesDB |
 | `qubes-sync-time` | Fails: it asks another qube through the qrexec agent |
 | `qubes-sysinit`, `qubes-relabel-root`, `qubes-relabel-rw` | Not started: they need `qubes-db` |
@@ -148,35 +148,50 @@ free, a second daemon starts, and the qube moves to it when the first one stops.
 
 ## qrexec
 
-- **Our own small program, `runner/qrexec_policy.py`, will decide each call of a qube.** So
-  far only tests use it, because the runner does not start `qrexec-daemon` yet. It
-  allows only what a rule names, logs every call it refuses, and never waits. If it is
+- **Our own small program, `runner/qrexec_policy.py`, decides each call of a qube.** It allows only what a rule names, logs every call it refuses, and never waits. If it is
   missing or fails, the call is refused.
 - **A rule names one qube and one service, with its argument.** There are no wildcards. If
   the rule file is not set, missing, malformed or not a regular file, every call is refused.
 - **Calls between two qubes are not supported.** vsock connects a qube only with the host.
-  An empty target and `@default` are refused too; this can be decided in issue #5.
-- Planned, until the runner starts `qrexec-daemon`: a service that a qube may call on the
-  host runs as the user of that daemon, which is never root.
-- Also planned: if the daemon ends, the qube ends. A running agent does not accept a second
-  daemon.
+  An empty target and `@default` are refused too.
+- **We ship no rules, so every call is refused.** The runner gives `qrexec-daemon` no rule file
+  and passes on no variable that could name one. Fedora asks for the time after the start and
+  every 6 hours; this is refused too, so `qubes-sync-time` fails.
+- **The runner starts one `qrexec-daemon` for each qube with disks**, as the user
+  0x70020000 + CID without extra rights. A service that a qube may call would run as this user.
+- **Its socket is in `/run/anyqube-qrexec/NAME`, which only this user can enter.** qrexec opens
+  the socket to everyone, so in `/var/run/qubes` every other daemon could use it. A killed runner
+  leaves the directory. Its CID is then not used, or a command could reach another qube.
+- **If the daemon ends, the qube is stopped.** A running agent does not accept a second daemon.
+- **The daemon waits for Fedora without a time limit**, because a long disk repair is not an
+  error. If Fedora never answers, the qube runs on and commands fail after 60 seconds.
+- **`runner/command.py` runs a command.** Only root may use it. It becomes the user of the daemon
+  before it reads anything from the qube. On a terminal it replaces control characters.
+- In Fedora, one of our files removes the start of a Xen module from the unit of the agent.
 
-Known limit: a hostile qube can call again and again, and so fill the log.
+Known limits:
+
+- A hostile qube can call again and again, and so fill the log.
+- Each refusal also logs "connection to socket failed". That is `policy.sock`, see Runner, and
+  harmless.
+- A hijacked daemon of one qube could perhaps run commands in another qube while that one
+  starts: it can connect to the port of the agent before the right daemon does.
+- Once a rule exists: if the runner is killed, a host service that is running then lives on.
 
 ## Runner
 
 - **The settings file of a qube holds only what the owner chose.** The runner never writes
   to it. The CID, for example, is chosen at each start and is not in the file.
 - **There is no permanent service of ours.** One runner process runs per qube and ends
-  with it. The VM and the daemon stay its children, and the kernel kills both if the
+  with it. The VM and the daemons stay its children, and the kernel kills them if the
   runner dies, even by `SIGKILL`. A QubesDB daemon built without systemd support would
   leave the runner, so the runner refuses it.
-- **QEMU and the QubesDB daemon never run as root, and each running qube has its own two user
-  numbers:** 0x70000000 + CID for QEMU and 0x70010000 + CID for the daemon. The runner does
+- **QEMU and the daemons never run as root, and each running qube has its own user numbers:**
+  0x70000000 + CID for QEMU, 0x70010000 + CID for QubesDB and 0x70020000 + CID for qrexec. The runner does
   not take a CID while any process still has one of them. QEMU's user must be able to read the
-  kernel and the initramfs, and the daemon's user its program and libraries.
-- **Only root and the daemons can enter /var/run/qubes.** It belongs to root and to the group
-  0x70010000, which all daemons share, with mode 1770. The sticky bit keeps a daemon from
+  kernel and the initramfs, and the users of the daemons their programs and libraries.
+- **Only root and the QubesDB daemons can enter /var/run/qubes.** It belongs to root and to the group
+  0x70010000, which they share, with mode 1770. The sticky bit keeps a daemon from
   removing the files of others. The socket that accepts changes has mode 0600. The runner
   removes what a killed daemon of the same qube left. It refuses to start if something else
   uses the directory, as on a Qubes computer.
@@ -189,7 +204,7 @@ Known limit: a hostile qube can call again and again, and so fill the log.
   from QEMU that is malformed or longer than 64 KiB ends the qube.
 
 - **A qube with disks is stopped, not killed.** The first Ctrl-C, SIGTERM or SIGHUP presses
-  the power button of the VM every 3 seconds, and so does the end of its QubesDB daemon. After
+  the power button of the VM every 3 seconds, and so does the end of one of its daemons. After
   90 seconds, or on a second signal more than a second after the first, the runner kills the
   VM and ends with an error. A VM without disks has nothing to lose and is killed at once.
 - **One qube per private disk.** The runner locks the file itself, so a link to it is refused
@@ -202,9 +217,9 @@ Known limit: a hostile qube can call again and again, and so fill the log.
   100 repair lines are shown. A refusal can turn success into an error, and nothing else
   depends on this text. The runner itself reads from the disk whether it was stopped cleanly.
 
-All three share one lock per qube name, so a name is free only when all have ended. A qube
+All of them share one lock per qube name, so a name is free only when all have ended. A qube
 cannot be called `ro` or `*.ro`: its daemon would delete a socket of the computer itself
-or of another qube.
+or of another qube. Nor `dom0`, which means the host for qrexec.
 
 Known limits, accepted for now:
 
