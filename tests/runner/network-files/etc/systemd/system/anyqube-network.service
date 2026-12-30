@@ -1,5 +1,0 @@
-# SPDX-License-Identifier: GPL-2.0-or-later
-[Unit]
-After=systemd-user-sessions.service
-[Service]
-ExecStart=/bin/bash /etc/anyqube-network.sh

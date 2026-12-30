@@ -188,16 +188,14 @@ def check_settings(qube, zone):
           found == f"{qube.name} {qube.name} {zone} active active inactive")
 
 
-def check_network(qube):
+def check_network(disk):
     """The network services start when asked, and give a qube without a card no network."""
-    def said():
-        return re.findall(r"ANYQUBE-NETWORK (.*?);\r*$", qube.log.read_text(errors="replace"),
-                          re.MULTILINE)
-    wait_for(lambda: any(line.startswith("routes:") for line in said()), 60)
-    lines = said()
-    print("\n".join(dict.fromkeys(lines)), flush=True)
+    report = subprocess.check_output(
+        ["debugfs", "-R", "cat /home/user/anyqube-network", disk], text=True, errors="replace")
+    print(report, flush=True)
+    lines = report.splitlines()
     for what, line in [
-            ("ip, ss and nft run", "programs run"),
+            ("ip, ss and nft run", "programs: run"),
             ("no network service starts by itself", "at boot:" + 5 * " inactive"),
             ("the network services start", "started:" + 5 * " active"),
             ("  and the firewall service did not start again", "restarts: 0"),
@@ -206,9 +204,9 @@ def check_network(qube):
             ("the only network card is the loopback", "cards: lo"),
             ("  with only its own addresses", "addresses: lo 127.0.0.1/8 lo ::1/128"),
             ("  and no route leads elsewhere", "routes:")]:
-        check(f"{qube.name}: {what}", line in lines)
-    check(f"{qube.name}: the firewall rules are loaded", any(
-        re.match("tables: .*table ip qubes( |$)", line) for line in lines))
+        check(what, line in lines)
+    check("the firewall rules are loaded", re.search("^tables: .*table ip qubes( |$)", report,
+                                                     re.MULTILINE))
 
 
 def replaced(program, script):
@@ -484,7 +482,6 @@ def fedora():
               "\nANYQUBE-MODULES loaded read-only\n" in qube.log.read_text(
                   errors="replace").replace("\r", ""))
         check_settings(qube, "Asia/Kathmandu +0545")
-    check_network(a)
     check("both use the same modules disk", all(
         str(modules) in map(os.readlink, pathlib.Path(f"/proc/{vm}/fd").iterdir())
         for vm in processes("-nodefaults")))
@@ -495,6 +492,7 @@ def fedora():
     b.runner.send_signal(signal.SIGINT)
     a.ends("SIGTERM", 0, "stopping")
     b.ends("Ctrl-C", 0, "stopping")
+    check_network(first)
     check("both disks were stopped cleanly", not (
         needs_recovery(first) or needs_recovery(second) or "not stopped" in a.said() + b.said()))
 
