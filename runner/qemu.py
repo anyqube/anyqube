@@ -17,6 +17,7 @@ ENDS = {"guest-shutdown": 0, "guest-reset": "the VM crashed or restarted"}
 MAX_LINE = 65536
 STOP_SECONDS = 90
 PRESS_SECONDS = 3  # a VM that still boots can miss the power button
+RETRY_SECONDS = 3
 MAX_NOTES, MAX_TEXT = 100, 200
 
 
@@ -90,6 +91,40 @@ class Console:
         self.failed |= fail
 
 
+class Space:
+    """QEMU pauses the VM when the host has no space for a write, and keeps the write. This
+    lets the VM continue again and again. While there is no space, QEMU pauses it at once."""
+    def __init__(self, control):
+        self.control, self.full, self.tried, self.next = control, False, False, 0
+
+    def read(self, message, stopping):
+        if message.get("event") == "STOP":
+            self.tried, self.next = False, time.monotonic() + RETRY_SECONDS
+            self.control.send("query-status")
+        status = message.get("return")
+        if not isinstance(status, dict) or "status" not in status:
+            return
+        # Any other pause, such as an error of KVM, is not ours to end.
+        was, self.full = self.full, status["status"] == "io-error"
+        if self.full and not was:
+            say("the disk of this computer is full. The qube is paused until there is space")
+            if stopping:
+                self.warn()
+
+    def warn(self):
+        say("the qube cannot stop cleanly before there is space")
+
+    def retry(self):
+        if not self.full or time.monotonic() < self.next:
+            return
+        if self.tried:  # and not paused since then
+            self.full = False
+            say("there is space again. The qube continues")
+        else:
+            self.control.send("cont")
+            self.tried, self.next = True, time.monotonic() + RETRY_SECONDS
+
+
 def disk_options(files):
     options = ["-object", "rng-random,id=rng,filename=/dev/urandom",
                "-device", "virtio-rng-pci,rng=rng"]
@@ -101,7 +136,7 @@ def disk_options(files):
             "-blockdev", json.dumps({
                 "driver": "raw", "node-name": name, **common, "file": {
                     "driver": "file", "filename": f"/dev/fdset/{number}", **common}}),
-            "-device", f"virtio-blk-pci,drive={name},serial=anyqube-{name}"]
+            "-device", f"virtio-blk-pci,drive={name},serial=anyqube-{name},werror=enospc"]
     return options
 
 
@@ -157,6 +192,7 @@ def start(spawn, settings, vhost, cid, console, files=None):
         signals is None.
         signals is a list to which the signal handlers add the time."""
         reason = why = began = None
+        space = Space(control)
         pressed, more, inputs = 0, True, [ours, *([copy.pipe] if copy else [])]
         while more:
             ready = select.select(inputs, [], [], 0.5)[0]
@@ -169,6 +205,8 @@ def start(spawn, settings, vhost, cid, console, files=None):
                 if message.get("event") == "SHUTDOWN":
                     data = message.get("data")
                     reason = str(data.get("reason")) if isinstance(data, dict) else None
+                space.read(message, began is not None)
+            space.retry()
             now = time.monotonic()
             ended = [name for name, daemon in (daemons or {}).items()
                      if daemon.poll() is not None]
@@ -181,6 +219,8 @@ def start(spawn, settings, vhost, cid, console, files=None):
             if began is None:
                 began = now
                 say(f"stopping the VM, which can take up to {STOP_SECONDS} seconds")
+                if space.full:
+                    space.warn()
             # Closing a terminal can send several signals at once. They count as one.
             if signals and signals[-1] - signals[0] > 1:
                 return "the VM was killed because of a second signal"

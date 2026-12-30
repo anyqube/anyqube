@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Starts qubes with disks. Called by run.sh: "disks" uses the tiny VM, which ignores the
-power button, and "fedora", "qrexec" and "terminal" the template. All private disks are fake and
-made here."""
+power button, and "fedora", "full", "qrexec" and "terminal" the template. All private disks are fake
+and made here."""
+import errno
 import fcntl
 import hashlib
 import json
@@ -508,6 +509,101 @@ def fedora():
     check("the modules disk is unchanged", state(modules) == before)
 
 
+SMALL = 128 << 20
+
+
+def fill(folder):
+    """Fills the small file system of this test, never another one. Returns the file."""
+    found = os.statvfs(folder)
+    if not os.path.ismount(folder) or found.f_blocks * found.f_frsize != SMALL:
+        raise RuntimeError(f"{folder} is not the small file system, so nothing was written")
+    path = folder / "filler"
+    with open(path, "xb", buffering=0) as file:
+        for size in 1 << 20, 4096:
+            try:
+                for _ in range(SMALL // size):  # a second limit
+                    file.write(bytes(size))
+            except OSError as error:
+                if error.errno != errno.ENOSPC:
+                    raise
+    check("the small file system is full", os.statvfs(folder).f_bavail == 0)
+    return path
+
+
+def full():
+    small, other = DISKS / "small", DISKS / "other"
+    small.mkdir()
+    other.mkdir()
+    for what in "no file system of its own", "another size":
+        try:
+            fill(other)
+            check(f"the test does not fill a directory with {what}", False)
+        except RuntimeError as error:
+            check(f"the test does not fill a directory with {what}: {error}",
+                  not list(other.iterdir()))
+        if what != "another size":
+            subprocess.run(["mount", "-t", "tmpfs", "-o", f"size={2 * SMALL}", "tmpfs", other],
+                           check=True)
+    subprocess.run(["mount", "-t", "tmpfs", "-o", f"size={SMALL}", "tmpfs", small], check=True)
+
+    use_template()
+    private = new_private("small/a", "256M")
+    a = Qube("a", private=private)
+    check("Fedora runs commands", wait_for(lambda: a.runner.poll() is not None or
+                                           command("a", "true")[0] == 0, 150)
+          and a.runner.poll() is None)
+    data = os.urandom(20 << 20)
+    check("Fedora has the data in its memory",
+          command("a", "cat > /dev/shm/data", data=data)[0] == 0)
+    clock = running("a", "while echo; do sleep 0.1; done")
+    os.set_blocking(clock.stdout.fileno(), False)
+
+    def ticks(seconds):
+        clock.stdout.read()
+        time.sleep(seconds)
+        return len(clock.stdout.read() or b"")
+
+    def pause(count, name):
+        filler = fill(small)
+        writer = running("a", f"dd if=/dev/shm/data of=/home/user/{name} bs=1M conv=fsync")
+        check("the runner says that the qube is paused", wait_for(
+            lambda: a.said().count("The qube is paused until there is space") == count, 60))
+        return filler, writer
+
+    found = ticks(3)
+    check(f"a clock in Fedora runs: {found}", found > 15)
+    filler, writer = pause(1, "first")
+    found = ticks(10)  # the runner tries again in this time, so a few are right
+    check(f"  and the clock stands still: {found}", found < 10)
+    check("  and it says so only once, and the write waits", writer.poll() is None
+          and a.said().count("is paused") == 1 and "continues" not in a.said())
+    filler.unlink()
+    check("with space the runner says that the qube continues",
+          wait_for(lambda: a.said().count("The qube continues") == 1, 30))
+    check(f"  and the write ends without an error: {writer.wait(60)}", writer.returncode == 0)
+    found = ticks(3)
+    check(f"  and the clock runs again: {found}", found > 15)
+    late = time.time() - float(command("a", "date +%s.%N")[1])
+    print(f"the clock of Fedora is {late:.1f} s late")
+
+    filler, writer = pause(2, "second")
+    a.runner.send_signal(signal.SIGTERM)
+    check("a stop with a full disk needs space, and the runner says so",
+          wait_for(lambda: "cannot stop cleanly before there is space" in a.said(), 10))
+    time.sleep(5)
+    check("  and the qube still waits", a.runner.poll() is None)
+    filler.unlink()
+    a.ends("space during the stop", 0, "stopping")
+    cut_off("Fedora stops", [clock])
+    writer.wait(30)
+    check("  and the disk was stopped cleanly", not needs_recovery(private))
+    subprocess.run(["e2fsck", "-f", "-n", private], check=True)
+    found = subprocess.check_output(["debugfs", "-R", "cat /home/user/first", private])
+    check(f"  and holds the right data: {len(found)}", found == data)
+    for folder in small, other:
+        subprocess.run(["umount", folder], check=True)
+
+
 class Screen:
     """A terminal of the host. As with sudo, it belongs to a person, not to root."""
     PERSON = lockdown.FIRST_USER + 196607  # the last user that run.sh maps
@@ -700,7 +796,7 @@ def terminal():
 
 DISKS.mkdir()
 temporary = set(os.listdir("/var/tmp"))
-{"disks": tiny, "fedora": fedora, "qrexec": qrexec,
+{"disks": tiny, "fedora": fedora, "full": full, "qrexec": qrexec,
  "terminal": terminal}[sys.argv[1]]()
 left = processes(), set(os.listdir("/var/tmp")) - temporary
 check(f"nothing is left: {left}", not any(left))

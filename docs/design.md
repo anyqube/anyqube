@@ -221,6 +221,10 @@ Known limits:
   nothing. It makes no copy. Qubes share the template, which QEMU can only read.
 - **The layer and the swap disk are files without a name in `/var/tmp`.** They are gone when
   QEMU ends, whatever the cause. The runner needs 2 GiB free there to start.
+- **When the host's disk is full, the qube pauses.** QEMU keeps the write that
+  failed. The runner says so and lets the qube continue every 3 seconds; QEMU pauses it again at
+  once while there is still no space. It says when the qube runs again. This holds for the
+  private disk, the layer and the swap disk. A pause for any other reason is not ended.
 - **The runner shows the repairs and refusals that the VM reports**, marked as said by the VM.
   The VM can write such lines itself, so only printable ASCII, 200 characters per line and
   100 repair lines are shown. A refusal can turn success into an error, and nothing else
@@ -237,8 +241,9 @@ Known limits, accepted for now:
   and a file written just before can be lost. A shutdown of Ubuntu probably does this:
   [issue #43](https://github.com/anyqube/anyqube/issues/43).
 - Nothing backs up the copy on Ubuntu yet. That is needed before a real qube is used daily.
-- When the host's disk is full, QEMU pauses the VM. The runner does not say so yet and does not
-  let it continue.
+- With a full disk on the host, a qube cannot stop cleanly. If there is no space within the 90
+  seconds of a stop, the runner kills it, and what it had not written yet is lost.
+- While a qube is paused, its clock stands still. Nothing corrects it afterwards.
 - The runner still runs as root.
 - **A hijacked QubesDB daemon can still reach other qubes over vsock.** It needs vsock, and
   every host process has CID 2. It can connect to the ports of another qube. It can also listen
