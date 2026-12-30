@@ -30,7 +30,6 @@ test-qrexec: $(B)/libvchan.so $(B)/qrexec_adapter.so $(B)/standin.so
 
 test-template: $(B)/template_init
 	tests/template/refuse.sh
-	template/fetch.sh
 	tests/template/run.sh
 
 $(B):
