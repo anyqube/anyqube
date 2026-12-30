@@ -31,6 +31,21 @@ jobs:
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: make test-qubesdb
 
+  qrexec:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install what qrexec and its tests need
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libpam0g-dev python3-psutil
+      - name: Allow private namespaces without root
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: make test-qrexec
+
   vm:
     runs-on: ubuntu-24.04
     timeout-minutes: 15

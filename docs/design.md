@@ -98,7 +98,7 @@ Known limits, accepted for now:
 
 | Level | What | Where |
 | --- | --- | --- |
-| 1 | Build, unit tests, QubesDB without a VM | Every push |
+| 1 | Build, unit tests, QubesDB and qrexec without a VM | Every push |
 | 2 | Tiny VM on KVM | Every push |
 | 3 | A window on a virtual screen | Not written yet |
 | 4 | The official template | Every pull request, and `main` |

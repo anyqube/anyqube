@@ -110,6 +110,7 @@ static libvchan_t *init(size_t read_min, size_t write_min) {
         return NULL;
     }
 
+    libvchan__track(ctrl);
     return ctrl;
 }
 
@@ -124,7 +125,7 @@ libvchan_t *libvchan_server_init(int domain, int port, size_t read_min, size_t w
         return NULL;
 
     ctrl->peer_cid = peer;
-    ctrl->socket_fd = libvchan__get_transport()->listen(vport);
+    libvchan__set_socket(ctrl, libvchan__get_transport()->listen(vport));
     if (ctrl->socket_fd < 0) {
         libvchan_close(ctrl);
         return NULL;
@@ -181,7 +182,7 @@ libvchan_t *libvchan_client_init(int domain, int port) {
     if (!ctrl)
         return NULL;
 
-    ctrl->socket_fd = libvchan__connect(ctrl);
+    libvchan__set_socket(ctrl, libvchan__connect(ctrl));
     if (ctrl->socket_fd < 0) {
         libvchan_close(ctrl);
         return NULL;
@@ -239,7 +240,7 @@ void libvchan_close(libvchan_t *ctrl) {
         pthread_join(ctrl->thread, NULL);
     }
 
-    close_fd(&ctrl->socket_fd);
+    libvchan__untrack(ctrl);
     close_fd(&ctrl->connect_watch_fd);
     close_fd(&ctrl->connect_notify_fd);
     close_fd(&ctrl->user_event_pipe[0]);
