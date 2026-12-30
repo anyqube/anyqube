@@ -1,0 +1,37 @@
+# Boots the official template. In a file of its own, because a job that CI skips on pull
+# requests would count as passed there. The check is called "template".
+name: Template
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: template-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  template:
+    # Never upload or cache the image. Only the console logs may leave the job.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install QEMU and the package tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 cpio rpm
+      - name: Allow KVM without root
+        run: sudo chmod 666 /dev/kvm
+      - run: make test-template
+      - name: Keep the console logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: template-logs
+          path: build/template-boot-*.log

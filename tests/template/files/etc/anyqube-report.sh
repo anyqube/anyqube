@@ -13,6 +13,12 @@ for unit in multi-user.target emergency.target rescue.target; do
     echo "ANYQUBE-TARGET $unit $(systemctl is-active "$unit")"
 done
 systemctl list-units --state=failed --plain --no-legend | sed 's/^\([^ ]*\).*/ANYQUBE-FAILED \1/'
+# A unit that never started because something it needs is missing does not count as failed.
+# Only the messages of systemd name it.
+journalctl --sync
+journalctl --boot --identifier=systemd --output=cat |
+    sed -n 's/^\(Dependency failed for\|Timed out waiting for device\) \([^ ]*\).*/\2/p' |
+    sed 's/\.$//' | sort -u | sed 's/^/ANYQUBE-NOT-STARTED /'
 systemctl list-jobs --plain --no-legend | sed 's/^/ANYQUBE-JOB /'
 echo "ANYQUBE-SWAP $(swapon --noheadings --show=SIZE)"
 echo "ANYQUBE-RNG $(cat /sys/class/misc/hw_random/rng_current)"

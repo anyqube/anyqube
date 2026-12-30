@@ -9,7 +9,8 @@ QEMU/KVM instead of Xen. A qube keeps its private disk. The template around it i
 an official Qubes template, which is never modified.
 
 **Status: early.** A runner starts a tiny test VM and its QubesDB settings over vsock, the
-channel everything else will be built on. No real qube starts yet.
+channel everything else will be built on. The official template boots in a test, without
+working Qubes programs. No real qube starts yet.
 
 ## Run the tests
 
@@ -17,6 +18,7 @@ channel everything else will be built on. No real qube starts yet.
 make test       # level 1: fast, no VM
 make test-vm    # level 2: boots a tiny VM, needs Linux with KVM
 make test-qubesdb  # level 1: passes settings between two QubesDB daemons, no VM
+make test-template  # level 4: downloads the official template (650 MB) and boots it
 ```
 
 `make test-vm` needs `qemu-system-x86`, `gcc`, `cpio`, `zstd`, `sudo`, `gdb`,
@@ -24,6 +26,9 @@ make test-qubesdb  # level 1: passes settings between two QubesDB daemons, no VM
 `make test-qubesdb` needs `git`, `pkg-config`, network access and unprivileged user
 namespaces. It fetches a pinned QubesDB into `build/` and installs nothing. Do not run
 QubesDB from `build/` by hand on a Qubes computer: it would replace the real sockets.
+
+`make test-template` needs `qemu-system-x86`, `gcc`, `cpio`, `rpm` and network access. It is
+slow without KVM.
 
 ## Run a VM
 

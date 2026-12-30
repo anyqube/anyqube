@@ -19,8 +19,21 @@ random seed from QubesDB, which Qubes makes mandatory. The host gives randomness
 virtio-rng instead. Remove `template/files/etc/systemd/system/systemd-random-seed.service.d`
 after that.
 
-SELinux stays on. The template asks for a relabel, which would replace the normal boot, so
-the kernel option `systemd.unit=multi-user.target` selects the normal one.
+SELinux is on but permissive, as the template sets it: it logs problems and blocks nothing.
+The template asks for a relabel, which would replace the normal boot, so the kernel option
+`systemd.unit=multi-user.target` selects the normal one.
+
+`tests/template/expected-report.txt` lists what does not work in the test boot:
+
+| Units | Why |
+| --- | --- |
+| `qubes-db` | Fails: it opens a Xen channel |
+| `qubes-qrexec-agent` | Fails: it loads a Xen kernel module |
+| `qubes-gui-agent` | Fails: it reads settings from QubesDB |
+| `qubes-sync-time` | Fails: it asks another qube through the qrexec agent |
+| `qubes-sysinit`, `qubes-relabel-root`, `qubes-relabel-rw` | Not started: they need `qubes-db` |
+| `dev-xvdb.device` | Not started: the VM has no private disk |
+| `systemd-fsck@dev-xvdb`, `rw.mount`, `home.mount`, `usr-local.mount`, `qubes-bind-dirs` | Not started: they need the private disk |
 
 ## vsock addresses
 
@@ -88,7 +101,7 @@ Known limits, accepted for now:
 | 1 | Build, unit tests, QubesDB without a VM | Every push |
 | 2 | Tiny VM on KVM | Every push |
 | 3 | A window on a virtual screen | Not written yet |
-| 4 | The official template, booted twice | Every push |
+| 4 | The official template | Every pull request, and `main` |
 | 5 | GPU, webcam, real USB | By hand, on reviewed code only |
 
 Do not attach a personal PC as a CI runner to a public repository.
