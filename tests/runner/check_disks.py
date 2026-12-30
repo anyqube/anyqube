@@ -170,6 +170,10 @@ def fedora():
         check(f"{qube.name}: Fedora loads modules by name, from a read-only place",
               "\nANYQUBE-MODULES loaded read-only\n" in qube.log.read_text(
                   errors="replace").replace("\r", ""))
+        lines = qube.log.read_text(errors="replace").replace("\r", "").splitlines()
+        check(f"{qube.name}: Fedora reads its name from QubesDB: "
+              f"{[line for line in lines if 'ANYQUBE-NAME' in line][:1]}",
+              f"ANYQUBE-NAME {qube.name}" in lines)
     check("both use the same modules disk", all(
         str(modules) in map(os.readlink, pathlib.Path(f"/proc/{vm}/fd").iterdir())
         for vm in processes("-nodefaults")))

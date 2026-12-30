@@ -6,6 +6,7 @@ The exit code is 0 only if the VM powered itself off, not after a crash or a res
 Ctrl-C or SIGTERM stops a VM with disks cleanly, and kills it when repeated or after 90
 seconds. A VM without disks has nothing to lose and ends at once. See README.md."""
 import argparse
+import base64
 import ctypes
 import errno
 import fcntl
@@ -186,8 +187,11 @@ def run(name, settings, console):
         _, resume, wait = qemu.start(
             functools.partial(spawn, lock_down=cid), settings, vhost, cid, console, files)
         daemon = start_qubesdb(spawn, program, name, cid)
-        if spawn(["qubesdb-cmd", "-c", "write", "-d", name, "/name", name]).wait(10):
-            raise Refused("could not write /name to QubesDB")
+        # Without the seed, a Qubes script in the VM waits for it for 10 minutes.
+        seed = base64.b64encode(os.urandom(64)).decode()
+        if spawn(["qubesdb-cmd", "-c", "write", "-d", name,
+                  "/name", name, "/qubes-random-seed", seed]).wait(10):
+            raise Refused("could not write the settings to QubesDB")
         if files:  # from here on the VM has something to lose
             signals = []
             for number in STOP_SIGNALS:
