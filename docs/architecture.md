@@ -80,11 +80,14 @@ Qubes programs talk through the vchan library. The library is the main place to 
 - Refuses a peer with the wrong CID. (tested in unit tests, with simulated CIDs)
 - `libvchan_close` tries to send what is queued for about 5 seconds, then drops it, so a
   qube can't hang the host. (tested)
-- After a disconnect, `libvchan_fd_for_select` stays readable. (tested)
+- A disconnect is signalled once. Programs must check `libvchan_is_open`. (tested)
 - Non-blocking `send` and `recv` return 0 when they would have to wait, like Xen. (tested)
 - A blocking connect waits forever for a qube that never starts. (read)
-- QubesDB runs with it unchanged, between a tiny VM and its host. No other Qubes program
-  has been run with it yet. (tested)
+- QubesDB runs with it unchanged, between a tiny VM and its host. (tested)
+- qrexec runs with it unchanged and passes its own socket tests, over local sockets in
+  place of vsock. Not in a VM yet. (tested)
+- A forked child does not keep a connection open. A fork while another thread is still
+  connecting can. (tested; the exception is read)
 - It derives from `qubes-core-vchan-socket`, which is GPL 2 or later.
   `qubes-core-vchan-xen` is GPL 2 only. (read)
 

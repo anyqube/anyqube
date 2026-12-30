@@ -12,6 +12,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -464,20 +465,97 @@ static int readable(int fd, int timeout_ms)
     return poll(&p, 1, timeout_ms) == 1;
 }
 
-static void test_fd_stays_readable_after_disconnect(void)
+static void *close_later(void *qube)
+{
+    usleep(200000);
+    libvchan_close(qube);
+    return NULL;
+}
+
+static void test_disconnect_is_signalled_once(void)
 {
     libvchan_t *host, *qube;
     char buf[4];
 
     pair_host_listens(&host, &qube, 4096);
-    CHECK(libvchan_send(qube, "data", 4) == 4);
+    CHECK(libvchan_send(qube, "datamore", 8) == 8);
     libvchan_close(qube);
     wait_state(host, VCHAN_DISCONNECTED);
+    /* Reading does not use up the signal. */
     CHECK(libvchan_recv(host, buf, 4) == 4);
     CHECK(readable(libvchan_fd_for_select(host), 1000));
     CHECK(libvchan_wait(host) == 0);
+    CHECK(!readable(libvchan_fd_for_select(host), 100));
+    CHECK(libvchan_recv(host, buf, 4) == 4 && !memcmp(buf, "more", 4));
+    CHECK(!readable(libvchan_fd_for_select(host), 100));
+    /* A program that keeps waiting neither hangs nor spins. */
+    struct timespec before, after;
+    alarm(10);
+    clock_gettime(CLOCK_MONOTONIC, &before);
+    for (int i = 0; i < 5; i++)
+        CHECK(libvchan_wait(host) == 0);
+    clock_gettime(CLOCK_MONOTONIC, &after);
+    CHECK(after.tv_sec - before.tv_sec + (after.tv_nsec - before.tv_nsec) / 1e9 > 0.4);
+    CHECK(libvchan_recv(host, buf, 4) == -1 && errno == EPIPE);
+    alarm(120);
+    libvchan_close(host);
+}
+
+/* A blocking recv that is waiting when the peer leaves keeps the signal too. */
+static void test_blocked_recv_keeps_disconnect(void)
+{
+    libvchan_t *host, *qube;
+    char buf[4];
+
+    pair_host_listens(&host, &qube, 4096);
+    pthread_t t;
+    pthread_create(&t, NULL, close_later, qube);
+    CHECK(libvchan_recv(host, buf, 4) == -1 && errno == EPIPE);
+    pthread_join(t, NULL);
     CHECK(readable(libvchan_fd_for_select(host), 1000));
     libvchan_close(host);
+}
+
+/* A process with a vchan forks a child and is killed. The child lives on, but the
+ * peer must see the disconnect. The process is the server, then the client. */
+static void test_fork_does_not_keep_connection(void)
+{
+    for (int server = 1; server >= 0; server--) {
+        pid_t child;
+        libvchan_t *peer = NULL;
+        fake_local = server ? QUBE : 2;
+        fake_peer = server ? 2 : QUBE;
+        if (!server)
+            CHECK(peer = libvchan_server_init(QUBE, 600, 4096, 4096));
+        pid_t owner = fork();
+        CHECK(owner >= 0);
+        if (!owner) {
+            fake_local = QUBE;
+            libvchan_t *c = server ? libvchan_server_init(0, 600, 4096, 4096)
+                                   : libvchan_client_init(0, 600);
+            CHECK(c);
+            wait_state(c, VCHAN_CONNECTED);
+            child = fork();
+            if (!child)
+                for (;;)
+                    pause();
+            CHECK(libvchan_send(c, &child, sizeof(child)) == sizeof(child));
+            for (;;)
+                pause();
+        }
+        fake_local = 2;
+        if (server)
+            CHECK(peer = libvchan_client_init(QUBE, 600));
+        CHECK(libvchan_recv(peer, &child, sizeof(child)) == sizeof(child));
+        CHECK(libvchan_is_open(peer) == VCHAN_CONNECTED);
+        CHECK(!kill(owner, SIGKILL) && waitpid(owner, NULL, 0) == owner);
+        for (int i = 0; i < 100 && libvchan_is_open(peer) != VCHAN_DISCONNECTED; i++)
+            usleep(10000);
+        int state = libvchan_is_open(peer);
+        CHECK(!kill(child, SIGKILL)); /* it was still running */
+        CHECK(state == VCHAN_DISCONNECTED);
+        libvchan_close(peer);
+    }
 }
 
 static void test_async_connect(void)
@@ -579,7 +657,9 @@ int main(void)
     test_close_while_waiting();
     test_receive_after_write_error();
     test_close_is_bounded();
-    test_fd_stays_readable_after_disconnect();
+    test_disconnect_is_signalled_once();
+    test_blocked_recv_keeps_disconnect();
+    test_fork_does_not_keep_connection();
     test_async_connect();
     test_client_waits_for_qube();
 

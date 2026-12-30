@@ -142,6 +142,68 @@ const struct libvchan_transport *libvchan__get_transport(void) {
     return transport;
 }
 
+/* ---- sockets and fork ---- */
+
+static pthread_mutex_t track_lock = PTHREAD_MUTEX_INITIALIZER;
+static libvchan_t *tracked;
+
+static void before_fork(void) { pthread_mutex_lock(&track_lock); }
+static void after_fork(void) { pthread_mutex_unlock(&track_lock); }
+
+/* The threads do not exist in the child. All it can do with a vchan is close it. */
+static void after_fork_in_child(void) {
+    for (libvchan_t *c = tracked; c; c = c->next) {
+        if (c->socket_fd >= 0)
+            close(c->socket_fd);
+        c->socket_fd = -1;
+        c->thread_started = 0;
+        c->state = VCHAN_DISCONNECTED;
+    }
+    tracked = NULL;
+    pthread_mutex_unlock(&track_lock);
+}
+
+static void handle_forks(void) {
+    if (pthread_atfork(before_fork, after_fork, after_fork_in_child))
+        perror("pthread_atfork");
+}
+
+void libvchan__track(libvchan_t *ctrl) {
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, handle_forks);
+    pthread_mutex_lock(&track_lock);
+    ctrl->next = tracked;
+    tracked = ctrl;
+    pthread_mutex_unlock(&track_lock);
+}
+
+/* Call with track_lock held. */
+static void replace_socket(libvchan_t *ctrl, int fd) {
+    if (ctrl->socket_fd >= 0 && close(ctrl->socket_fd))
+        perror("close socket");
+    ctrl->socket_fd = fd;
+}
+
+void libvchan__set_socket(libvchan_t *ctrl, int fd) {
+    int saved = errno;
+    pthread_mutex_lock(&track_lock);
+    replace_socket(ctrl, fd);
+    pthread_mutex_unlock(&track_lock);
+    errno = saved;
+}
+
+void libvchan__untrack(libvchan_t *ctrl) {
+    pthread_mutex_lock(&track_lock);
+    replace_socket(ctrl, -1);
+    for (libvchan_t **p = &tracked; *p; p = &(*p)->next) {
+        if (*p == ctrl) {
+            *p = ctrl->next;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&track_lock);
+}
+
 /* ---- connection set-up ---- */
 
 static int block_signals(void) {
@@ -180,8 +242,9 @@ void *libvchan__connector(void *arg) {
     libvchan_t *ctrl = arg;
     int fd = libvchan__connect(ctrl);
 
+    /* A fork between connect and here still copies the socket. */
+    libvchan__set_socket(ctrl, fd);
     pthread_mutex_lock(&ctrl->mutex);
-    ctrl->socket_fd = fd;
     ctrl->state = fd < 0 ? VCHAN_DISCONNECTED : VCHAN_CONNECTED;
     ctrl->connect_result = fd < 0 ? -1 : 1;
     uint8_t byte = 0;
@@ -255,28 +318,27 @@ static void run_server(libvchan_t *ctrl) {
             continue;
 
         uint32_t peer = 0;
+        pthread_mutex_lock(&track_lock); /* no fork before the socket is known */
         int fd = transport->accept(server_fd, &peer);
+        /* Only the one peer this port belongs to may connect. */
+        if (fd >= 0 && peer != ctrl->peer_cid)
+            close(fd);
+        else if (fd >= 0) {
+            /* One peer per vchan: this stops listening, so the port is free again. */
+            replace_socket(ctrl, fd);
+            socket_fd = fd;
+        }
+        pthread_mutex_unlock(&track_lock);
         if (fd < 0) {
             if (errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK &&
                 errno != ECONNABORTED)
                 perror("accept");
-            continue;
         }
-        /* Only the one peer this port belongs to may connect. */
-        if (peer != ctrl->peer_cid) {
-            close(fd);
-            continue;
-        }
-        socket_fd = fd;
     }
-
-    /* One peer per vchan: stop listening so the port is free again. */
-    close(server_fd);
-    ctrl->socket_fd = -1;
 
     if (fcntl(socket_fd, F_SETFL, O_NONBLOCK)) {
         perror("fcntl socket");
-        close(socket_fd);
+        libvchan__set_socket(ctrl, -1);
         change_state(ctrl, VCHAN_DISCONNECTED);
         return;
     }
@@ -285,9 +347,7 @@ static void run_server(libvchan_t *ctrl) {
     comm_loop(ctrl, socket_fd);
     change_state(ctrl, VCHAN_DISCONNECTED);
 
-    if (close(socket_fd)) {
-        perror("close socket");
-    }
+    libvchan__set_socket(ctrl, -1);
 }
 
 /* Wake anyone waiting in libvchan_wait or select. Call with the mutex held. */

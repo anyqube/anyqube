@@ -17,6 +17,7 @@ channel everything else will be built on. No real qube starts yet.
 make test       # level 1: fast, no VM
 make test-vm    # level 2: boots a tiny VM, needs Linux with KVM
 make test-qubesdb  # level 1: passes settings between two QubesDB daemons, no VM
+make test-qrexec   # level 1: qrexec's own socket tests with our vchan library, no VM
 ```
 
 `make test-vm` needs `qemu-system-x86`, `gcc`, `cpio`, `zstd`, `sudo`, `libsystemd-dev`
@@ -24,6 +25,8 @@ and what `make test-qubesdb` needs, except user namespaces.
 `make test-qubesdb` needs `git`, `pkg-config`, network access and unprivileged user
 namespaces. It fetches a pinned QubesDB into `build/` and installs nothing. Do not run
 QubesDB from `build/` by hand on a Qubes computer: it would replace the real sockets.
+`make test-qrexec` works the same way, and the same warning holds for qrexec. It also needs
+the PAM headers and Python's `psutil`.
 
 ## Run a VM
 
