@@ -15,7 +15,13 @@ kernel_url=https://dl.fedoraproject.org/pub/fedora/linux/releases/44/Everything/
 kernel_sum=a69aebcfe61ed91a593926dd008a5178e0a84dff04b3700cf25b4d92032c4b6d
 
 out=${1:-build/template}
-[ ! -e "$out" ] || { echo "$out exists; delete it to fetch again"; exit 0; }
+sums=$PWD/template/unpacked.sha256 # of the files below, as they are in the pinned packages
+unpacked_ok() { (cd "$1" && sha256sum --check --quiet --strict "$sums"); }
+if [ -e "$out" ]; then
+    unpacked_ok "$out" || { echo "$out is old or damaged; delete it to fetch again" >&2; exit 1; }
+    echo "$out is up to date"
+    exit 0
+fi
 mkdir -p "$(dirname "$out")"
 new=$(mktemp -d "$out.XXXXXX")
 trap 'rm -rf "$new"' EXIT
@@ -43,7 +49,7 @@ cat "$new"/template/var/lib/qubes/vm-templates/fedora-44-minimal/root.img.part.*
     tar --extract --sparse --no-same-owner --strip-components=4 --directory "$new" \
         builder/build/qubeized_images/fedora-44-minimal/root.img
 chmod 444 "$new/root.img"
-(cd "$new" && sha256sum root.img > root.img.sha256) # the tests compare with this
+unpacked_ok "$new"
 
 rm -r "$new/kernel" "$new/template"
 chmod 755 "$new"

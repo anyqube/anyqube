@@ -63,3 +63,17 @@ fi
 grep -q 'checksum did NOT match' "$tmp/log" || { cat "$tmp/log" >&2; exit 1; }
 [ -z "$(ls -A "$tmp/out")" ] || { echo "FAIL: fetch.sh left files behind" >&2; exit 1; }
 echo "refused: fetch.sh with a wrong download"
+
+# Output of an earlier run that is old, damaged or incomplete is not accepted either.
+mkdir "$tmp/old" "$tmp/partial"
+echo "old" | tee "$tmp/old/root.img" "$tmp/old/vmlinuz" > "$tmp/partial/root.img"
+for dir in old partial; do
+    cp -r "$tmp/$dir" "$tmp/before"
+    if template/fetch.sh "$tmp/$dir" > "$tmp/log" 2>&1; then
+        echo "FAIL: fetch.sh accepted $dir output" >&2; exit 1
+    fi
+    grep -q 'old or damaged' "$tmp/log" || { cat "$tmp/log" >&2; exit 1; }
+    diff -r "$tmp/before" "$tmp/$dir" # it must not delete anything
+    rm -r "$tmp/before"
+    echo "refused: $dir output of an earlier run"
+done

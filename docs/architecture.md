@@ -13,7 +13,8 @@ Collected on 29 December 2026 from the development branches (Qubes 4.4 component
 
 ## Overview
 
-The planned system. The vchan library and a small runner exist today.
+The planned system. The vchan library and a small runner exist today, and the official
+template boots in tests. The runner does not start the template yet.
 
 ```
  Ubuntu host                                    Qube (VM on QEMU/KVM)
