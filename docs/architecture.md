@@ -19,7 +19,7 @@ The planned system. The vchan library and a small runner exist today.
  Ubuntu host                                    Qube (VM on QEMU/KVM)
  +------------------------------+               +------------------------------+
  | runner (replaces qubesd)     |  starts VM    | Qubes template, read-only    |
- |   libvirt, QEMU              | ------------> |   + temporary layer          |
+ |   QEMU, locked down          | ------------> |   + temporary layer          |
  |                              |               | copy of the private disk     |
  | qubesdb-daemon               |               | QubesDB client               |
  | qrexec-daemon + policy       |  vchan over   | qrexec agent                 |

@@ -19,8 +19,8 @@ make test-vm    # level 2: boots a tiny VM, needs Linux with KVM
 make test-qubesdb  # level 1: passes settings between two QubesDB daemons, no VM
 ```
 
-`make test-vm` needs `qemu-system-x86`, `gcc`, `cpio`, `zstd`, `sudo`, `libsystemd-dev`
-and what `make test-qubesdb` needs, except user namespaces.
+`make test-vm` needs `qemu-system-x86`, `gcc`, `cpio`, `zstd`, `sudo`, `gdb`,
+`libsystemd-dev` and what `make test-qubesdb` needs, except user namespaces.
 `make test-qubesdb` needs `git`, `pkg-config`, network access and unprivileged user
 namespaces. It fetches a pinned QubesDB into `build/` and installs nothing. Do not run
 QubesDB from `build/` by hand on a Qubes computer: it would replace the real sockets.
@@ -30,6 +30,7 @@ QubesDB from `build/` by hand on a Qubes computer: it would replace the real soc
 `sudo runner/run.py FILE` runs one VM until it shuts down. FILE is named after the qube and
 holds JSON: `version` (1), `memory` (MiB), `kernel` and `initrd` (full paths). It needs
 `qubesdb-daemon`, built with systemd support, and `qubesdb-cmd` in root's `PATH`.
+The kernel and the initrd must be readable for everyone, because QEMU does not run as root.
 
 ## Where to look
 

@@ -35,6 +35,9 @@ The host is always CID 2. Each qube has its own CID, from 3 up to 65535.
 Each side must check the peer's CID. The host accepts only the qube a port belongs
 to. A qube accepts only CID 2.
 
+The CID check does not tell host processes apart. A qube trusts every process on the host
+that may open a vsock socket.
+
 ## QubesDB
 
 The runner starts one QubesDB daemon per qube start. When the VM process has ended, it
@@ -54,10 +57,29 @@ free, a second daemon starts, and the qube moves to it when the first one stops.
   with it. The VM and the daemon stay its children, and the kernel kills both if the
   runner dies, even by `SIGKILL`. A QubesDB daemon built without systemd support would
   leave the runner, so the runner refuses it.
+- **QEMU never runs as root.** Each running qube has its own user number, 0x70000000 + CID.
+  The runner does not take a CID while any process still has its user number. QEMU's user
+  must be able to read the kernel and the initramfs.
+- **The runner opens /dev/vhost-vsock and the console file and passes them to QEMU.** QEMU
+  opens /dev/kvm itself, through the group `kvm`.
+- **QEMU may not create sockets.** Every host process has CID 2, so a QEMU that was broken
+  into could otherwise pose as the host to another qube. A seccomp filter of ours refuses
+  it, and QEMU's own sandbox refuses new processes.
+- **Every limit is required.** If one cannot be set, the VM does not start. A control message
+  from QEMU that is malformed or longer than 64 KiB ends the qube.
 
 All three share one lock per qube name, so a name is free only when all have ended. A qube
 cannot be called `ro` or `*.ro`: its daemon would delete a socket of the computer itself
 or of another qube.
+
+Known limits, accepted for now:
+
+- The runner and the QubesDB daemon still run as root.
+- The kernel's kill on the runner's death covers crashes, not a hostile QEMU. That one could
+  live on, and could release the lock of its own qube.
+- The group `kvm` also opens /dev/vhost-vsock and /dev/vhost-net. A hostile QEMU could take
+  many free CIDs, so that new qubes cannot start. It cannot take CID 2.
+- A bug in KVM or in the kernel's vsock code is not covered.
 
 ## Test levels
 

@@ -101,10 +101,12 @@ def claim_cid():
         cid = random.randint(3, 65535)
         try:
             fcntl.ioctl(vhost, VHOST_VSOCK_SET_GUEST_CID, struct.pack("Q", cid))
-            return vhost, cid
         except OSError as error:
             if error.errno != errno.EADDRINUSE:
                 raise
+            continue
+        if not lockdown.in_use(cid):
+            return vhost, cid
 
 
 def spawner(lock, children):

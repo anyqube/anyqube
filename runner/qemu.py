@@ -7,6 +7,21 @@ import socket
 SANDBOX = ["-sandbox", "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny"]
 # A kernel panic also resets the VM.
 ENDS = {"guest-shutdown": 0, "guest-reset": "the VM crashed or restarted"}
+MAX_LINE = 65536
+
+
+def receive(control):
+    """The next control message, or None when QEMU has ended. QEMU may be hostile."""
+    line = control.readline(MAX_LINE + 1)
+    if len(line) > MAX_LINE:
+        raise ValueError("QEMU sent an overlong control message")
+    try:
+        message = json.loads(line) if line else None
+    except RecursionError:
+        raise ValueError("QEMU sent a deeply nested control message") from None
+    if line and not isinstance(message, dict):
+        raise ValueError("QEMU sent a bad control message")
+    return message
 
 
 def start(spawn, settings, vhost, cid, console):
@@ -29,26 +44,26 @@ def start(spawn, settings, vhost, cid, console):
             "-append", "console=ttyS0 panic=-1 quiet", *SANDBOX,
         ], (theirs.fileno(), vhost.fileno()), stdout=console)
 
-    control = ours.makefile("rw")
+    control = ours.makefile("rwb")
 
     def resume():
         ours.settimeout(10)
         for command in "qmp_capabilities", "cont":
-            control.write(json.dumps({"execute": command}) + "\n")
+            control.write(json.dumps({"execute": command}).encode() + b"\n")
             control.flush()
             reply = {}
             while "return" not in reply:  # skip the greeting and events
-                reply = json.loads(control.readline() or '{"error": "QEMU ended"}')
+                reply = receive(control) or {"error": "QEMU ended"}
                 if "error" in reply:
                     raise OSError(f"QEMU refused {command}: {reply['error']}")
 
     def wait():
         ours.settimeout(None)
         reason = None
-        for line in control:  # until QEMU ends
-            message = json.loads(line)
+        while (message := receive(control)) is not None:  # until QEMU ends
             if message.get("event") == "SHUTDOWN":
-                reason = message["data"]["reason"]
+                data = message.get("data")
+                reason = str(data.get("reason")) if isinstance(data, dict) else None
         return ENDS.get(reason, "the VM or its QubesDB was stopped")
 
     return process, resume, wait
