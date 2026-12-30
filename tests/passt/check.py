@@ -9,6 +9,7 @@ import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -68,6 +69,12 @@ def make_computer():
     run("ip", "link", "set", "out0", "up")
     run("ip", "link", "set", "out1", "up")
     run("ip", "route", "add", "default", "via", "198.51.100.1")
+    # This passt forwards DNS only to the resolver in resolv.conf; --dns does not change that.
+    with tempfile.NamedTemporaryFile("w") as file:
+        file.write(f"nameserver {RESOLVER}\n")
+        file.flush()
+        os.chmod(file.name, 0o644)
+        run("mount", "--bind", file.name, "/etc/resolv.conf")  # seen only in here
     tcp = socket.create_server((COMPUTER, PORT))
     dns = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     dns.bind((RESOLVER, 53))
@@ -182,13 +189,16 @@ def limited(user, *command):
             "--ambient-caps=-all", "--bounding-set=-all", "--no-new-privs", *command]
 
 
-def has_no_rights(status, user):
+def has_no_rights(status, user, own_namespace=False):
+    """The kernel fills the bounding set again in a new user namespace. It counts only there,
+    and no_new_privs and passt's own seccomp filter keep it from being used."""
     fields = dict(line.split(":", 1) for line in status.splitlines())
     print("   ", {name: fields[name].split() for name in (
         "Uid", "Gid", "Groups", "CapPrm", "CapEff", "CapBnd", "NoNewPrivs", "Seccomp")})
     return (fields["Uid"].split() == fields["Gid"].split() == [user] * 4
             and not fields["Groups"].split() and fields["NoNewPrivs"].strip() == "1"
-            and not any(int(fields[f"Cap{name}"], 16) for name in ("Inh", "Prm", "Eff", "Bnd", "Amb")))
+            and (fields["Seccomp"].strip() == "2" if own_namespace else not int(fields["CapBnd"], 16))
+            and not any(int(fields[f"Cap{name}"], 16) for name in ("Inh", "Prm", "Eff", "Amb")))
 
 
 def start_passt(user):
@@ -198,17 +208,17 @@ def start_passt(user):
     passt = subprocess.Popen(limited(
         user, "/usr/bin/passt", "--foreground", "--stderr", "--ipv4-only", "--fd", str(theirs.fileno()),
         "--address", GUEST, "--netmask", "24", "--gateway", GATEWAY, "--no-map-gw",
-        "--dns", RESOLVER, "--dns-forward", GUEST_DNS), pass_fds=[theirs.fileno()])
+        "--search", "none", "--dns-forward", GUEST_DNS), pass_fds=[theirs.fileno()])
     theirs.close()
     guest = Guest(ours)
     check(guest.arp(), "passt starts and answers an ARP request")
     process = Path(f"/proc/{passt.pid}")
-    check((process / "comm").read_text().startswith("passt")
-          and has_no_rights((process / "status").read_text(), user), "the running passt has no rights")
     try:
         print("    AppArmor profile of passt:", (process / "attr/current").read_text().strip("\0\n"))
     except OSError:
         print("    AppArmor profile of passt: none, no AppArmor here")
+    check((process / "comm").read_text().startswith("passt")
+          and has_no_rights((process / "status").read_text(), user, True), "the running passt has no rights")
     return passt, guest
 
 
