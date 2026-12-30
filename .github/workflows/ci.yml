@@ -47,7 +47,7 @@ jobs:
       - run: make test-qrexec
 
   passt:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04 # its passt lets no UDP in from outside; the one of 24.04 does
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7

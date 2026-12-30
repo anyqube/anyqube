@@ -13,7 +13,7 @@ import tempfile
 import threading
 import time
 
-COMPUTER = "198.51.100.2"
+COMPUTER, OTHER = "198.51.100.2", "198.51.100.1"  # OTHER is another computer
 PORT = 8080
 RESOLVER = "127.0.0.53"  # where Ubuntu's own resolver listens
 GUEST, GATEWAY, GUEST_DNS = "10.99.0.2", "10.99.0.1", "10.99.0.3"
@@ -21,6 +21,9 @@ GUEST_MAC = bytes.fromhex("525400123456")
 ANSWER = "203.0.113.7"
 BANNER = b"hello from the computer"
 TABLE = "anyqube_passt"
+INTERNET, EVERYONE, MDNS = "203.0.113.9", "255.255.255.255", "224.0.0.251"
+MDNS_PORT = 5353
+QUIET = 20  # seconds; passt closes an unused UDP port after 180
 accepted = []
 
 
@@ -62,14 +65,27 @@ def serve_dns(server):
                       + struct.pack("!HHHIH", 0xC00C, 1, 1, 60, 4) + socket.inet_aton(ANSWER), address)
 
 
+def inside(other):
+    return ["nsenter", f"--target={other.pid}", "--net"]
+
+
 def make_computer():
+    """Returns the process that holds the network of the other computer."""
+    other = subprocess.Popen(["unshare", "--net", "sleep", "infinity"])
+    end = time.monotonic() + 5
+    while os.stat(f"/proc/{other.pid}/ns/net").st_ino == os.stat("/proc/self/ns/net").st_ino:
+        if time.monotonic() > end:
+            fail("no network for the other computer")
+        time.sleep(0.01)
     run("ip", "link", "set", "lo", "up")
     run("ip", "link", "add", "out0", "type", "veth", "peer", "name", "out1")
     run("ip", "address", "add", f"{COMPUTER}/24", "dev", "out0")
     run("ip", "link", "set", "out0", "up")
-    run("ip", "link", "set", "out1", "up")
-    run("ip", "route", "add", "default", "via", "198.51.100.1")
-    # This passt forwards DNS only to the resolver in resolv.conf; --dns does not change that.
+    run("ip", "link", "set", "out1", "netns", str(other.pid))
+    run(*inside(other), "ip", "address", "add", f"{OTHER}/24", "dev", "out1")
+    run(*inside(other), "ip", "link", "set", "out1", "up")
+    run("ip", "route", "add", "default", "via", OTHER)
+    # passt forwards DNS to the resolver in resolv.conf.
     with tempfile.NamedTemporaryFile("w") as file:
         file.write(f"nameserver {RESOLVER}\n")
         file.flush()
@@ -80,6 +96,7 @@ def make_computer():
     dns.bind((RESOLVER, 53))
     threading.Thread(target=serve_tcp, args=(tcp,), daemon=True).start()
     threading.Thread(target=serve_dns, args=(dns,), daemon=True).start()
+    return other
 
 
 def checksum(data):
@@ -157,6 +174,21 @@ class Guest:
         reply = self.receive_ip(socket.IPPROTO_UDP, GUEST_DNS, self.port, "DNS")[8:]
         return reply[:2] == query[:2] and reply[-4:] == socket.inet_aton(ANSWER)
 
+    def send_udp(self, port, target, target_port):
+        self.send_ip(socket.IPPROTO_UDP, target, struct.pack("!4H", port, target_port, 12, 0) + b"ping")
+
+    def reached_by(self, other, port):
+        """Sends UDP to this port from outside. Returns the senders that reach the qube side."""
+        senders = {"another computer": (inside(other), COMPUTER), "a program here": ([], "127.0.0.1")}
+        code = "import socket, sys; socket.socket(2, 2).sendto(sys.argv[1].encode(), (sys.argv[2], int(sys.argv[3])))"
+        for name, (prefix, target) in senders.items():
+            run(*prefix, "python3", "-I", "-c", code, name, target, str(port))
+        reached, end = set(), time.monotonic() + 1
+        while (left := end - time.monotonic()) > 0 and select.select([self.sock], [], [], left)[0]:
+            frame = self.exactly(struct.unpack("!I", self.exactly(4))[0])
+            reached |= {name for name in senders if frame.endswith(name.encode())}
+        return sorted(reached)
+
     def connect(self):
         """What the computer sent, or None if it refused."""
         self.port += 1
@@ -214,9 +246,10 @@ def start_passt(user):
     check(guest.arp(), "passt starts and answers an ARP request")
     process = Path(f"/proc/{passt.pid}")
     try:
-        print("    AppArmor profile of passt:", (process / "attr/current").read_text().strip("\0\n"))
+        profile = (process / "attr/apparmor/current").read_text().strip("\0\n")
+        check(profile == "passt (enforce)", f"AppArmor limits passt, profile: {profile}")
     except OSError:
-        print("    AppArmor profile of passt: none, no AppArmor here")
+        print("    no AppArmor here")
     check((process / "comm").read_text().startswith("passt")
           and has_no_rights((process / "status").read_text(), user, True), "the running passt has no rights")
     return passt, guest
@@ -253,6 +286,40 @@ def stop_with(owner, passt, noticed):
     threading.Thread(target=watch, daemon=True).start()
 
 
+def udp_ports(user):
+    rows = [line.split() for line in Path("/proc/net/udp").read_text().splitlines()[1:]]
+    return {int(row[1].split(":")[1], 16) for row in rows if row[7] == user}
+
+
+def check_udp(guest, other, user):
+    """A UDP port that the qube side has used must not let anyone else in."""
+    def closed(when):
+        for port, use in ports.items():
+            if reached := guest.reached_by(other, port):
+                fail(f"UDP from {' and '.join(reached)} reached the qube side {when}, on a port used for {use}")
+            print(f"ok: UDP from outside does not reach the qube side {when}, on a port used for {use}", flush=True)
+    check(guest.dns(), "passt answers a DNS question before the UDP check")
+    ports = {guest.port: "DNS", 5001: f"a packet to {EVERYONE}"}
+    guest.send_udp(5001, EVERYONE, 9)
+    closed("at once")
+    time.sleep(QUIET)
+    check(guest.port in udp_ports(user), f"passt still has the DNS port open after {QUIET} quiet seconds")
+    closed(f"after {QUIET} quiet seconds")
+
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as program:
+        program.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        program.bind(("", MDNS_PORT))
+        guest.send_udp(MDNS_PORT, INTERNET, 9)
+        guest.send_udp(MDNS_PORT, MDNS, MDNS_PORT)
+        time.sleep(0.5)
+        check(MDNS_PORT in udp_ports(user), f"passt shares UDP port {MDNS_PORT} with a program here")
+        check(not guest.reached_by(other, MDNS_PORT), "the qube side gets no packets of that program")
+        program.settimeout(1)
+        got = {program.recv(100).decode() for _ in range(2)}
+        check(got == {"another computer", "a program here"}, "the program still gets all its packets")
+    check(guest.dns(), "after all this, passt still answers a DNS question")
+
+
 def refused(guest):
     count = len(accepted)
     return guest.connect() is None and len(accepted) == count
@@ -261,7 +328,7 @@ def refused(guest):
 def main():
     outside, user = sys.argv[1:]
     guard(outside)
-    make_computer()
+    other = make_computer()
     passt, guest = start_passt(user)
     check(guest.dns(), "passt answers a DNS question")
     check(guest.connect() == BANNER, "without the rule, a connection to the computer works")
@@ -271,14 +338,16 @@ def main():
     stop_with(owner, passt, noticed)
     check(refused(guest), "with the rule, a connection to the computer is refused")
     check(guest.dns(), "with the rule, passt still answers a DNS question")
-    with socket.create_connection((COMPUTER, PORT), timeout=5) as other:
-        check(other.recv(100) == BANNER, "with the rule, other users still reach the computer")
+    with socket.create_connection((COMPUTER, PORT), timeout=5) as client:
+        check(client.recv(100) == BANNER, "with the rule, other users still reach the computer")
 
     run("nft", "add", "table", "inet", "decoy")
     run("nft", "flush", "ruleset")
     check("decoy" not in run("nft", "list", "tables"), "nft flush ruleset removes an ordinary table")
     check(refused(guest), "after nft flush ruleset, the connection is still refused")
     check(guest.dns(), "after nft flush ruleset, passt still answers a DNS question")
+
+    check_udp(guest, other, user)
 
     check(passt.poll() is None and not noticed, "passt runs while the rule has an owner")
     killed = time.monotonic()
@@ -290,6 +359,8 @@ def main():
     check(TABLE not in run("nft", "list", "tables"), "the rule is gone with its owner")
     print(f"    passt outlived the kill of the owner by up to {(ended - killed) * 1000:.1f} ms")
 
+    other.kill()
+    other.wait(timeout=5)
     left = [entry for entry in os.listdir("/proc") if entry.isdigit() and int(entry) != os.getpid()]
     check(not left, "no process is left in the private network")
 
