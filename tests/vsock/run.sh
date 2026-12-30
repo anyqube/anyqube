@@ -18,26 +18,11 @@ done
 "${as_root[@]}" modprobe vsock_loopback
 
 rm -rf "$root"
-mkdir -p "$root/modules"
+mkdir -p "$root"
 cp build/init "$root/init"
 "${as_root[@]}" cat "$kernel" > build/vmlinuz
 
-# Copy the drivers the guest needs, in load order. Built-in ones are skipped.
-: > "$root/modules/order"
-for mod in virtio_pci vmw_vsock_virtio_transport; do
-    /sbin/modprobe -S "$kver" --show-depends "$mod" | while read -r kind path _; do
-        [ "$kind" = insmod ] || continue
-        name=$(basename "$path"); name=${name%.zst}; name=${name%.xz}; name=${name%.gz}
-        ! grep -qxF "$name" "$root/modules/order" || continue
-        case $path in
-            *.zst) zstd -dqc "$path" ;;
-            *.xz) xz -dc "$path" ;;
-            *.gz) gzip -dc "$path" ;;
-            *) cat "$path" ;;
-        esac > "$root/modules/$name"
-        echo "$name" >> "$root/modules/order"
-    done
-done
+tests/vsock/modules.sh "$kver" "$root/modules" virtio_pci vmw_vsock_virtio_transport
 (cd "$root" && find . | cpio -o -H newc --quiet) > build/initramfs.cpio
 
 python3 tests/vsock/host.py "$cid" > build/host.log 2>&1 &
