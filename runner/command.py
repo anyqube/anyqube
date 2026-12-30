@@ -8,9 +8,12 @@ import argparse
 import os
 import shutil
 import sys
+import time
 
 import lockdown
 import run
+
+WAIT = 60  # seconds for Fedora to start
 
 
 def main():
@@ -26,10 +29,17 @@ def main():
         client = shutil.which("qrexec-client")
         if not client:
             raise run.Refused("qrexec-client is not in PATH")
-        try:
-            user = os.lstat(folder).st_uid
-        except FileNotFoundError:
-            raise run.Refused(f"{options.name} is not running") from None
+        end = time.monotonic() + WAIT
+        while True:  # the socket appears when the agent in the qube has answered
+            try:
+                user = os.lstat(folder).st_uid
+            except FileNotFoundError:
+                raise run.Refused(f"{options.name} is not running") from None
+            if os.path.exists(f"{folder}/qrexec.{options.name}"):
+                break
+            if time.monotonic() > end:
+                raise run.Refused(f"{options.name} does not answer")
+            time.sleep(0.1)
         # From here on this process has only the rights of the qube's own qrexec-daemon.
         lockdown.become_qrexec(user)
     except (ValueError, OSError) as error:
