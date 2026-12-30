@@ -103,6 +103,36 @@ static void check_private(const char *disk)
     close(fd);
 }
 
+// The host makes the layer and the swap disk new at each start, so they hold no data. If one
+// does, it is another disk with a wrong serial, which the VM would overwrite. Reads all of it.
+static void check_new(const char *disk, const char *name, int is_swap)
+{
+    static _Alignas(4096) unsigned char buf[1 << 20];
+    int fd = open(disk, O_RDONLY | O_DIRECT | O_CLOEXEC);
+    uint64_t size, done = 0;
+
+    if (fd < 0 || ioctl(fd, BLKGETSIZE64, &size))
+        die(disk);
+    while (done < size) {
+        ssize_t n = read(fd, buf, sizeof(buf));
+        if (n <= 0)
+            die(disk);
+        if (is_swap && !done) {
+            // Leaves out the parts of the header that mkswap fills: version, size and UUID,
+            // and the signature. All of the rest must be zero.
+            if (n < 4096 || memcmp(buf + 4086, "SWAPSPACE2", 10))
+                refuse("the %s disk has no swap header", name);
+            memset(buf + 1024, 0, 8);
+            memset(buf + 1036, 0, 16);
+            memset(buf + 4086, 0, 10);
+        }
+        if (buf[0] || memcmp(buf, buf + 1, n - 1))
+            refuse("the %s disk already contains data", name);
+        done += n;
+    }
+    close(fd);
+}
+
 static void make_snapshot(const char *origin, const char *layer)
 {
     static union {
@@ -189,6 +219,8 @@ int main(void)
 
     find_disks(disks);
     check_private(disks[PRIVATE]);
+    check_new(disks[SWAP], "swap", 1);
+    check_new(disks[LAYER], "layer", 0);
     snprintf(origin, sizeof(origin), "%s3", disks[ROOT]); // partition 3 is the root
     make_snapshot(origin, disks[LAYER]);
     // The template's fstab uses this name.

@@ -60,6 +60,11 @@ fi
 echo "refused: new-private.sh on a file that exists"
 
 truncate --size 64M "$tmp"/{layer,swap,empty}.img
+PATH=$PATH:/usr/sbin:/sbin mkswap "$tmp/swap.img" > /dev/null 2>&1
+put() { printf data | dd of="$tmp/$1.img" bs=1 seek="$2" conv=notrunc status=none; } # NAME BYTE
+cp "$tmp/layer.img" "$tmp/used-layer.img" && put used-layer $((64 * 1024 * 1024 - 5))
+cp "$tmp/swap.img" "$tmp/used-swap.img" && put used-swap 40000000
+cp "$tmp/swap.img" "$tmp/mixed-swap.img" && put mixed-swap 1080 # the ext4 signature is here
 yes "not a file system" | head -c 64M > "$tmp/garbage.img" || true
 system=(layer.img:anyqube-layer swap.img:anyqube-swap)
 good=private.img:anyqube-private
@@ -75,6 +80,16 @@ refused no-label "the private disk does not have the label 'anyqube-private'" "$
 for name in empty garbage; do
     refused "$name" "the private disk is empty or has no ext4 file system" "${system[@]}" \
         "$name.img:anyqube-private"
+done
+# The VM writes to these two, so a disk of another kind must not get their serials.
+for name in other used-layer; do
+    refused "layer-$name" "the layer disk already contains data" "$name.img:anyqube-layer" \
+        "${system[1]}" "$good"
+done
+refused swap-other "the swap disk has no swap header" "${system[0]}" other.img:anyqube-swap "$good"
+for name in used-swap mixed-swap; do
+    refused "$name" "the swap disk already contains data" "${system[0]}" \
+        "$name.img:anyqube-swap" "$good"
 done
 
 cp -r tests/template/files "$tmp/files"
