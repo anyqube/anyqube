@@ -30,8 +30,8 @@ QubesDB from `build/` by hand on a Qubes computer: it would replace the real soc
 `make test-qrexec` works the same way, and the same warning holds for qrexec. It also needs
 the PAM headers and Python's `psutil`.
 
-`make test-template` needs `qemu-system-x86`, `gcc`, `cpio`, `rpm` and network access. It is
-slow without KVM.
+`make test-template` needs `qemu-system-x86`, `gcc`, `cpio`, `rpm`, `e2fsprogs` and network
+access. It is slow without KVM. It deletes `build/template` and downloads it again.
 
 ## Run a VM
 

@@ -6,17 +6,14 @@ ANYQUBE-FAILED qubes-db.service
 ANYQUBE-FAILED qubes-gui-agent.service
 ANYQUBE-FAILED qubes-qrexec-agent.service
 ANYQUBE-FAILED qubes-sync-time.service
-ANYQUBE-NOT-STARTED dev-xvdb.device
-ANYQUBE-NOT-STARTED home.mount
-ANYQUBE-NOT-STARTED qubes-bind-dirs.service
 ANYQUBE-NOT-STARTED qubes-relabel-root.service
 ANYQUBE-NOT-STARTED qubes-relabel-rw.service
 ANYQUBE-NOT-STARTED qubes-sysinit.service
-ANYQUBE-NOT-STARTED rw.mount
-ANYQUBE-NOT-STARTED systemd-fsck@dev-xvdb.service
-ANYQUBE-NOT-STARTED usr-local.mount
 ANYQUBE-SWAP 1024M
 ANYQUBE-RNG virtio_rng.0
 ANYQUBE-SELINUX Permissive
+ANYQUBE-MOUNT /rw anyqube-private
+ANYQUBE-MOUNT /home anyqube-private
+ANYQUBE-MOUNT /usr/local anyqube-private
 ANYQUBE-ETC changed
 ANYQUBE-BOOT END

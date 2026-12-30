@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 [Unit]
 Description=Report the end of the boot on the console
+# Like a login: it must not start when the VM stops because of a temporary /home.
+After=systemd-user-sessions.service
 
 [Service]
 ExecStart=/bin/bash /etc/anyqube-report.sh

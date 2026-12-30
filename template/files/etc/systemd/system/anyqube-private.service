@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+[Unit]
+Description=Stop the VM if /rw or /home is not on the private disk
+After=qubes-mount-dirs.service rw.mount home.mount
+# The login, the Qubes GUI agent and the qrexec agent all wait for this one.
+Before=systemd-user-sessions.service
+# If the script itself cannot run. boot.sh counts a reset as an error.
+FailureAction=reboot-force
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/bash /etc/anyqube-private.sh
