@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Usage: boot.sh PRIVATE [EXTRA_FILES [KERNEL_OPTIONS [QEMU_OPTIONS...]]]
 # Boots the template read-only with a new temporary layer. The console is on stdout.
-# If the VM refuses to start, this ends with an error and the reason is on stderr. A repair
-# of the private disk is also reported there. A VM that crashes or resets is an error too.
+# If the VM refuses to start, this ends with an error and the reason is on stderr. A
+# finished repair of the private disk is also reported there, but not one that was cut off
+# because the VM was killed. A VM that crashes or resets is an error too.
 # PRIVATE is the private disk, a file made by new-private.sh. Changes to it are kept.
 # With PRIVATE "none" the VM has no private disk; it must then refuse to start.
 # EXTRA_FILES is a directory that is copied into the layer, on top of template/files.

@@ -56,16 +56,21 @@ reads them. It says why and turns the VM off when:
   disk with their serial.
 
 Then it runs a full `fsck.ext4 -f -p` on the private disk at every start. This can remove
-damaged files, so `template/boot.sh` shows every repair on the host, also the normal one
-after a VM was killed. If errors remain, the VM stops. Before anyone can log in,
+damaged files, so `template/boot.sh` shows on the host what a finished repair did, also the
+normal one after a VM was killed. If errors remain, the VM stops. Before anyone can log in,
 `anyqube-private.service` checks that `/rw` and `/home` are on the private disk and
-writable, and stops the VM if not, or if the check itself cannot run. So the VM does not go
-on with a temporary `/home`, where work would be lost. `template/boot.sh` prints the reason
-of each stop and ends with an error. It does the same when the VM crashes or resets: every
-stop is a reset, never a normal power-off.
+writable, and stops the VM if not, or if the check itself cannot run. `/usr/local` is not
+part of this check. So the VM does not go on with a temporary `/home`, where work would be
+lost. `template/boot.sh` prints the reason of each stop and ends with an error. It does the
+same when the VM crashes or resets: every stop is a reset, never a normal power-off.
 
-Known limit: unknown disks of other types (NVMe, virtio-scsi, USB) are not refused. The
-kernel loads their drivers only after our check, so the check does not see them.
+Known limits:
+
+- If the VM is killed while a repair is being written, files can be removed and neither that
+  start nor the next one tells the host. This must be fixed before the first real qube:
+  [issue #34](https://github.com/anyqube/anyqube/issues/34).
+- Unknown disks of other types (NVMe, virtio-scsi, USB) are not refused. The kernel loads
+  their drivers only after our check, so the check does not see them.
 
 Only `template/new-private.sh`, on the host, makes a private disk. It never replaces a file.
 A copy of an older private disk needs the label once. Set it on the copy, a regular file, and
