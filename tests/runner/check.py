@@ -217,10 +217,11 @@ other = cid + 1 if cid < 65535 else 3
 check("another qube's user can open none of its files", opened(other) == [])
 output = gdb(SOCKET, ERRNO)
 check(f"QEMU cannot make a vsock socket: {output[-60:]!r}", "$1 = -1\n$2 = 1\n" in output)
-output = gdb(FORK)  # QEMU 8.2 is killed for it, 9.1 gets an error
+output = gdb(FORK, ERRNO)  # QEMU 8.2 is killed for it, 9.1 gets an error
 # gdb often loses a killed process before it can name the signal, so look for the process.
 killed = "$1 =" not in output and wait_for(lambda: "vm" not in processes(), 5)
-check(f"QEMU cannot start a process, {killed=}: {output[-300:]!r}", killed or "$1 = -1\n" in output)
+check(f"QEMU cannot start a process, {killed=}: {output[-300:]!r}",
+      killed or "$1 = -1\n$2 = 1\n" in output)
 if not killed:
     runner.terminate()
 check("  and nothing is left", wait_for(lambda: not processes(), 10) and runner.wait(5) == 1)
@@ -284,6 +285,7 @@ files = folder()
 found = attack(daemon_of=other)
 check(f"another daemon can only read: {found}", found == ["enter", "read"])
 check("its own QEMU can reach nothing", attack(lock_down=cid) == [])
+check("a qrexec-daemon can reach nothing", attack(qrexec_of=cid) == [])
 check("an ordinary user can reach nothing", attack(**ordinary) == [])
 check("  and all files are still there", [f[:3] for f in folder()] == [f[:3] for f in files])
 with socket.socket(socket.AF_UNIX) as client:
@@ -346,8 +348,14 @@ for what, code, reason in (
             program=changed(what.replace(" ", "-"), code))
 check("  and none of these VMs ran", os.path.getsize(CONSOLE) == ran)
 
-for kind in "lock_down", "daemon_of":
+for kind, first in (("lock_down", lockdown.FIRST_USER), ("daemon_of", lockdown.FIRST_DAEMON),
+                    ("qrexec_of", lockdown.FIRST_QREXEC)):
     sleeper = run.spawner(open(os.devnull, "rb"), [])(["sleep", "60"], **{kind: cid})
+    status = dict(line.split(":", 1) for line in pathlib.Path(
+        f"/proc/{sleeper.pid}/status").read_text().splitlines())
+    found = [status[key].split() for key in ("Uid", "Gid", "CapPrm", "CapEff", "NoNewPrivs")]
+    check(f"a process has no root rights, {kind}: {found}",
+          found == [[str(first + cid)] * 4] * 2 + [["0" * 16]] * 2 + [["1"]])
     with mock.patch("random.randint", side_effect=[cid, other]):
         check(f"a CID is not taken while a process has its user, {kind}",
               run.claim_cid()[1] == other)

@@ -38,6 +38,9 @@ vms="$((0x70000000)) $((0x70000000)) 196608"
 kvm=$(getent group kvm | cut -d: -f3)
 before=$(own_sockets)
 status=0
+# The test gets its own /var/tmp, so that it finds every file left there, and only its own.
+rm -rf build/var-tmp
+mkdir -p build/var-tmp
 # /mnt: root in the inner namespace may not look into a private home directory.
 # shellcheck disable=SC2016
 "${as_root[@]}" timeout 300 unshare --mount bash -euc '
@@ -46,10 +49,16 @@ status=0
     # The kernel accepts only one write. The printf of Ubuntu 26.04 makes one for each line.
     # guard.sh wants the line with only root first.
     lines() { python3 -Ic "import os, sys; os.write(1, \"\n\".join(sys.argv[1:]).encode())" "$@"; }
-    (
-        until lines "0 0 1" "$5 $5 1" "$4" > /proc/$$/gid_map; do sleep 0.01; done
-        lines "0 0 1" "$4" > /proc/$$/uid_map
-    ) 2>/dev/null &
+    map() { # FILE LINES...; fails until the new namespace exists
+        for _ in {1..500}; do
+            if error=$({ lines "${@:2}" > "/proc/$$/$1"; } 2>&1); then return; fi
+            sleep 0.01
+        done
+        echo "FAIL: cannot write $1: $error" >&2
+        kill $$
+        exit 1
+    }
+    (map gid_map "0 0 1" "$5 $5 1" "$4"; map uid_map "0 0 1" "$4") &
     exec unshare --user \
         bash -c "until grep -q . /proc/self/uid_map; do sleep 0.01; done; exec \"\$@\"" - \
         unshare --mount --pid --fork --kill-child --mount-proc \
@@ -60,6 +69,7 @@ status=0
             mkdir \$dir/qubes
             mount -t tmpfs tmpfs \$dir/qubes
         done
+        mount --bind /mnt/build/var-tmp /var/tmp
         tests/qubesdb/guard.sh
         exec python3 -u tests/runner/$6"' - "$PWD" "$qdb" "$PATH" "$vms" "$kvm" "$tests" "$qrexec" 2>&1 |
     tee "build/runner${mode:+-$mode}.log" || status=$?

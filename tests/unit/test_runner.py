@@ -50,8 +50,11 @@ class Runner(unittest.TestCase):
         disks = {key: __file__ for key in ("template", "modules", "private")}
         self.assertEqual(read(json.dumps({**good, **disks})), {**good, **disks})
         for key in disks:
-            with self.subTest(key), self.assertRaisesRegex(run.Refused, f"missing: {key}"):
+            with self.subTest(key), self.assertRaisesRegex(run.Refused, f"x: missing: {key}$"):
                 read(json.dumps({**good, **{k: v for k, v in disks.items() if k != key}}))
+        with self.assertRaisesRegex(run.Refused, "x: missing: memory; unknown: cid, name$"):
+            read(json.dumps({"cid": 5, "name": "x", **good} | {"memory": 1}).replace(
+                '"memory": 1, ', ""))
         path.unlink()
         os.mkfifo(path)
         signal.alarm(10)  # opening a pipe must not hang; this ends the test if it does
@@ -145,17 +148,24 @@ class Runner(unittest.TestCase):
             self.assertEqual(list((folder / "qrexec/work").iterdir()), [])
             self.assertEqual((folder / "qrexec/work").stat().st_mode & 0o777, 0o700)
             os.chown.assert_called_once_with(f"{folder}/qrexec/work", *[0x70020003] * 2)
-            # A directory that is left keeps its CID from another qube.
-            with mock.patch.object(lockdown, "FIRST_QREXEC", os.getuid() - 3):
+            # A directory that is left keeps its CID from another qube, also without a process.
+            glob = pathlib.Path.glob
+            with mock.patch.object(lockdown, "FIRST_QREXEC", os.getuid() - 3), mock.patch.object(
+                    pathlib.Path, "glob", lambda path, pattern:
+                    [] if str(path) == "/proc" else glob(path, pattern)):
                 self.assertTrue(lockdown.in_use(3))
+                lockdown.remove_qrexec("work")
+                self.assertFalse(lockdown.in_use(3))
         self.assertLessEqual(spawn.call_args.kwargs["env"].keys(),
                              {"PATH", "LD_LIBRARY_PATH", "QREXEC_STARTUP_NOWAIT",
                               "QUBES_RPC_CONFIG_PATH"})
         self.assertEqual(spawn.call_args.kwargs["qrexec_of"], 3)
 
     def test_only_a_qrexec_user_is_taken(self):
-        for user in 0, 1000, lockdown.FIRST_DAEMON + 3, lockdown.FIRST_QREXEC:
-            with self.subTest(user), self.assertRaises(OSError):
+        for user in (0, 1000, lockdown.FIRST_DAEMON + 3, lockdown.FIRST_QREXEC,
+                     lockdown.FIRST_QREXEC + 65536):
+            # Without the check, giving up root would fail here with another text.
+            with self.subTest(user), self.assertRaisesRegex(OSError, "still starting"):
                 lockdown.become_qrexec(user)
 
     def test_user_in_use(self):

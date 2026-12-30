@@ -75,9 +75,11 @@ def read_settings(path):
         raise Refused(f"{path}: not a JSON object")
     disk_keys = {"template", "modules", "private"}
     paths = {"kernel", "initrd"} | (disk_keys if disk_keys & settings.keys() else set())
-    wrong = settings.keys() ^ {"version", "memory"} ^ paths
+    wanted = {"version", "memory"} | paths
+    wrong = [f"{what}: {', '.join(sorted(keys))}" for what, keys in (
+        ("missing", wanted - settings.keys()), ("unknown", settings.keys() - wanted)) if keys]
     if wrong:
-        raise Refused(f"{path}: unknown or missing: {', '.join(sorted(wrong))}")
+        raise Refused(f"{path}: {'; '.join(wrong)}")
     if type(settings["version"]) is not int or settings["version"] != 1:
         raise Refused(f"{path}: version must be 1")
     if type(settings["memory"]) is not int or not 64 <= settings["memory"] <= 1 << 20:

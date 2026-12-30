@@ -52,7 +52,8 @@ The template asks for a relabel, which would replace the normal boot, so the ker
 `template/fetch.sh` makes the modules disk from Fedora's signed packages. The same tools give
 the same file, but other versions of them may not, so its checksum is stored next to it and not
 in this repository. `fetch.sh` refuses a damaged or outdated one. The runner does not check
-the checksum at each start. Ten files from the packages keep rare, risky network protocols from
+the checksum at each start. With damage inside a file, Fedora starts and a driver may be missing.
+Ten files from the packages keep rare, risky network protocols from
 loading by themselves; `template/init.c` copies them to `/etc/modprobe.d` in the layer.
 
 The Qubes scripts format `/dev/xvdb` if its start is empty, and repair it at every boot. A
@@ -115,7 +116,8 @@ it had before, a running qube keeps the old value.
 
 In Fedora, our vchan library lies in the temporary layer in place of the Xen one, and the
 template's own QubesDB program uses it. `anyqube-sysinit.sh` runs a copy of `qubes-sysinit`
-without its wait for a Xen device. It fails if that wait is not there exactly once.
+without its wait for a Xen device. It fails if that wait is not there exactly once. If it has not
+ended after 60 seconds, perhaps because of another wait, it counts as failed and the VM stops.
 
 The runner writes these before the VM runs. The settings file cannot change them:
 
@@ -179,12 +181,19 @@ free, a second daemon starts, and the qube moves to it when the first one stops.
 Known limits:
 
 - A hostile qube can call again and again, and so fill the log.
+- If the host cannot store the output of a command, for example on a full disk, the output is cut
+  off and the exit code can still be 0. Only a message of `qrexec-client` shows it.
+- A command that is cut off because Fedora stops normally ends with 129, not 0. This depends on the
+  order in which Fedora ends its processes, so it is not guaranteed.
+- After `kill -9` of `command.py --terminal` the terminal keeps the screen of tmux until `reset`, and
+  an empty directory stays until the qube ends. After `kill -9` of `sudo` it also stays raw.
 - Each refusal also logs "connection to socket failed". That is `policy.sock`, see Runner, and
   harmless.
 - A hijacked daemon of one qube could perhaps run commands in another qube while that one
   starts: it can connect to the port of the agent before the right daemon does.
 - `tmux` has the same user as the `qrexec-daemon` of its qube. The qube cannot change the last line,
-  but a hijacked daemon could. In a terminal with only one row, tmux does not show that line.
+  but a hijacked daemon could. With only one row, tmux does not show that line. `command.py` refuses
+  such a terminal, but the owner can make it that small later.
 - Once a rule exists: if the runner is killed, a host service that is running then lives on.
 
 ## Runner
@@ -204,8 +213,9 @@ Known limits:
   removing the files of others. The socket that accepts changes has mode 0600. The runner
   removes what a killed daemon of the same qube left. It refuses to start if something else
   uses the directory, as on a Qubes computer.
-- **The runner opens /dev/vhost-vsock and the console file and passes them to QEMU.** QEMU
-  opens /dev/kvm itself, through the group `kvm`.
+- **The runner opens /dev/vhost-vsock and the console file.** It passes the device to QEMU, and the
+  file only for a VM without disks. With disks, QEMU writes into a pipe and the runner copies that to
+  the file. QEMU opens /dev/kvm itself, through the group `kvm`.
 - **QEMU may not create sockets.** Every host process has CID 2, so a QEMU that was broken
   into could otherwise pose as the host to another qube. A seccomp filter of ours refuses
   it, and QEMU's own sandbox refuses new processes.
@@ -240,6 +250,8 @@ Known limits, accepted for now:
 - When the host's disk is full, QEMU pauses the VM. The runner does not say so yet and does not
   let it continue.
 - The runner still runs as root.
+- If its standard output is closed, the runner cannot say that the qube runs, and kills the VM that
+  has just started.
 - **A hijacked QubesDB daemon can still reach other qubes over vsock.** It needs vsock, and
   every host process has CID 2. It can connect to the ports of another qube. It can also listen
   on another qube's settings port while that is free, and give false settings to a qube that
