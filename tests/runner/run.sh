@@ -38,6 +38,9 @@ vms="$((0x70000000)) $((0x70000000)) 196608"
 kvm=$(getent group kvm | cut -d: -f3)
 before=$(own_sockets)
 status=0
+# The test gets its own /var/tmp, so that it finds every file left there, and only its own.
+rm -rf build/var-tmp
+mkdir -p build/var-tmp
 # /mnt: root in the inner namespace may not look into a private home directory.
 # shellcheck disable=SC2016
 "${as_root[@]}" timeout 300 unshare --mount bash -euc '
@@ -60,6 +63,7 @@ status=0
             mkdir \$dir/qubes
             mount -t tmpfs tmpfs \$dir/qubes
         done
+        mount --bind /mnt/build/var-tmp /var/tmp
         tests/qubesdb/guard.sh
         exec python3 -u tests/runner/$6"' - "$PWD" "$qdb" "$PATH" "$vms" "$kvm" "$tests" "$qrexec" 2>&1 |
     tee "build/runner${mode:+-$mode}.log" || status=$?
