@@ -58,4 +58,5 @@ if [ "$proven" = no ]; then
     echo "not proven: Ubuntu's limit on user namespaces is off"
     exit 2
 fi
-echo "PASS: passt runs under our limits, with Ubuntu's limit on"
+echo "NOT TESTED: UDP packets from outside do reach the qube side with this passt, see issue #54"
+echo "PASS, except for UDP: passt runs under our limits, with Ubuntu's limit on"
