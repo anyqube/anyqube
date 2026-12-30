@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Starts qubes with disks. Called by run.sh: "disks" uses the tiny VM, which ignores the
-power button, and "fedora" the template. All private disks are fake and made here."""
+power button, and "fedora" and "qrexec" the template. All private disks are fake and made here."""
 import hashlib
 import json
 import os
@@ -241,11 +241,37 @@ exec REAL "$1" $(($2 > 3 ? $2 - 1 : 4)) "$3"
           and not pathlib.Path("/run/anyqube/mars.lock").exists())  # made before QEMU starts
 
 
-def fedora():
-    set_zone("Asia/Kathmandu")
+def use_template():
     FIX.update(kernel=f"{BUILD}/template/vmlinuz", template=f"{BUILD}/template/root.img",
                initrd=str(initrd("good")), memory=2048,
                modules=f"{BUILD}/template/modules.img")
+
+
+def command(name, text, *options, data=b""):
+    """Runs this in the qube. Returns the exit code, the output and the error output."""
+    done = subprocess.run(["runner/command.py", *options, name, text], input=data,
+                          capture_output=True, timeout=120, check=False)
+    return done.returncode, done.stdout, done.stderr
+
+
+def qrexec():
+    use_template()
+    qube = Qube("a", private=new_private("a", "256M"))
+    began = time.monotonic()
+    ready = wait_for(lambda: qube.runner.poll() is not None or
+                     command("a", "echo ready")[:2] == (0, b"ready\n"), 150)
+    check(f"Fedora runs commands after {time.monotonic() - began:.0f} s",
+          ready and qube.runner.poll() is None)
+    found = command("a", "echo hello; exit 7")
+    check(f"output and exit code arrive: {found}", found[:2] == (7, b"hello\n"))
+    qube.runner.send_signal(signal.SIGTERM)
+    qube.ends("SIGTERM", 0, "stopping")
+    print(qube.said())
+
+
+def fedora():
+    set_zone("Asia/Kathmandu")
+    use_template()
     modules = pathlib.Path(FIX["modules"])
     before = state(modules)
     first, second = new_private("a", "256M"), new_private("b", "256M")
@@ -313,7 +339,7 @@ def fedora():
 
 DISKS.mkdir()
 temporary = set(os.listdir("/var/tmp"))
-{"disks": tiny, "fedora": fedora}[sys.argv[1]]()
+{"disks": tiny, "fedora": fedora, "qrexec": qrexec}[sys.argv[1]]()
 left = processes(), set(os.listdir("/var/tmp")) - temporary
 check(f"nothing is left: {left}", not any(left))
 print("PASS")

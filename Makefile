@@ -11,7 +11,7 @@ test: $(B)/unit_hello $(B)/unix_client $(B)/unit_vchan $(B)/vchan_host
 	$(B)/unit_hello
 	$(B)/unit_vchan
 	python3 -m unittest discover -s tests/unit -v
-	for f in tests/vsock/run.sh tests/qubesdb/*.sh tests/qrexec/*.sh tests/runner/run.sh scripts/*.sh template/*.sh template/files/etc/*.sh tests/template/*.sh tests/template/files/etc/*.sh; do bash -n $$f || exit 1; done
+	for f in tests/vsock/run.sh tests/qubesdb/*.sh tests/qrexec/*.sh tests/runner/*.sh scripts/*.sh template/*.sh template/files/etc/*.sh tests/template/*.sh tests/template/files/etc/*.sh; do bash -n $$f || exit 1; done
 
 test-vm: $(B)/init $(B)/vchan_host $(B)/libvchan.so
 	tests/vsock/run.sh
@@ -19,6 +19,7 @@ test-vm: $(B)/init $(B)/vchan_host $(B)/libvchan.so
 	$(CC) $(CFLAGS) -Itests/vsock -I$(QDB)/include tests/runner/guest.c \
 		-L$(QDB)/client -lqubesdb -o $(B)/runner_test
 	tests/runner/run.sh
+	HOST_ONLY=1 tests/qrexec/build.sh # the runner starts qrexec-daemon for a VM with disks
 	tests/runner/run.sh disks
 
 test-qubesdb: $(B)/libvchan.so $(B)/standin.so
@@ -36,6 +37,8 @@ test-template: $(B)/template_init $(B)/libvchan.so
 test-runner-fedora: $(B)/template_init $(B)/libvchan.so
 	template/fetch.sh
 	SYSTEMD=1 tests/qubesdb/build.sh
+	HOST_ONLY=1 tests/qrexec/build.sh
+	tests/runner/run.sh qrexec
 	tests/runner/run.sh fedora
 	template/fetch.sh # checks that the template is unmodified
 

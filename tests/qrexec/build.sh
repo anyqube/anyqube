@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Fetches the pinned qrexec and builds it, unchanged, against build/libvchan.so.
-# Nothing is installed or started.
+# Nothing is installed or started. HOST_ONLY=1 leaves out the agent, which needs PAM.
 set -euo pipefail
 
 URL=https://github.com/QubesOS/qubes-core-qrexec
@@ -33,8 +33,10 @@ export PKG_CONFIG_PATH=$out
 # Objects do not depend on libvchan.h upstream, so always start clean.
 make -C "$src/libqrexec" clean
 make -C "$src/libqrexec" all
-# Without PAM the agent would use su. Asking for it makes the build fail instead.
-make -C "$src/agent" clean
-make -C "$src/agent" HAVE_PAM_APPL=1 qrexec-agent qrexec-client-vm qrexec-fork-server
+if [ "${HOST_ONLY:-0}" != 1 ]; then
+    # Without PAM the agent would use su. Asking for it makes the build fail instead.
+    make -C "$src/agent" clean
+    make -C "$src/agent" HAVE_PAM_APPL=1 qrexec-agent qrexec-client-vm qrexec-fork-server
+fi
 make -C "$src/daemon" clean
 make -C "$src/daemon" all

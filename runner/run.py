@@ -25,6 +25,7 @@ import struct
 import subprocess
 import sys
 import time
+import uuid
 
 import disks
 import lockdown
@@ -50,6 +51,8 @@ def check_name(name):
     # own local one qubesdb.ro.sock. These names would delete a socket of another.
     if name == "ro" or name.endswith(".ro"):
         raise Refused(f"bad qube name {name!r}: 'ro' is reserved by QubesDB")
+    if name == "dom0":
+        raise Refused("bad qube name 'dom0': qrexec calls the host that")
     return name
 
 
@@ -109,7 +112,7 @@ def qube_settings(name, zone):
 
 
 def take_lock(name):
-    """The children inherit the lock, so it is free only when all three have ended."""
+    """The children inherit the lock, so it is free only when all of them have ended."""
     os.makedirs(STATE, mode=0o700, exist_ok=True)
     lock = open(f"{STATE}/{name}.lock", "w")
     for _ in range(20):  # a killed runner's children need a moment to end
@@ -137,14 +140,17 @@ def claim_cid():
 
 
 def spawner(lock, children):
-    def spawn(arguments, fds=(), lock_down=None, daemon_of=None, **options):
+    def spawn(arguments, fds=(), lock_down=None, daemon_of=None, qrexec_of=None,
+              **options):
         """lock_down is the CID of the qube whose QEMU this is, daemon_of the CID of the
-        qube whose QubesDB daemon this is."""
+        qube whose QubesDB daemon this is, qrexec_of the same for qrexec-daemon."""
         runner = os.getpid()
         if lock_down is not None:
             options.update(lockdown.identity(lock_down))
         if daemon_of is not None:
             options.update(lockdown.daemon_identity(daemon_of))
+        if qrexec_of is not None:
+            options.update(lockdown.qrexec_identity(qrexec_of))
 
         def tie():
             """Have the kernel kill this child when the runner ends in any way."""
@@ -153,7 +159,7 @@ def spawner(lock, children):
                 os._exit(126)
             if lock_down is not None:
                 lockdown.apply()
-            if daemon_of is not None:
+            if daemon_of is not None or qrexec_of is not None:
                 lockdown.apply_to_daemon()
 
         children.append(subprocess.Popen(
@@ -194,9 +200,27 @@ def start_qubesdb(spawn, program, name, cid):
     return daemon
 
 
+def qrexec_environment():
+    """Nothing else of ours reaches qrexec: other variables could name rules or services."""
+    return {key: os.environ[key] for key in ("PATH", "LD_LIBRARY_PATH") if key in os.environ}
+
+
+def start_qrexec(spawn, program, name, cid):
+    """Without a rule file, qrexec_policy.py refuses every call of the qube. The daemon and
+    that program report on our error output."""
+    policy = pathlib.Path(__file__).resolve().with_name("qrexec_policy.py")
+    return spawn([program, "--direct", f"--socket-dir={lockdown.prepare_qrexec(name, cid)}",
+                  f"--policy-program={policy}", f"--uuid={uuid.uuid4()}", str(cid), name, "user"],
+                 qrexec_of=cid,  # by default it gives up when Fedora needs over a minute
+                 env={**qrexec_environment(), "QREXEC_STARTUP_NOWAIT": "1"})
+
+
 def run(name, settings, console):
     children, files, signals = [], None, None
     program, zone = find_qubesdb(), host_zone()
+    qrexec = shutil.which("qrexec-daemon")
+    if "private" in settings and not qrexec:
+        raise Refused("qrexec-daemon is not in PATH")
     for number in STOP_SIGNALS:
         signal.signal(number, signal.default_int_handler)
     spawn = spawner(take_lock(name), children)
@@ -209,17 +233,19 @@ def run(name, settings, console):
                 qemu.say("the private disk was not stopped cleanly the last time")
         _, resume, wait = qemu.start(
             functools.partial(spawn, lock_down=cid), settings, vhost, cid, console, files)
-        daemon = start_qubesdb(spawn, program, name, cid)
+        daemons = {"QubesDB": start_qubesdb(spawn, program, name, cid)}
         if spawn(["qubesdb-cmd", "-c", "write", "-d", name,
                   *itertools.chain(*qube_settings(name, zone).items())]).wait(10):
             raise Refused("could not write the settings to QubesDB")
-        if files:  # from here on the VM has something to lose
+        if files:
+            daemons["qrexec-daemon"] = start_qrexec(spawn, qrexec, name, cid)
+            # From here on the VM has something to lose.
             signals = []
             for number in STOP_SIGNALS:
                 signal.signal(number, lambda *_: signals.append(time.monotonic()))
         resume()
         print(f"{name} is running with CID {cid}", flush=True)
-        return wait(daemon, signals)
+        return wait(daemons, signals)
     finally:
         for number in STOP_SIGNALS:
             signal.signal(number, signal.SIG_IGN)
@@ -230,8 +256,10 @@ def run(name, settings, console):
             except subprocess.TimeoutExpired:
                 child.kill()
                 child.wait()
-        if files and disks.needs_recovery(files["private"]):
-            qemu.say("the private disk was not stopped cleanly")
+        if files:
+            lockdown.remove_qrexec(name)
+            if disks.needs_recovery(files["private"]):
+                qemu.say("the private disk was not stopped cleanly")
 
 
 def main():
