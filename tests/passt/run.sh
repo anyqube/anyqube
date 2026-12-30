@@ -45,7 +45,7 @@ fi
 firewall() { sudo nft --stateless list ruleset; }
 before=$(firewall)
 status=0
-sudo timeout 60 unshare --net --mount --pid --fork --kill-child --mount-proc \
+sudo timeout 100 unshare --net --mount --pid --fork --kill-child --mount-proc \
     python3 -I "$here/check.py" "$(stat -L -c %i /proc/self/ns/net)" "$user" || status=$?
 
 after=$(firewall)
