@@ -10,5 +10,5 @@ PATH=$PATH:/usr/sbin:/sbin
 new=$(mktemp "$1.XXXXXX")
 trap 'rm -f "$new"' EXIT
 truncate --size "$2" "$new"
-mkfs.ext4 -q -m 0 "$new"
+mkfs.ext4 -q -m 0 -L anyqube-private "$new"
 ln --no-target-directory "$new" "$1" # unlike mv, this never replaces a file

@@ -96,7 +96,10 @@ static void check_private(const char *disk)
         die(disk);
     if (pread(fd, super, sizeof(super), 1024) != sizeof(super) ||
         super[0x38] != 0x53 || super[0x39] != 0xef)
-        refuse("the private disk is empty or has unknown content");
+        refuse("the private disk is empty or has no ext4 file system");
+    // new-private.sh sets this label. It shows that the disk was meant to be used here.
+    if (memcmp(super + 0x78, serials[PRIVATE], strlen(serials[PRIVATE]) + 1))
+        refuse("the private disk does not have the label '%s'", serials[PRIVATE]);
     close(fd);
 }
 

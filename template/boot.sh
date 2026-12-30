@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Usage: boot.sh PRIVATE [EXTRA_FILES [KERNEL_OPTIONS [QEMU_OPTIONS...]]]
 # Boots the template read-only with a new temporary layer. The console is on stdout.
+# If the VM refuses to start, this ends with an error and the reason is on stderr.
 # PRIVATE is the private disk, a file made by new-private.sh. Changes to it are kept.
 # With PRIVATE "none" the VM has no private disk; it must then refuse to start.
 # EXTRA_FILES is a directory that is copied into the layer, on top of template/files.
@@ -57,4 +58,10 @@ timeout "${BOOT_TIMEOUT:-600}" qemu-system-x86_64 \
     "${drives[@]}" \
     -object rng-random,id=rng,filename=/dev/urandom -device virtio-rng-pci,rng=rng \
     -kernel "$image/vmlinuz" -initrd "$run/initramfs.cpio" \
-    -append "console=ttyS0 panic=-1 ${options[*]} ${3:-}" "${@:4}" < /dev/null
+    -append "console=ttyS0 panic=-1 ${options[*]} ${3:-}" "${@:4}" < /dev/null |
+    tee "$run/console"
+if why=$(grep -am1 '^ANYQUBE-INIT FAIL ' "$run/console"); then
+    # The console is hostile input: print no control characters from it.
+    echo "The VM did not start: $(tr -cd '[:print:]' <<< "${why#ANYQUBE-INIT FAIL }")" >&2
+    exit 1
+fi

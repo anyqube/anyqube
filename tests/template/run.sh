@@ -40,9 +40,11 @@ refused() { # NAME REASON FILE:SERIAL...; only the root disk comes from boot.sh
             -device "virtio-blk-pci,drive=test$n,serial=${disk#*:}")
     done
     (cd "$tmp" && sha256sum -- *.img) > "$tmp/before"
-    DISK_ORDER=root template/boot.sh none "" "" "${options[@]}" > "$log" 2>&1 ||
-        { tail -n 40 "$log"; echo "FAIL: '$reason' ended with an error" >&2; exit 1; }
-    grep -aqF "ANYQUBE-INIT FAIL $reason" "$log" && ! grep -aq 'systemd\[1\]' "$log" ||
+    if DISK_ORDER=root template/boot.sh none "" "" "${options[@]}" > "$log" 2> "$tmp/why"; then
+        echo "FAIL: boot.sh gave no error: $reason" >&2; exit 1
+    fi
+    cat "$tmp/why" >> "$log"
+    grep -qF "The VM did not start: $reason" "$tmp/why" && ! grep -aq 'systemd\[1\]' "$log" ||
         { tail -n 40 "$log"; echo "FAIL: not refused: $reason" >&2; exit 1; }
     (cd "$tmp" && sha256sum --check --quiet before) ||
         { echo "FAIL: a disk was changed: $reason" >&2; exit 1; }
@@ -67,8 +69,11 @@ refused no-serial "disk vdd has the unknown serial ''" "${system[@]}" private.im
 refused extra "disk vde has the unknown serial 'other'" "${system[@]}" "$good" other.img:other
 refused two "two disks have the serial 'anyqube-private'" "${system[@]}" "$good" \
     other.img:anyqube-private
+PATH=$PATH:/usr/sbin:/sbin mkfs.ext4 -q "$tmp/no-label.img" 64M
+refused no-label "the private disk does not have the label 'anyqube-private'" "${system[@]}" \
+    no-label.img:anyqube-private
 for name in empty garbage; do
-    refused "$name" "the private disk is empty or has unknown content" "${system[@]}" \
+    refused "$name" "the private disk is empty or has no ext4 file system" "${system[@]}" \
         "$name.img:anyqube-private"
 done
 
