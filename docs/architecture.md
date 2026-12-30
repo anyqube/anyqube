@@ -115,8 +115,8 @@ Qubes programs talk through the vchan library. The library is the main place to 
   uncached one. So the memory was really cached there, and Intel is not shown to be fast at
   write-combining. `make test-memory` measures it; these are the middle speeds of all runs until
   2026-12-30. (tested in VMs inside a VM, not on a real computer)
-- As a virtual memory module (NVDIMM, `/dev/dax0.0`) the same memory is read fast on both: 13800
-  to 18900 MB/s on AMD, 6200 to 7600 on Intel. (tested in the same way)
+- As a virtual memory module (NVDIMM, `/dev/dax0.0`) the same memory is read fast on both: in
+  every run more than 10000 MB/s on AMD and more than 6000 on Intel. (tested in the same way)
 - `qubes-guid` is an X11 program. On Ubuntu it needs XWayland. (assumed to work)
 
 ## Network
