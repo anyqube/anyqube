@@ -719,11 +719,13 @@ def shared():
 
 
 def window_file(qube):
-    """The memory of this qube, as its QEMU has it open."""
+    """The memory of this qube, as its QEMU has it open: inherited, and opened again."""
     def found():
         return [link for process, link in holders() if process in processes("-nodefaults")]
-    check(f"{qube.name}: QEMU has the window memory", wait_for(found, 20) and len(found()) == 1)
-    return found()[0]
+    links = wait_for(found, 20)
+    check(f"{qube.name}: one QEMU has the window memory: {links}",
+          links and len({link.parts[2] for link in links}) == 1)
+    return links[0]
 
 
 def only_zeros(link):
