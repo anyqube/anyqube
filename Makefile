@@ -11,7 +11,7 @@ test: $(B)/unit_hello $(B)/unix_client $(B)/unit_vchan $(B)/vchan_host
 	$(B)/unit_hello
 	$(B)/unit_vchan
 	python3 -m unittest discover -s tests/unit -v
-	for f in tests/vsock/run.sh tests/qubesdb/*.sh tests/qrexec/*.sh tests/runner/run.sh tests/manual/*.sh scripts/*.sh template/*.sh template/files/etc/*.sh tests/template/*.sh tests/template/files/etc/*.sh; do bash -n $$f || exit 1; done
+	for f in tests/vsock/run.sh tests/qubesdb/*.sh tests/qrexec/*.sh tests/runner/*.sh tests/manual/*.sh scripts/*.sh template/*.sh template/files/etc/*.sh tests/template/*.sh tests/template/files/etc/*.sh; do bash -n $$f || exit 1; done
 
 test-vm: $(B)/init $(B)/vchan_host $(B)/libvchan.so
 	tests/vsock/run.sh

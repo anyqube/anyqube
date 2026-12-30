@@ -78,6 +78,7 @@ copy_programs() { # new at every run. Only what was built there before stays.
     export TMPDIR=$shared/tmp
     find "$source" -mindepth 1 -maxdepth 1 ! -name build -exec rm -rf {} +
     cp -r Makefile runner template tests vchan-vsock "$source"
+    chmod -R a+rX "$source" # QubesDB runs there, as a user of its own
     cd "$source"
 }
 
@@ -117,7 +118,7 @@ report() { # LOG WORD; what Fedora says about WORD. Only printable text gets to 
 start_fedora() { # LOG; sets found, wrote and settings
     local log=$1 command end
     : > "$log"
-    command=(sudo unshare --mount --pid --fork --kill-child --mount-proc
+    command=(sudo tests/runner/private.sh "$shared/tmp" "$(id -u):$(id -g)"
         tests/manual/run-private.sh "$own/$name" "$log")
     ask_root "Root is needed to start Fedora and its helper programs as separate users with few rights,
 and to open /dev/vhost-vsock, the connection to Fedora. The command gives them a private
@@ -155,6 +156,9 @@ check_settings() {
 
 [ "$(id -u)" != 0 ] || stop "Run this without sudo. It asks for sudo itself, and shows why."
 [[ $own != *[[:space:]]* ]] || stop "The path of this folder must not contain spaces."
+case $own in /mnt/* | /run/* | /var/log/* | /var/tmp/*)
+    stop "Fedora cannot start from $own. Clone the repository into your home folder." ;;
+esac
 [ "$(realpath -m "$own")" = "$own" ] || stop "$own must not be behind a link."
 case $# in 0) ;; 1) [ "$1" = --remove ] ;; *) false ;; esac || stop "usage: $0 [--remove]"
 trap finish EXIT

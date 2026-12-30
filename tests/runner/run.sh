@@ -4,7 +4,7 @@
 # Builds a tiny VM with QubesDB in it and runs check.py, which starts it with the runner.
 # With an argument it runs check_disks.py instead; "fedora" needs no tiny VM.
 # "make test-vm" calls this after tests/vsock/run.sh, which leaves the kernel and drivers.
-# The daemons get private /run and /var/log. See tests/qubesdb/guard.sh.
+# The daemons get private /run and /var/log. See private.sh and tests/qubesdb/guard.sh.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -30,34 +30,11 @@ if [ "$mode" != fedora ]; then
 fi
 
 as_root=(); [ "$(id -u)" = 0 ] || as_root=(sudo)
-# The users of the VMs, those of the daemons and the group kvm must exist in the namespace, not only root.
-vms="$((0x70000000)) $((0x70000000)) 131072"
-kvm=$(getent group kvm | cut -d: -f3)
 before=$(own_sockets)
 status=0
-# /mnt: root in the inner namespace may not look into a private home directory.
-# shellcheck disable=SC2016
-"${as_root[@]}" timeout 300 unshare --mount bash -euc '
-    mount --bind "$1" /mnt
-    cd /mnt
-    # unshare of Ubuntu 24.04 cannot map several ranges, so this side writes them (in one write).
-    # guard.sh wants the line with only root first.
-    (
-        until env printf "0 0 1\n$5 $5 1\n$4\n" > /proc/$$/gid_map; do sleep 0.01; done
-        env printf "0 0 1\n$4\n" > /proc/$$/uid_map
-    ) 2>/dev/null &
-    exec unshare --user \
-        bash -c "until grep -q . /proc/self/uid_map; do sleep 0.01; done; exec \"\$@\"" - \
-        unshare --mount --pid --fork --kill-child --mount-proc \
-        env PATH="/mnt/$2/daemon:/mnt/$2/client:$3" \
-            LD_LIBRARY_PATH="/mnt/build:/mnt/$2/client" bash -euc "
-        for dir in /run /var/log; do
-            mount -t tmpfs tmpfs \$dir
-            mkdir \$dir/qubes
-            mount -t tmpfs tmpfs \$dir/qubes
-        done
-        tests/qubesdb/guard.sh
-        exec python3 -u tests/runner/$6"' - "$PWD" "$qdb" "$PATH" "$vms" "$kvm" "$tests" 2>&1 |
+# shellcheck disable=SC2086 # $tests can be two words
+"${as_root[@]}" timeout 300 env PATH="$PATH" \
+    tests/runner/private.sh "" "" python3 -u tests/runner/$tests 2>&1 |
     tee "build/runner${mode:+-$mode}.log" || status=$?
 after=$(own_sockets)
 printf 'QubesDB sockets of this computer before:\n%s\nand after:\n%s\n' \
