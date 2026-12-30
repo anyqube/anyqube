@@ -30,6 +30,9 @@ QubesDB from `build/` by hand on a Qubes computer: it would replace the real soc
 `make test-qrexec` works the same way, and the same warning holds for qrexec. It also needs
 the PAM headers and Python's `psutil`.
 
+`make test-runner-fedora` starts the template with the runner. It needs what `make test-vm` and
+`make test-template` need.
+
 `make test-template` needs `qemu-system-x86`, `gcc`, `cpio`, `rpm`, `e2fsprogs` and network
 access. It is slow without KVM. It deletes `build/template` and downloads it again.
 
@@ -39,6 +42,11 @@ access. It is slow without KVM. It deletes `build/template` and downloads it aga
 holds JSON: `version` (1), `memory` (MiB), `kernel` and `initrd` (full paths). It needs
 `qubesdb-daemon`, built with systemd support, and `qubesdb-cmd` in root's `PATH`.
 The kernel and the initrd must be readable for everyone, because QEMU does not run as root.
+
+To start the template, add `template` and `private` (full paths): `build/template/root.img` and
+a disk made by `template/new-private.sh`. The kernel is then `build/template/vmlinuz`, and
+`make build/template_init && template/initramfs.sh FILE` makes the initrd. Ctrl-C stops such a
+qube cleanly; a second Ctrl-C kills it, and unsaved work is lost.
 
 ## Where to look
 

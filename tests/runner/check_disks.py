@@ -12,7 +12,8 @@ import subprocess
 import sys
 import time
 
-DISKS = pathlib.Path("/run/disks")
+RUN = pathlib.Path("/run")
+DISKS = RUN / "disks"
 BUILD = "/mnt/build"
 FIX = {"kernel": f"{BUILD}/vmlinuz", "initrd": f"{BUILD}/runner-initramfs.cpio", "memory": 256}
 
@@ -20,8 +21,8 @@ FIX = {"kernel": f"{BUILD}/vmlinuz", "initrd": f"{BUILD}/runner-initramfs.cpio",
 def check(what, ok):
     print("ok:" if ok else "FAIL:", what, flush=True)
     if not ok:
-        for log in (*pathlib.Path("/run").glob("*.err"), *pathlib.Path(BUILD).glob("*runner-*.log")):
-            print(f"== {log}\n" + log.read_text(errors="replace")[-3000:])
+        for log in sorted([*RUN.glob("*.err"), *RUN.glob("*.log")]):
+            print(f"== {log}\n" + log.read_text(errors="replace")[-6000:])
         sys.exit(1)  # ends the namespace, and everything in it
 
 
@@ -42,14 +43,14 @@ def processes(*words):
 
 class Qube:
     def __init__(self, name, console=True, **settings):
-        self.log = pathlib.Path(f"{BUILD}/template-boot-runner-{name}.log")
+        self.log = RUN / f"{name}.log"
         self.log.unlink(missing_ok=True)
-        pathlib.Path(f"/run/{name}").write_text(json.dumps({"version": 1, **FIX, **{
+        (RUN / name).write_text(json.dumps({"version": 1, **FIX, **{
             key: str(value) for key, value in settings.items()}}), encoding="utf-8")
-        self.name, self.errors = name, pathlib.Path(f"/run/{name}.err")
+        self.name, self.errors = name, RUN / f"{name}.err"
         with open(self.errors, "wb") as errors:
             self.runner = subprocess.Popen(
-                ["runner/run.py", *(["--console", self.log] if console else []), f"/run/{name}"],
+                ["runner/run.py", *(["--console", self.log] if console else []), RUN / name],
                 stdout=subprocess.DEVNULL, stderr=errors)
 
     def said(self):
@@ -91,9 +92,9 @@ def tiny():
 
     def start():
         qube = Qube("one", private=private, template=template)
-        check("the tiny VM runs", wait_for(lambda: subprocess.run(
+        check("the tiny VM runs", wait_for(lambda: qube.runner.poll() is not None or subprocess.run(
             ["qubesdb-cmd", "-c", "read", "-d", "one", "/seen"], capture_output=True,
-            check=False).stdout.strip() == b"one"))
+            check=False).stdout.strip() == b"one") and qube.runner.poll() is None)
         return qube
 
     def refused(what, reason, **settings):
@@ -138,9 +139,9 @@ def initrd(name, change=lambda etc: None):
 
 def worked(qube):
     """Waits for the file in /home. Returns what it held before and what it holds now."""
-    found = wait_for(lambda: re.search(r"^ANYQUBE-WORK (\S+) (\S+)\s", qube.log.read_text(
-        errors="replace") if qube.log.exists() else "", re.MULTILINE), 150)
-    check(f"{qube.name}: Fedora runs and wrote a file in /home", found)
+    found = wait_for(lambda: qube.runner.poll() is not None or qube.log.exists() and re.search(
+        r"^ANYQUBE-WORK (\S+) (\S+)\s", qube.log.read_text(errors="replace"), re.MULTILINE), 150)
+    check(f"{qube.name}: Fedora runs and wrote a file in /home", isinstance(found, re.Match))
     return found.groups()
 
 
@@ -184,13 +185,15 @@ def fedora():
         lambda: "not stopped cleanly the last time" in b.said(), 10))
     b.runner.kill()
     wait_for(lambda: not processes(), 10)
-    bad = [Qube("log", private=first, initrd=initrd("no-rw", no_rw)),
-           Qube("nolog", console=False, private=new_private("c", "256M"),
-                initrd=DISKS / "no-rw.cpio")]
-    for qube in bad:
-        qube.ends("/rw is temporary", 1, "the VM says: /rw is not on the private disk")
-    Qube("script", private=first, initrd=initrd("no-script", no_script)).ends(
-        "anyqube-private.sh cannot run", 1, "")
+    says = "the VM says: /rw is not on the private disk"
+    third = new_private("c", "256M")
+    for qube, what, text in [  # all three run at the same time
+            (Qube("log", private=first, initrd=initrd("no-rw", no_rw)), "/rw is temporary", says),
+            (Qube("nolog", console=False, private=second, initrd=DISKS / "no-rw.cpio"),
+             "/rw is temporary, no console file", says),
+            (Qube("script", private=third, initrd=initrd("no-script", no_script)),
+             "anyqube-private.sh cannot run", "")]:
+        qube.ends(what, 1, text)
 
 
 DISKS.mkdir()

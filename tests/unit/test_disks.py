@@ -117,13 +117,13 @@ class Disks(unittest.TestCase):
 
     def test_half_a_message_does_not_delay_the_kill(self):
         now = time.monotonic()
-        with mock.patch.object(qemu, "STOP_SECONDS", 2):
+        with mock.patch.object(qemu, "STOP_SECONDS", 1):
             said, result = self.run_fake("", '{"event', 60, [now])
-        self.assertIn("did not stop within 2 seconds and was killed", result)
+        self.assertIn("did not stop within 1 seconds and was killed", result)
         self.assertLess(time.monotonic() - now, 20)
         self.assertEqual(len(said), 1)
 
     def test_only_a_later_second_signal_kills(self):
-        with mock.patch.object(qemu, "STOP_SECONDS", 2):
+        with mock.patch.object(qemu, "STOP_SECONDS", 1):
             self.assertIn("did not stop", self.run_fake("", "", 60, [5, 5.5])[1])
         self.assertIn("second signal", self.run_fake("", "", 60, [5, 7])[1])

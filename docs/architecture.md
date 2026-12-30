@@ -14,7 +14,7 @@ Collected on 29 December 2026 from the development branches (Qubes 4.4 component
 ## Overview
 
 The planned system. The vchan library and a small runner exist today, and the official
-template boots in tests. The runner does not start the template yet.
+template boots in tests. The runner starts it with a private disk, still without QubesDB in it.
 
 ```
  Ubuntu host                                    Qube (VM on QEMU/KVM)
@@ -43,7 +43,7 @@ right to left is hostile input.
 | Template start | `template/` | Boots in tests with a fake private disk, without working Qubes programs |
 | QubesDB | upstream, unchanged | Runs in a tiny VM in CI; not in a real qube, issue #4 |
 | qrexec and policy | upstream, unchanged; `runner/qrexec_policy.py` | Runs in CI without a VM; not in a real qube, issue #5 |
-| Runner | `runner/` | Starts and stops a tiny VM and its QubesDB in CI |
+| Runner | `runner/` | Starts and stops a tiny VM with QubesDB, and the template with a fake private disk, in CI |
 | Network, display, sound, devices | open | No issue yet |
 
 ## Parts of a qube
