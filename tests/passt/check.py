@@ -162,9 +162,11 @@ class Guest:
     def arp(self):
         ask = struct.pack("!HHBBH", 1, 0x0800, 6, 4, 1) + GUEST_MAC + socket.inet_aton(GUEST)
         self.send(0x0806, ask + b"\0" * 6 + socket.inet_aton(GATEWAY))
-        reply = self.receive(lambda kind, data: data if kind == 0x0806 else None, "ARP")
+        # passt may ask for our address first, so wait for a reply (2) about the gateway.
+        reply = self.receive(lambda kind, data: data if kind == 0x0806 and data[6:8] == b"\0\2"
+                             and data[14:18] == socket.inet_aton(GATEWAY) else None, "ARP")
         self.mac = reply[8:14]
-        return reply[6:8] == b"\0\2" and reply[14:18] == socket.inet_aton(GATEWAY)
+        return reply[18:24] == GUEST_MAC
 
     def dns(self):
         self.port += 1
