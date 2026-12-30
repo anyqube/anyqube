@@ -42,7 +42,7 @@ right to left is hostile input.
 | VM test | `tests/vsock/` | Runs in CI |
 | Template start | `template/` | Boots in tests, without working Qubes programs |
 | QubesDB | upstream, unchanged | Runs in a tiny VM in CI; not in a real qube, issue #4 |
-| qrexec and policy | `patches/` if needed | Not started, issue #5 |
+| qrexec and policy | upstream, unchanged; `runner/qrexec_policy.py` | Runs in CI without a VM; not in a real qube, issue #5 |
 | Runner | `runner/` | Starts and stops a tiny VM and its QubesDB in CI |
 | Network, display, sound, devices | open | No issue yet |
 
@@ -71,7 +71,11 @@ Qubes programs talk through the vchan library. The library is the main place to 
 
 (read)
 
-- `qrexec-daemon` takes a `--policy-program` option, so it can run without `qubesd`. (read)
+- `qrexec-daemon` takes a `--policy-program` option, so it can run without `qubesd`. (tested)
+- It asks the socket `/run/qubes/policy.sock` before that program. Whoever starts the daemon
+  must make sure that the socket does not exist. (read)
+- It refuses a call if the program is missing, fails or is killed, but waits for one that
+  hangs. (tested; the waiting is read)
 - Software updates in a template use a proxy at `127.0.0.1:8082`. (read)
 
 ## Our vchan library
