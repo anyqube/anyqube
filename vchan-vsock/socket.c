@@ -39,6 +39,8 @@
 #include "libvchan_private.h"
 
 #define CONNECT_DELAY_MS 100
+/* How long a program in a qube keeps trying to reach the host. */
+#define CONNECT_TIMEOUT_MS 10000
 /* How long libvchan_close() tries to send what is still queued. */
 #define FLUSH_TIMEOUT_MS 5000
 
@@ -47,6 +49,7 @@ static void comm_loop(libvchan_t *ctrl, int socket_fd);
 static void change_state(libvchan_t *ctrl, int state);
 static void notify_user(libvchan_t *ctrl);
 static int is_shutdown(libvchan_t *ctrl);
+static long long now_ms(void);
 
 /* ---- the vsock transport ---- */
 
@@ -264,6 +267,7 @@ int libvchan__connect(libvchan_t *ctrl) {
     struct timespec ts;
     ts.tv_sec = 0;
     ts.tv_nsec = CONNECT_DELAY_MS * 1000 * 1000;
+    long long deadline = now_ms() + CONNECT_TIMEOUT_MS;
 
     while (!is_shutdown(ctrl)) {
         int fd = transport->connect(ctrl->connect_cid, ctrl->connect_port);
@@ -279,6 +283,12 @@ int libvchan__connect(libvchan_t *ctrl) {
         if (errno != ECONNRESET && errno != ECONNREFUSED && errno != ENOENT &&
             errno != ETIMEDOUT && errno != EINTR && errno != ENODEV) {
             perror("connect");
+            return -1;
+        }
+        /* Only a program in a qube connects to the host. The host has no limit,
+         * because a qube may start slowly. */
+        if (ctrl->connect_cid == VCHAN_HOST_CID && now_ms() >= deadline) {
+            errno = ETIMEDOUT;
             return -1;
         }
         nanosleep(&ts, NULL);
