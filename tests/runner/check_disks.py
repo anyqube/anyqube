@@ -564,8 +564,10 @@ def full():
         return len(clock.stdout.read() or b"")
 
     def pause(count, name):
+        # First the command: Fedora also writes by itself, and once paused it starts nothing.
+        writer = running("a", "sleep 3; "
+                         f"dd if=/dev/shm/data of=/home/user/{name} bs=1M conv=fsync")
         filler = fill(small)
-        writer = running("a", f"dd if=/dev/shm/data of=/home/user/{name} bs=1M conv=fsync")
         check("the runner says that the qube is paused", wait_for(
             lambda: a.said().count("The qube is paused until there is space") == count, 60))
         return filler, writer
