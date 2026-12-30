@@ -123,8 +123,11 @@ def inside(client, folder, name, user, result):
             except subprocess.TimeoutExpired:
                 change.kill()
                 change.wait()
-    with open(result, "w", encoding="ascii") as file:
-        file.write(str(code % 256))
+    try:
+        with open(result, "w", encoding="ascii") as file:
+            file.write(str(code % 256))
+    except FileNotFoundError:  # the qube has ended, and the runner has removed its directory
+        pass
 
 
 if __name__ == "__main__":

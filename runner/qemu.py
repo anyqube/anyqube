@@ -123,7 +123,7 @@ def start(spawn, settings, vhost, cid, console, files=None):
         copy = Console(pipe, console)
     with theirs:
         process = spawn([
-            "qemu-system-x86_64", "-S", "-machine", "q35,accel=kvm", "-cpu", "host",
+            "qemu-system-x86_64", "-S", "-machine", "q35,accel=kvm,mem-merge=off", "-cpu", "host",
             "-m", str(settings["memory"]), "-smp", "1", "-nodefaults", "-no-user-config",
             "-no-reboot", "-display", "none", "-nic", "none", "-serial", "stdio",
             "-chardev", f"socket,id=control,fd={theirs.fileno()}",

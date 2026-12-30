@@ -7,6 +7,7 @@ Ctrl-C or SIGTERM stops a VM with disks cleanly, and kills it when repeated or a
 seconds. A VM without disks has nothing to lose and ends at once. See README.md."""
 import argparse
 import base64
+import contextlib
 import ctypes
 import errno
 import fcntl
@@ -230,9 +231,12 @@ def run(name, settings, console):
     for number in STOP_SIGNALS:
         signal.signal(number, signal.default_int_handler)
     spawn = spawner(take_lock(name), children)
+    # Every runner holds this while it needs the directory of the sockets.
+    sockets = open(f"{STATE}/.sockets", "w")
+    fcntl.flock(sockets, fcntl.LOCK_SH)
     lockdown.prepare_sockets()
-    vhost, cid = claim_cid()  # stays open, so the CID is ours until the daemon has ended
     try:
+        vhost, cid = claim_cid()  # stays open, so the CID is ours until the daemon has ended
         if "private" in settings:
             files = disks.open_all(settings)
             if disks.needs_recovery(files["private"]):
@@ -266,6 +270,9 @@ def run(name, settings, console):
             lockdown.remove_qrexec(name)
             if disks.needs_recovery(files["private"]):
                 qemu.say("the private disk was not stopped cleanly")
+        with contextlib.suppress(OSError):  # another runner still needs it
+            fcntl.flock(sockets, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            lockdown.remove_sockets()
 
 
 def main():

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Takes rights away from the QEMU and the daemons of a qube before they start.
 See docs/design.md."""
+import contextlib
 import ctypes
 import grp
 import os
@@ -111,6 +112,18 @@ def prepare_sockets(path=SOCKETS):
             os.fchmod(folder, 0o1770)
     finally:
         os.close(folder)
+
+
+def remove_sockets(path=SOCKETS):
+    """Remove the directory if nothing of a daemon is left in it. Only for the last runner.
+    While it exists, our tests take this computer for one with Qubes OS and do not run."""
+    found = os.lstat(path)
+    if (found.st_uid, found.st_gid, stat.S_IMODE(found.st_mode)) != (
+            0, FIRST_DAEMON, 0o1770) or os.listdir(path) != ["policy.sock"]:
+        return
+    os.unlink(f"{path}/policy.sock")
+    with contextlib.suppress(OSError):  # in our tests it is a mount
+        os.rmdir(path)
 
 
 def in_use(cid):

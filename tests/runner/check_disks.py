@@ -713,7 +713,7 @@ def refuses():
     for what, reason, options in [
             ("one row", b"at least 2 rows", {"stdin": small.theirs}),
             *[(f"TERM is {term!r}", f"tmux cannot use this terminal, TERM={term!r}".encode(),
-               {"env": {**os.environ, "TERM": term}}) for term in ("", "unknown", "dumb")],
+               {"env": {**os.environ, "TERM": term}}) for term in ("", "xterm-kitty", "dumb")],
             ("input is not a terminal", b"must be a terminal", {"stdin": subprocess.DEVNULL}),
             ("output is not a terminal", b"must be a terminal", {"stdout": subprocess.DEVNULL}),
             ("no tmux", b"tmux is not in PATH", {"env": {**os.environ, "PATH": str(empty)}})]:
@@ -741,6 +741,7 @@ def terminal():
     os.kill(processes("-nodefaults")[0], signal.SIGKILL)
     check(f"the VM is killed: {client.wait(30)}", client.returncode == 255)
     screen.shows("  and the program says so", b"the connection to a broke")
+    check("  and shows no error of Python", b"Traceback" not in screen.all)
     screen.restored()
     a.ends("the VM is killed", 1, "")
     check(f"  and nothing is left: {alive()} {processes_of(user)} {os.listdir(lockdown.QREXEC)}",

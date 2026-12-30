@@ -119,7 +119,8 @@ class Runner(unittest.TestCase):
                          {f"qubesdb.{name}.{end}" for name in ("work.x", "work-2") for end in ends})
 
     def test_policy_socket_is_taken_before_the_daemon_starts(self):
-        folder = self.sockets()
+        folder, state = self.sockets(), tempfile.TemporaryDirectory()
+        self.addCleanup(state.cleanup)
         found = []
 
         def spawn(_arguments, daemon_of=None, **_options):
@@ -127,7 +128,7 @@ class Runner(unittest.TestCase):
                 found.append((folder / "policy.sock").is_file())
             raise run.Refused("stop here")
         with mock.patch.multiple(
-                run, find_qubesdb=mock.Mock(), take_lock=mock.Mock(),
+                run, find_qubesdb=mock.Mock(), take_lock=mock.Mock(), STATE=state.name,
                 spawner=lambda *_: spawn, claim_cid=lambda: (None, 3)), \
                 mock.patch.object(lockdown, "prepare_sockets",
                                   functools.partial(lockdown.prepare_sockets, str(folder))), \

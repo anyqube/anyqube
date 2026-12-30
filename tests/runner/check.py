@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Starts the tiny VM with the runner and ends it in every way. Called by run.sh."""
 import errno
+import fcntl
 import json
 import os
 import pathlib
@@ -268,6 +269,10 @@ def attack(**who):
 
 
 runner = running()
+flags = [line.split()[1:] for line in pathlib.Path(
+    f"/proc/{processes()['vm'][0]}/smaps").read_text().splitlines() if line.startswith("VmFlags:")]
+check(f"the kernel may merge no memory of QEMU with that of another VM: {len(flags)}",
+      len(flags) > 10 and not any("mg" in line for line in flags))
 daemon, arguments = processes()["daemon"]
 cid = int(arguments[-2])
 user = str(lockdown.FIRST_DAEMON + cid)
@@ -373,3 +378,12 @@ while True:
 """, "qemu-system-x86_64"))
 with open(CONSOLE, encoding="utf-8", errors="replace") as console:
     check("  and the runner stopped reading", 0 < console.read().count("chunk") < 20)
+
+# The directory of the sockets, here without the mount that run.sh puts there.
+subprocess.run(["umount", FOLDER], check=True)
+with open("/run/anyqube/.sockets", "w", encoding="utf-8") as other_runner:
+    fcntl.flock(other_runner, fcntl.LOCK_SH)
+    end("another runner still runs", running(), "runner", signal.SIGTERM)
+    check("  and the directory of the sockets stays", os.listdir(FOLDER) == ["policy.sock"])
+end("the last runner ends", running(), "runner", signal.SIGTERM)
+check("  and the directory of the sockets is gone", not FOLDER.exists())
