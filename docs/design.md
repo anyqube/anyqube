@@ -168,6 +168,12 @@ free, a second daemon starts, and the qube moves to it when the first one stops.
   error. If Fedora never answers, the qube runs on and commands fail after 60 seconds.
 - **`runner/command.py` runs a command.** Only root may use it. It becomes the user of the daemon
   before it reads anything from the qube. On a terminal it replaces control characters.
+- **`command.py --terminal` puts `tmux` between the qube and the terminal of the host.** tmux draws
+  the screen itself, so window titles, clipboard, links and unknown sequences of the qube end there.
+  Its last line shows the name of the qube, so the qube has one row less than the host. tmux and
+  `runner/terminal.py` run as the user of the daemon, and end with the session.
+- **A second qrexec command sets the size of the terminal**, because qrexec does not pass it on. It
+  finds the terminal through a link with a random name in `/tmp` of the qube.
 - In Fedora, one of our files removes the start of a Xen module from the unit of the agent.
 
 Known limits:
@@ -177,6 +183,8 @@ Known limits:
   harmless.
 - A hijacked daemon of one qube could perhaps run commands in another qube while that one
   starts: it can connect to the port of the agent before the right daemon does.
+- `tmux` has the same user as the `qrexec-daemon` of its qube. The qube cannot change the last line,
+  but a hijacked daemon could. In a terminal with only one row, tmux does not show that line.
 - Once a rule exists: if the runner is killed, a host service that is running then lives on.
 
 ## Runner
