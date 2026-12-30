@@ -148,7 +148,8 @@ free, a second daemon starts, and the qube moves to it when the first one stops.
 
 ## qrexec
 
-- **Our own small program, `runner/qrexec_policy.py`, decides each call of a qube.** It allows only what a rule names, logs every call it refuses, and never waits. If it is
+- **Our own small program, `runner/qrexec_policy.py`, decides each call of a qube.**
+  It allows only what a rule names, logs every call it refuses, and never waits. If it is
   missing or fails, the call is refused.
 - **A rule names one qube and one service, with its argument.** There are no wildcards. If
   the rule file is not set, missing, malformed or not a regular file, every call is refused.
@@ -187,11 +188,11 @@ Known limits:
   runner dies, even by `SIGKILL`. A QubesDB daemon built without systemd support would
   leave the runner, so the runner refuses it.
 - **QEMU and the daemons never run as root, and each running qube has its own user numbers:**
-  0x70000000 + CID for QEMU, 0x70010000 + CID for QubesDB and 0x70020000 + CID for qrexec. The runner does
-  not take a CID while any process still has one of them. QEMU's user must be able to read the
+  0x70000000 + CID for QEMU, 0x70010000 + CID for QubesDB and 0x70020000 + CID for qrexec.
+  The runner does not take a CID while any process still has one of them. QEMU's user must be able to read the
   kernel and the initramfs, and the users of the daemons their programs and libraries.
-- **Only root and the QubesDB daemons can enter /var/run/qubes.** It belongs to root and to the group
-  0x70010000, which they share, with mode 1770. The sticky bit keeps a daemon from
+- **Only root and the QubesDB daemons can enter /var/run/qubes.** It belongs to root and
+  to the group 0x70010000, which they share, with mode 1770. The sticky bit keeps a daemon from
   removing the files of others. The socket that accepts changes has mode 0600. The runner
   removes what a killed daemon of the same qube left. It refuses to start if something else
   uses the directory, as on a Qubes computer.

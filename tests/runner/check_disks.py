@@ -260,7 +260,8 @@ def command(name, text, *options, data=b""):
 def running(name, text):
     """Starts this in the qube and waits until it runs there."""
     client = subprocess.Popen(["runner/command.py", name, f"echo started; {text}"],
-                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL)
     check(f"{name}: runs {text!r}", client.stdout.readline() == b"started\n")
     return client
 
