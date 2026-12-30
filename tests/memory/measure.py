@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Usage: measure.py KERNEL INITRAMFS [--until-input-closes]
-Starts the tiny VM with speed.c in it, on KVM, with 128 MB of shared memory. Checks what the
-VM wrote there and prints the speeds. It leaves no file: the memory has no name outside.
+Starts the tiny VM with speed.c in it, on KVM, with 128 MB of shared memory, once as an
+ivshmem device and once as a virtual memory module (NVDIMM). Checks what the VM wrote there and
+prints the speeds. It leaves no file: the memory has no name outside.
 With the option it stops early when its input closes. A signal could not reach it behind sudo.
-A low speed is a result, not a failure. MB means 1048576 bytes."""
+A low speed is a result, not a failure. A missing /dev/dax0.0 is a failure. MB means 1048576 bytes."""
 import array
+import ctypes
 import mmap
 import os
 import pathlib
@@ -13,6 +15,7 @@ import re
 import secrets
 import signal
 import statistics
+import struct
 import subprocess
 import sys
 import threading
@@ -23,8 +26,11 @@ MB = 1 << 20
 HALF = 64 * MB
 ROUNDS = 5
 TIME_LIMIT = 500  # seconds; more than all copies can take, because speed.c limits each
-DECIDES = "resource2_wc"  # the display server in the VM would use this one
+PR_SET_PDEATHSIG = 1
+DAX_START = 2 * MB  # of the module's memory, before the part that the VM sees as /dev/dax0.0
+DECIDES = "dax"  # the plan is to share window memory this way
 WAYS = {
+    "dax": "memory module (/dev/dax0.0)",
     "resource2_wc": "write-combining (resource2_wc)",
     "resource2": "uncached (resource2)",
     "devmem": "cached (/dev/mem)",
@@ -64,7 +70,25 @@ def pattern(seed, size):
     return mixed.to_bytes(size, "little")
 
 
-def talk(lines, send, memory):
+def dax_header():
+    """Tells Linux to offer the module as /dev/dax0.0. It is "struct nd_pfn_sb" in Linux'
+    drivers/nvdimm/pfn.h, and belongs 4096 bytes after the start of the module."""
+    page = 4096
+    head = struct.pack("<16s16s16sIHHQQIIIIIH", b"NVDIMM_DAX_INFO", secrets.token_bytes(16),
+                       bytes(16),  # the parent has no name
+                       0, 1, 4,  # flags, version 1.4
+                       DAX_START, 2 * HALF // page,
+                       1,  # Linux keeps its notes about the pages in normal memory
+                       0, 0, 2 * MB,  # nothing unused at the start and end; alignment
+                       page, 64).ljust(page - 8, b"\0")
+    low = high = 0  # Fletcher's checksum; the field itself counts as zero
+    for (word,) in struct.iter_unpack("<I", head + bytes(8)):
+        low = (low + word) % 2**32
+        high = (high + low) % 2**32
+    return head + struct.pack("<II", low, high)
+
+
+def talk(lines, send, ivshmem, dax):
     """Plays the host's part. Returns the VM's kernel, and for each way its copies or the
     reason why there are none. Nothing that the VM says is trusted."""
     kernel, results, open_way, seed = "unknown", {}, None, None
@@ -80,6 +104,7 @@ def talk(lines, send, memory):
             if m[1] not in WAYS or m[1] in results:
                 raise Failed(f"unexpected: {line!r}")
             open_way = None if m[2] else m[1]
+            memory = dax if open_way == "dax" else ivshmem
             results[m[1]] = m[2] or []
         elif word == "MEM-READY" and rest == open_way and seed is None:
             seed = secrets.randbits(64)
@@ -147,7 +172,16 @@ def run(kernel, initramfs, stopper):
     """Starts the VM and returns what talk() returns."""
     fd = os.memfd_create("anyqube-memory-speed")
     os.ftruncate(fd, 2 * HALF)
+    module = os.memfd_create("anyqube-memory-module")
+    os.ftruncate(module, DAX_START + 2 * HALF)
+    os.pwrite(module, dax_header(), 4096)
     log = []
+    libc, me = ctypes.CDLL(None), os.getpid()
+
+    def tie():
+        """Have the kernel kill the VM when this program ends in any way."""
+        if libc.prctl(PR_SET_PDEATHSIG, ctypes.c_ulong(signal.SIGKILL)) or os.getppid() != me:
+            os._exit(126)
 
     def lines():
         while raw := vm.stdout.readline(1000):
@@ -162,29 +196,34 @@ def run(kernel, initramfs, stopper):
         vm.stdin.write(text.encode())
         vm.stdin.flush()
 
-    with mmap.mmap(fd, 2 * HALF) as memory:
-        memory[:] = bytes(2 * HALF)  # so that no page is new during a measurement
+    with mmap.mmap(fd, 2 * HALF) as ivshmem, mmap.mmap(module, 2 * HALF, offset=DAX_START) as dax:
+        ivshmem[:] = dax[:] = bytes(2 * HALF)  # so that no page is new during a measurement
         with subprocess.Popen(
-                ["qemu-system-x86_64", "-machine", "q35,accel=kvm", "-cpu", "host", "-m", "512",
+                ["qemu-system-x86_64", "-machine", "q35,accel=kvm,nvdimm=on", "-cpu", "host",
+                 "-m", "512M,slots=1,maxmem=1G",
                  "-smp", "1", "-nodefaults", "-no-reboot", "-display", "none", "-serial", "stdio",
                  "-nic", "none", "-object",
                  f"memory-backend-file,id=px,mem-path=/proc/self/fd/{fd},size=128M,share=on",
-                 "-device", "ivshmem-plain,memdev=px", "-kernel", kernel, "-initrd", initramfs,
+                 "-device", "ivshmem-plain,memdev=px", "-object",
+                 f"memory-backend-file,id=module,mem-path=/proc/self/fd/{module},"
+                 f"size={DAX_START + 2 * HALF},align=2M,share=on",
+                 "-device", "nvdimm,memdev=module", "-kernel", kernel, "-initrd", initramfs,
                  "-append", "console=ttyS0 panic=-1 quiet"],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                pass_fds=[fd]) as vm:
+                pass_fds=[fd, module], preexec_fn=tie) as vm:
             timer = threading.Timer(TIME_LIMIT, vm.kill)
             timer.daemon = True
             try:
                 stopper.watch(vm)
                 timer.start()
-                return talk(lines(), send, memory)
+                return talk(lines(), send, ivshmem, dax)
             except (Failed, OSError) as error:
                 raise Failed("\n".join([*map(repr, log), str(error)])) from error
             finally:
                 timer.cancel()
                 vm.kill()
                 os.close(fd)
+                os.close(module)
 
 
 def main(kernel, initramfs, option=None):
@@ -192,8 +231,8 @@ def main(kernel, initramfs, option=None):
         print(f"No speed: this computer has no KVM ({KVM} is missing). Emulation would mislead.")
         return 2
     stopper = Stopper()
-    for number in signal.SIGINT, signal.SIGTERM, signal.SIGHUP:
-        signal.signal(number, stopper.stop)
+    before = {number: signal.signal(number, stopper.stop)
+              for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
     if option == "--until-input-closes":
         threading.Thread(target=stopper.stop_when_input_closes, daemon=True).start()
     info = pathlib.Path(CPUINFO).read_text(encoding="utf-8")
@@ -203,8 +242,14 @@ def main(kernel, initramfs, option=None):
     except Failed as error:
         print(f"{'Stopped early.' if stopper.stopped else error}\nFAIL. There is no speed.")
         return 1
+    finally:
+        for number, handler in before.items():
+            signal.signal(number, handler)
     print(report(model[1] if model else "unknown", re.search(r"^flags.*\bhypervisor\b", info, re.M),
                  *result))
+    if isinstance(missing := result[1][DECIDES], str):
+        print(f"FAIL. {WAYS[DECIDES]} could not be measured: {missing}")
+        return 1
     return 0
 
 
