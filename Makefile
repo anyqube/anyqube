@@ -3,7 +3,7 @@ CFLAGS ?= -std=c11 -O2 -g -Wall -Wextra -Werror
 B := build
 QDB := $(B)/qubesdb/src
 
-.PHONY: test test-vm test-qubesdb test-qrexec test-template clean
+.PHONY: test test-vm test-qubesdb test-qrexec test-template test-runner-fedora clean
 VCHAN_SRC := $(addprefix vchan-vsock/,init.c io.c ring.c socket.c)
 VCHAN_HDR := $(wildcard vchan-vsock/*.h)
 
@@ -19,6 +19,7 @@ test-vm: $(B)/init $(B)/vchan_host $(B)/libvchan.so
 	$(CC) $(CFLAGS) -Itests/vsock -I$(QDB)/include tests/runner/guest.c \
 		-L$(QDB)/client -lqubesdb -o $(B)/runner_test
 	tests/runner/run.sh
+	tests/runner/run.sh disks
 
 test-qubesdb: $(B)/libvchan.so $(B)/standin.so
 	tests/qubesdb/build.sh
@@ -32,6 +33,12 @@ test-template: $(B)/template_init
 	tests/template/refuse.sh
 	template/fetch.sh
 	tests/template/run.sh
+
+test-runner-fedora: $(B)/template_init $(B)/libvchan.so
+	template/fetch.sh
+	SYSTEMD=1 tests/qubesdb/build.sh
+	tests/runner/run.sh fedora
+	template/fetch.sh # checks that the template is unmodified
 
 $(B):
 	mkdir -p $@

@@ -1,36 +1,126 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Starts a VM with QEMU. Nothing else in the runner knows about QEMU."""
+"""Starts a VM with QEMU and waits for its end. Nothing else in the runner knows about QEMU."""
+import contextlib
 import json
+import os
+import select
 import socket
+import subprocess
+import time
+
+import disks
 
 # QEMU's own seccomp filter. QEMU ends if it cannot set it.
 SANDBOX = ["-sandbox", "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny"]
 # A kernel panic also resets the VM.
 ENDS = {"guest-shutdown": 0, "guest-reset": "the VM crashed or restarted"}
 MAX_LINE = 65536
+STOP_SECONDS = 90
+PRESS_SECONDS = 3  # a VM that still boots can miss the power button
+MAX_NOTES, MAX_TEXT = 100, 200
 
 
-def receive(control):
-    """The next control message, or None when QEMU has ended. QEMU may be hostile."""
-    line = control.readline(MAX_LINE + 1)
-    if len(line) > MAX_LINE:
-        raise ValueError("QEMU sent an overlong control message")
-    try:
-        message = json.loads(line) if line else None
-    except RecursionError:
-        raise ValueError("QEMU sent a deeply nested control message") from None
-    if line and not isinstance(message, dict):
-        raise ValueError("QEMU sent a bad control message")
-    return message
+def say(text):
+    """Tell the owner. The terminal may be gone; the qube must still stop cleanly then."""
+    with contextlib.suppress(OSError):
+        os.write(2, f"{text}\n".encode(errors="replace"))
 
 
-def start(spawn, settings, vhost, cid, console):
+class Control:
+    """QEMU's control socket. QEMU may be hostile, so nothing here waits for it."""
+    def __init__(self, ours):
+        self.socket, self.rest, self.messages = ours, b"", []
+        ours.setblocking(False)
+
+    def send(self, command):
+        with contextlib.suppress(OSError):  # it has ended, or does not read
+            self.socket.send(json.dumps({"execute": command}).encode() + b"\n")
+
+    def read(self):
+        """Adds what has arrived to messages. Returns whether QEMU has the socket open."""
+        try:
+            data = self.socket.recv(MAX_LINE)
+        except BlockingIOError:
+            return True
+        except ConnectionResetError:
+            data = b""
+        *lines, self.rest = (self.rest + data).split(b"\n")
+        if max(map(len, (*lines, self.rest))) > MAX_LINE:
+            raise ValueError("QEMU sent an overlong control message")
+        try:
+            self.messages += map(json.loads, lines)
+        except RecursionError:
+            raise ValueError("QEMU sent a deeply nested control message") from None
+        if not all(isinstance(message, dict) for message in self.messages):
+            raise ValueError("QEMU sent a bad control message")
+        return bool(data)
+
+
+class Console:
+    """Copies the VM's console to the log, and shows what template/init.c and
+    anyqube-private.sh report. Every program in the VM can write such lines."""
+    def __init__(self, pipe, log):
+        self.pipe, self.log = pipe, log
+        self.line, self.notes, self.failed = b"", 0, False
+        os.set_blocking(pipe, False)
+
+    def read(self):
+        """Returns whether more can follow."""
+        try:
+            data = os.read(self.pipe, 65536)
+        except BlockingIOError:
+            return True
+        with contextlib.suppress(OSError):  # a full disk must not end the qube
+            os.write(self.log.fileno(), data)
+        *ends, rest = data.split(b"\n")
+        for end in ends:
+            self.show(self.line + end)
+            self.line = b""
+        self.line = (self.line + rest)[:2 * MAX_TEXT]
+        return bool(data)
+
+    def show(self, line):
+        text = "".join(chr(byte) for byte in line[:2 * MAX_TEXT] if 32 <= byte < 127)
+        note, fail = (text.startswith(f"ANYQUBE-INIT {kind} ") for kind in ("NOTE", "FAIL"))
+        self.notes += note
+        if fail and not self.failed or note and self.notes <= MAX_NOTES:
+            say(f"the VM says: {text[len('ANYQUBE-INIT NOTE '):][:MAX_TEXT]}")
+        elif note and self.notes == MAX_NOTES + 1:
+            say("the VM says more, which is not shown")
+        self.failed |= fail
+
+
+def disk_options(files):
+    options = ["-object", "rng-random,id=rng,filename=/dev/urandom",
+               "-device", "virtio-rng-pci,rng=rng"]
+    for number, name in enumerate(("root", "layer", "swap", "private")):
+        common = {"read-only": name == "root", "discard": "unmap",
+                  "cache": {"no-flush": name in ("layer", "swap")}}
+        options += [
+            "-add-fd", f"fd={files[name].fileno()},set={number}",
+            "-blockdev", json.dumps({
+                "driver": "raw", "node-name": name, **common, "file": {
+                    "driver": "file", "filename": f"/dev/fdset/{number}", **common}}),
+            "-device", f"virtio-blk-pci,drive={name},serial=anyqube-{name}"]
+    return options
+
+
+def start(spawn, settings, vhost, cid, console, files=None):
     """Start a paused VM. The open device vhost already has the CID.
 
-    spawn(arguments, fds, ...) starts a child process that inherits fds.
+    spawn(arguments, fds, ...) starts a child process that inherits fds. files are the
+    disks from disks.open_all, or None.
     Returns the process, a function that lets the VM run, and one that waits for its end
     and returns 0 if the VM powered itself off, or else what happened."""
     ours, theirs = socket.socketpair()
+    kernel, initrd, extra, words, output, copy = (
+        settings["kernel"], settings["initrd"], [], [], console, None)
+    if files:
+        # QEMU's user may not be able to enter the directories of these two.
+        kernel, initrd = (f"/proc/self/fd/{files[name].fileno()}" for name in ("kernel", "initrd"))
+        extra, words = disk_options(files), disks.kernel_options()
+        pipe, output = os.pipe()
+        copy = Console(pipe, console)
     with theirs:
         process = spawn([
             "qemu-system-x86_64", "-S", "-machine", "q35,accel=kvm", "-cpu", "host",
@@ -40,30 +130,75 @@ def start(spawn, settings, vhost, cid, console):
             "-mon", "chardev=control,mode=control",
             # QEMU sets the CID again. The kernel allows that on the same open device.
             "-device", f"vhost-vsock-pci,guest-cid={cid},vhostfd={vhost.fileno()}",
-            "-kernel", settings["kernel"], "-initrd", settings["initrd"],
-            "-append", "console=ttyS0 panic=-1 quiet", *SANDBOX,
-        ], (theirs.fileno(), vhost.fileno()), stdout=console)
-
-    control = ours.makefile("rwb")
+            *extra, "-kernel", kernel, "-initrd", initrd,
+            "-append", " ".join(["console=ttyS0 panic=-1 quiet", *words]), *SANDBOX,
+        ], (theirs.fileno(), vhost.fileno(), *(file.fileno() for file in (files or {}).values())),
+            stdout=output)
+    if copy:
+        os.close(output)
+    control = Control(ours)
 
     def resume():
-        ours.settimeout(10)
         for command in "qmp_capabilities", "cont":
-            control.write(json.dumps({"execute": command}).encode() + b"\n")
-            control.flush()
-            reply = {}
-            while "return" not in reply:  # skip the greeting and events
-                reply = receive(control) or {"error": "QEMU ended"}
-                if "error" in reply:
-                    raise OSError(f"QEMU refused {command}: {reply['error']}")
+            control.send(command)
+            end, reply = time.monotonic() + 10, {}
+            while not reply.keys() & {"return", "error"}:  # skip the greeting and events
+                if control.messages:
+                    reply = control.messages.pop(0)
+                elif not select.select([ours], [], [], max(0, end - time.monotonic()))[0]:
+                    raise OSError(f"QEMU did not answer {command}")
+                elif not control.read() and not control.messages:
+                    reply = {"error": "QEMU ended"}
+            if "error" in reply:
+                raise OSError(f"QEMU refused {command}: {reply['error']}")
 
-    def wait():
-        ours.settimeout(None)
-        reason = None
-        while (message := receive(control)) is not None:  # until QEMU ends
-            if message.get("event") == "SHUTDOWN":
-                data = message.get("data")
-                reason = str(data.get("reason")) if isinstance(data, dict) else None
-        return ENDS.get(reason, "the VM or its QubesDB was stopped")
+    def wait(daemon=None, signals=None):
+        """When the daemon ends, the VM is stopped, or killed if signals is None.
+        signals is a list to which the signal handlers add the time."""
+        reason = why = began = None
+        pressed, more, inputs = 0, True, [ours, *([copy.pipe] if copy else [])]
+        while more:
+            ready = select.select(inputs, [], [], 0.5)[0]
+            if copy and copy.pipe in ready and not copy.read():
+                inputs.remove(copy.pipe)  # QEMU has closed it
+            if ours in ready:
+                more = control.read()
+            while control.messages:
+                message = control.messages.pop(0)
+                if message.get("event") == "SHUTDOWN":
+                    data = message.get("data")
+                    reason = str(data.get("reason")) if isinstance(data, dict) else None
+            now = time.monotonic()
+            if not why and daemon and daemon.poll() is not None:
+                why = "its QubesDB ended"
+                if signals is None:
+                    process.kill()
+            if signals is None or not (why or signals):
+                continue
+            if began is None:
+                began = now
+                say(f"stopping the VM, which can take up to {STOP_SECONDS} seconds")
+            # Closing a terminal can send several signals at once. They count as one.
+            if signals and signals[-1] - signals[0] > 1:
+                return "the VM was killed because of a second signal"
+            if now - began >= STOP_SECONDS:
+                return f"the VM did not stop within {STOP_SECONDS} seconds and was killed"
+            if now - pressed >= PRESS_SECONDS:
+                control.send("system_powerdown")
+                pressed = now
+        result = ENDS.get(reason, "the VM or its QubesDB was stopped")
+        if copy:
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                process.wait(5)
+                for _ in range(100):  # what it wrote last; a pipe holds less than this
+                    if not copy.read():
+                        break
+            # The VM powers off normally when anyqube-private.service stops it. This text may
+            # turn success into an error, and nothing else: the VM can write what it wants.
+            if copy.failed and result == 0:
+                return "the VM reported a failure"
+        if why and result == 0:
+            return f"the VM was stopped cleanly because {why}"
+        return result
 
     return process, resume, wait

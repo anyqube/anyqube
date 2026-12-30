@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Kernel options that the template needs, one per line. boot.sh and the runner use them.
+# The template asks for an SELinux relabel, which would replace the normal boot.
+systemd.unit=multi-user.target
+# It would grow the root file system on a Xen disk that does not exist here.
+systemd.mask=qubes-rootfs-resize.service

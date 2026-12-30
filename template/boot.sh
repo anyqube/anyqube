@@ -1,6 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Usage: boot.sh PRIVATE [EXTRA_FILES [KERNEL_OPTIONS [QEMU_OPTIONS...]]]
+# A tool for the tests; runner/run.py starts a qube. It takes no lock on the disks.
 # Boots the template read-only with a new temporary layer. The console is on stdout.
 # If the VM refuses to start, this ends with an error and the reason is on stderr. A repair
 # of the private disk is also reported there.
@@ -18,22 +19,13 @@ image=build/template
 run=$(mktemp -d build/run.XXXXXX)
 trap 'rm -rf "$run"' EXIT
 
-mkdir -p "$run"/initramfs/{dev,sys,root,files}
-cp build/template_init "$run/initramfs/init"
-cp -r template/files/. "$run/initramfs/files"
-[ -z "${2:-}" ] || cp -r "$2/." "$run/initramfs/files"
-(cd "$run/initramfs" && find . | cpio --create --format newc --quiet) > "$run/initramfs.cpio"
+template/initramfs.sh "$run/initramfs.cpio" "${2:-}"
 
 truncate --size 10G "$run/layer.img"
 truncate --size 1G "$run/swap.img"
 PATH=$PATH:/usr/sbin:/sbin mkswap "$run/swap.img" > /dev/null 2>&1
 
-options=(
-    # The template asks for an SELinux relabel, which would replace the normal boot.
-    systemd.unit=multi-user.target
-    # It would grow the root file system on a Xen disk that does not exist here.
-    systemd.mask=qubes-rootfs-resize.service
-)
+mapfile -t options < <(grep -v '^#' template/kernel-options)
 if [ -w /dev/kvm ]; then
     accel=kvm
 else
