@@ -199,10 +199,12 @@ other = cid + 1 if cid < 65535 else 3
 check("another qube's user can open none of its files", opened(other) == [])
 output = gdb(SOCKET, ERRNO)
 check(f"QEMU cannot make a vsock socket: {output[-60:]!r}", "$1 = -1\n$2 = 1\n" in output)
-output = gdb(FORK, ERRNO)
-check(f"QEMU cannot start a process, or is killed for it: {output[-200:]!r}",
-      "$1 = -1\n" in output or "signal SIGSYS" in output)
-end("with the lock-down", runner, "runner", signal.SIGTERM)
+output = gdb(FORK)  # QEMU 8.2 is killed for it, 9.1 gets an error
+killed = "terminated with signal SIGSYS" in output
+check(f"QEMU cannot start a process, {killed=}: {output[-300:]!r}", killed or "$1 = -1\n" in output)
+if not killed:
+    runner.terminate()
+check("  and nothing is left", wait_for(lambda: not processes(), 10) and runner.wait(5) == 1)
 
 runner = running(program=changed("unlocked", """
 lockdown.identity = lambda cid: {}
