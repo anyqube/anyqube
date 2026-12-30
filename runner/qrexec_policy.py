@@ -9,6 +9,7 @@ qrexec refuses the call if this program fails, but not if it hangs."""
 import os
 import re
 import signal
+import stat
 import sys
 
 TIME_LIMIT = 3  # seconds; then the kernel kills this program
@@ -26,7 +27,10 @@ def read_rules():
     if not path:
         raise ValueError("ANYQUBE_QREXEC_RULES is not set")
     rules = set()
-    with open(path, encoding="ascii") as file:
+    # Without O_NONBLOCK, opening a named pipe waits for a writer.
+    with open(path, encoding="ascii", opener=lambda p, f: os.open(p, f | os.O_NONBLOCK)) as file:
+        if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+            raise ValueError("not a regular file")
         for number, line in enumerate(file.read().split("\n"), 1):
             if not line or line.startswith("#"):
                 continue

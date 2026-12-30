@@ -115,7 +115,7 @@ free, a second daemon starts, and the qube moves to it when the first one stops.
   allows only what a rule names, logs every call it refuses, and never waits. If it is
   missing or fails, the call is refused.
 - **A rule names one qube and one service, with its argument.** There are no wildcards. If
-  the rule file is not set, missing or malformed, every call is refused.
+  the rule file is not set, missing, malformed or not a regular file, every call is refused.
 - **Calls between two qubes are not supported.** vsock connects a qube only with the host.
   An empty target and `@default` are refused too; this can be decided in issue #5.
 - Planned, until the runner starts `qrexec-daemon`: a service that a qube may call on the
