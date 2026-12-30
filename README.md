@@ -10,7 +10,7 @@ an official Qubes template, which is never modified.
 
 **Status: early.** A runner starts a tiny test VM and its QubesDB settings over vsock, the
 channel everything else will be built on. It also starts the official template with a private
-disk and stops it cleanly, but without working Qubes programs. No real qube starts yet.
+disk, runs commands in it and stops it cleanly. No real qube starts yet.
 
 ## Run the tests
 
@@ -50,6 +50,11 @@ To start the template, add `template`, `modules` and `private` (full paths):
 `template/new-private.sh`. The kernel is then `build/template/vmlinuz`, and
 `make build/template_init && template/initramfs.sh FILE` makes the initrd. Ctrl-C stops such a
 qube cleanly; a second Ctrl-C kills it, and unsaved work is lost.
+
+Such a qube also needs `qrexec-daemon` and `qrexec-client` in root's `PATH`. They, their
+libraries and `runner/qrexec_policy.py` must be readable for everyone too.
+`sudo runner/command.py NAME 'COMMAND'` runs a command in it as the normal user, and with
+`--root` as root. The tests that start such a qube refuse to run on a Qubes computer.
 
 ## Where to look
 

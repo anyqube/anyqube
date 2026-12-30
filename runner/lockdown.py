@@ -1,17 +1,20 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Takes rights away from the QEMU and the QubesDB daemon of a qube before they start.
+"""Takes rights away from the QEMU and the daemons of a qube before they start.
 See docs/design.md."""
 import ctypes
 import grp
 import os
 import pathlib
 import re
+import shutil
 import stat
 import struct
 
 FIRST_USER = 0x70000000
 FIRST_DAEMON = 0x70010000  # also the group that all daemons share: no qube has CID 0
+FIRST_QREXEC = 0x70020000
 SOCKETS = "/var/run/qubes"  # fixed in QubesDB
+QREXEC = "/run/anyqube-qrexec"  # one directory per running qube
 PR_SET_SECCOMP, SECCOMP_MODE_FILTER = 22, 2
 PR_SET_NO_NEW_PRIVS = 38
 # Numbers of x86-64. QEMU inherits its only socket, so it never needs a new one.
@@ -52,6 +55,37 @@ def daemon_identity(cid):
             "extra_groups": [FIRST_DAEMON]}
 
 
+def qrexec_identity(cid):
+    """Options for Popen: a user and group of its own, and no other group."""
+    return {"user": FIRST_QREXEC + cid, "group": FIRST_QREXEC + cid, "extra_groups": []}
+
+
+def prepare_qrexec(name, cid):
+    """A new directory that only the qrexec-daemon of this qube can enter. It cannot be
+    /var/run/qubes: qrexec lets everyone who can enter the directory use its socket."""
+    os.makedirs(QREXEC, exist_ok=True)
+    os.chmod(QREXEC, 0o711)
+    folder = f"{QREXEC}/{name}"
+    remove_qrexec(name)
+    os.mkdir(folder, 0o700)
+    os.chown(folder, FIRST_QREXEC + cid, FIRST_QREXEC + cid)
+    return folder
+
+
+def remove_qrexec(name):
+    shutil.rmtree(f"{QREXEC}/{name}", ignore_errors=True)
+
+
+def become_qrexec(user):
+    """Give up root for good and become the user of a running qrexec-daemon."""
+    if not FIRST_QREXEC < user < FIRST_QREXEC + 65536:
+        raise OSError("the qube is still starting")
+    os.setgroups([])
+    os.setresgid(user, user, user)
+    os.setresuid(user, user, user)
+    prctl(PR_SET_NO_NEW_PRIVS, 1)
+
+
 def prepare_sockets(path=SOCKETS):
     """Let only root and the daemons enter. The sticky bit keeps a daemon from the files of
     others. A directory that something else uses, as on a Qubes computer, stays as it is."""
@@ -81,8 +115,16 @@ def prepare_sockets(path=SOCKETS):
 
 def in_use(cid):
     """Whether a process has a user of this CID. A hijacked QEMU can give its CID back and
-    live on. The next qube with that CID would have the same user and be open to it."""
-    ours = {str(FIRST_USER + cid), str(FIRST_DAEMON + cid)}
+    live on. The next qube with that CID would have the same user and be open to it.
+    A killed runner leaves the directory of its qrexec-daemon. Another qube with that user
+    could enter it, and would then get the commands for the qube that was killed."""
+    ours = {str(first + cid) for first in (FIRST_USER, FIRST_DAEMON, FIRST_QREXEC)}
+    for folder in pathlib.Path(QREXEC).glob("*"):
+        try:
+            if folder.lstat().st_uid == FIRST_QREXEC + cid:
+                return True
+        except FileNotFoundError:  # its qube has ended
+            continue
     for status in pathlib.Path("/proc").glob("[0-9]*/status"):
         try:
             users = re.search(r"^Uid:(.*)$", status.read_text(errors="replace"), re.MULTILINE)
@@ -109,5 +151,5 @@ def apply():
 
 
 def apply_to_daemon():
-    """The same for the QubesDB daemon. It needs sockets, so it gets no filter."""
+    """The same for both daemons. They need sockets, so they get no filter."""
     prctl(PR_SET_NO_NEW_PRIVS, 1)

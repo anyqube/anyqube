@@ -1,8 +1,9 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Usage: run.sh [disks|fedora]
+# Usage: run.sh [disks|fedora|qrexec]
 # Builds a tiny VM with QubesDB in it and runs check.py, which starts it with the runner.
-# With an argument it runs check_disks.py instead; "fedora" needs no tiny VM.
+# With an argument it runs check_disks.py instead; "fedora" and "qrexec" need no tiny VM.
+# The runner then also starts qrexec-daemon, so these refuse to run on a Qubes computer.
 # "make test-vm" calls this after tests/vsock/run.sh, which leaves the kernel and drivers.
 # The daemons get private /run and /var/log. See tests/qubesdb/guard.sh.
 set -euo pipefail
@@ -11,12 +12,14 @@ cd "$(dirname "$0")/../.."
 own_sockets() { stat -c '%i %F %Y %n' /var/run/qubes/qubesdb* 2>/dev/null || true; }
 
 mode=${1:-}
+[ -z "$mode" ] || tests/runner/guard.sh
 tests="check.py"; [ -z "$mode" ] || tests="check_disks.py $mode"
 root=build/runner-initramfs
 qdb=build/qubesdb/src
+qrexec=build/qrexec/src
 export LD_LIBRARY_PATH=$PWD/build:$PWD/$qdb/client
 
-if [ "$mode" != fedora ]; then
+if [ "$mode" != fedora ] && [ "$mode" != qrexec ]; then
     rm -rf "$root"
     mkdir -p "$root"/{bin,dev,lib64,run/qubes,var/log/qubes}
     ln -s lib64 "$root/lib"
@@ -31,7 +34,7 @@ fi
 
 as_root=(); [ "$(id -u)" = 0 ] || as_root=(sudo)
 # The users of the VMs, those of the daemons and the group kvm must exist in the namespace, not only root.
-vms="$((0x70000000)) $((0x70000000)) 131072"
+vms="$((0x70000000)) $((0x70000000)) 196608"
 kvm=$(getent group kvm | cut -d: -f3)
 before=$(own_sockets)
 status=0
@@ -49,15 +52,15 @@ status=0
     exec unshare --user \
         bash -c "until grep -q . /proc/self/uid_map; do sleep 0.01; done; exec \"\$@\"" - \
         unshare --mount --pid --fork --kill-child --mount-proc \
-        env PATH="/mnt/$2/daemon:/mnt/$2/client:$3" \
-            LD_LIBRARY_PATH="/mnt/build:/mnt/$2/client" bash -euc "
+        env PATH="/mnt/$2/daemon:/mnt/$2/client:/mnt/$7/daemon:$3" \
+            LD_LIBRARY_PATH="/mnt/build:/mnt/$2/client:/mnt/$7/libqrexec" bash -euc "
         for dir in /run /var/log; do
             mount -t tmpfs tmpfs \$dir
             mkdir \$dir/qubes
             mount -t tmpfs tmpfs \$dir/qubes
         done
         tests/qubesdb/guard.sh
-        exec python3 -u tests/runner/$6"' - "$PWD" "$qdb" "$PATH" "$vms" "$kvm" "$tests" 2>&1 |
+        exec python3 -u tests/runner/$6"' - "$PWD" "$qdb" "$PATH" "$vms" "$kvm" "$tests" "$qrexec" 2>&1 |
     tee "build/runner${mode:+-$mode}.log" || status=$?
 after=$(own_sockets)
 printf 'QubesDB sockets of this computer before:\n%s\nand after:\n%s\n' \
