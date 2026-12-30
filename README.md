@@ -34,7 +34,8 @@ the PAM headers and Python's `psutil`.
 `make test-template` need.
 
 `make test-template` needs `qemu-system-x86`, `gcc`, `cpio`, `rpm`, `e2fsprogs` and network
-access. It is slow without KVM. It deletes `build/template` and downloads it again.
+access. It is slow without KVM. It deletes `build/template`, downloads the packages once
+and unpacks them twice.
 
 ## Run a VM
 
