@@ -109,7 +109,10 @@ Qubes programs talk through the vchan library. The library is the main place to 
 - Plan: QEMU's `ivshmem-plain` device as shared memory, a change in the qube's X driver
   (`xf86-video-dummy` in `qubes-gui-agent-linux`), and a change in `qubes-guid`. (assumed)
 - `ivshmem` in QEMU is built for Linux hosts only. (read)
-- Reading that memory in the qube may be slow, depending on caching. Measure first. (assumed)
+- Reading that memory in the qube depends on the processor and on how Linux maps it. On GitHub's
+  runners, through write-combining, as an X server maps it: about 7200 MB/s on Intel, but 185 to
+  350 MB/s on AMD, where a cached mapping reached over 11000. `make test-memory` measures it. (tested
+  in VMs inside a VM, not on a real computer)
 - `qubes-guid` is an X11 program. On Ubuntu it needs XWayland. (assumed to work)
 
 ## Network
