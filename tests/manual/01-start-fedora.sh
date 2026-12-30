@@ -18,7 +18,15 @@ hold='' root_part='' started=''
 
 say() { printf '\n== %s\n' "$*"; }
 stop() { printf '\n%s\n' "$*" >&2; exit 1; }
-show() { printf '   $ %s\n' "$*"; "$@"; }
+yes_to() { # QUESTION; anything but yes stops this script
+    local answer=
+    read -r -p "$1 [y/N] " answer || true
+    [[ $answer = [yY]* ]] || stop "You did not say yes, so this script stops."
+}
+ask_root() { # REASON COMMAND...; every sudo in this folder comes after this question
+    printf '\n%s\n   $ %s\n' "$1" "${*:2}"
+    yes_to "Run this command as root?"
+}
 
 finish() { # runs at every end of this script, also after Ctrl-C
     status=$?
@@ -78,8 +86,7 @@ get_template() {
         [ "$(df --output=avail -B1G . | tail -1)" -ge 8 ] ||
             stop "The template needs 8 GB of free space here while it is unpacked."
         say "Fedora must be downloaded once: about 850 MB, from qubes-os.org and fedoraproject.org."
-        read -r -p "Download it now? [y/N] " answer || true
-        [[ ${answer:-} = [yY]* ]] || stop "Nothing was downloaded or started."
+        yes_to "Download it now?"
     fi
     say "Getting and checking Fedora. This can take some minutes."
     template/fetch.sh "$shared/template" || stop "That failed. If the template is damaged, use --remove."
@@ -108,11 +115,14 @@ report() { # LOG WORD; what Fedora says about WORD. Only printable text gets to 
 }
 
 start_fedora() { # LOG; sets found, wrote and settings
-    local log=$1 command end=$((SECONDS + 180))
+    local log=$1 command end
     : > "$log"
     command=(sudo unshare --mount --pid --fork --kill-child --mount-proc
         tests/manual/run-private.sh "$own/$name" "$log")
-    printf '   $ %s\n' "${command[*]}"
+    ask_root "Root is needed to start Fedora and its helper programs as separate users with few rights,
+and to open /dev/vhost-vsock, the connection to Fedora. The command gives them a private
+/run, /var/log and /var/tmp. It changes only files in $shared" "${command[@]}"
+    end=$((SECONDS + 180))
     # Fedora runs as long as this pipe is open. The end of this script closes it in any case.
     exec {hold}> >(exec "${command[@]}")
     root_part=$!
@@ -168,11 +178,12 @@ echo "It uses a fake private disk. All its files are in $shared"
 copy_programs
 get_template
 build
-say "The next steps need root rights, so sudo may ask for your password."
 if [ ! -e /sys/module/vhost_vsock ]; then
-    echo "   This loads a kernel module, the channel between this computer and the VM."
-    echo "   It is the only change outside the folder. It stays until the next restart."
-    show sudo modprobe vhost_vsock
+    module=(sudo modprobe vhost_vsock)
+    ask_root "Root is needed to load the kernel module vhost_vsock, the connection between this
+computer and Fedora. This is the only change outside $shared
+The module stays loaded until the next restart of this computer." "${module[@]}"
+    "${module[@]}"
 fi
 before=$(our_files)
 started=yes
