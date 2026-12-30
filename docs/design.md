@@ -59,6 +59,22 @@ Do not rely on a second daemon for the same CID being refused. The library refus
 only while the first one waits for the qube. Once the qube has connected, the port is
 free, a second daemon starts, and the qube moves to it when the first one stops.
 
+## qrexec
+
+- **Our own small program, `runner/qrexec_policy.py`, decides each call of a qube.** It
+  allows only what a rule names, logs every call it refuses, and never waits. If it is
+  missing or fails, the call is refused.
+- **A rule names one qube and one service, with its argument.** There are no wildcards. If
+  the rule file is not set, missing or malformed, every call is refused.
+- **Calls between two qubes are not supported.** vsock connects a qube only with the host.
+  An empty target and `@default` are refused too; this can be decided in issue #5.
+- Planned, until the runner starts `qrexec-daemon`: a service that a qube may call on the
+  host runs as the user of that daemon, which is never root.
+- Also planned: if the daemon ends, the qube ends. A running agent does not accept a second
+  daemon.
+
+Known limit: a hostile qube can call again and again, and so fill the log.
+
 ## Runner
 
 - **The settings file of a qube holds only what the owner chose.** The runner never writes
