@@ -193,6 +193,37 @@ static void try_way(const char *way, const char *path, off_t offset, const char 
         close(fd);
 }
 
+/* The memory module. Linux makes the file a moment after boot, or never. */
+static void try_dax(void)
+{
+    const char *path = "/dev/dax0.0";
+    char text[40] = "";
+    struct stat file;
+    int fd = -1;
+
+    for (int i = 0; i < 100 && (fd = open(path, O_RDWR | O_CLOEXEC)) < 0; i++)
+        usleep(100000);
+    if (fd < 0) {
+        printf("MEM-WAY dax no %s did not appear%s\n", path, access("/dev/pmem0", F_OK) ? "" :
+               ", but /dev/pmem0 did: Linux did not accept the header");
+        return;
+    }
+    strcpy(device, "/sys/bus/dax/devices/dax0.0");
+    if (fstat(fd, &file) || !S_ISCHR(file.st_mode) || !read_text("size", text, sizeof(text)) ||
+        strtoull(text, NULL, 10) != 2 * HALF) {
+        printf("MEM-WAY dax no %s is not the memory module\n", path);
+    } else {
+        void *shared = mmap(NULL, 2 * HALF, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        if (shared == MAP_FAILED) {
+            printf("MEM-WAY dax no %s: %s\n", path, strerror(errno));
+        } else {
+            measure("dax", shared, 1);
+            munmap(shared, 2 * HALF);
+        }
+    }
+    close(fd);
+}
+
 /* The firmware marks the area of all devices as uncached in the processor's MTRR registers.
  * Then Linux refuses a cached mapping. This removes the mark, for this short-lived VM only. */
 static void allow_cached(void)
@@ -255,8 +286,9 @@ int main(void)
         printf("debugfs: %s\n", strerror(errno)); /* then every type is "unknown" */
     if (!uname(&kernel))
         printf("MEM-KERNEL %s\n", kernel.release);
-    find_device();
     own = normal_memory(HALF);
+    try_dax();
+    find_device();
 
     snprintf(path, sizeof(path), "%s/resource2_wc", device);
     try_way("resource2_wc", path, 0, "write-combining");
