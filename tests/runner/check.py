@@ -200,7 +200,8 @@ check("another qube's user can open none of its files", opened(other) == [])
 output = gdb(SOCKET, ERRNO)
 check(f"QEMU cannot make a vsock socket: {output[-60:]!r}", "$1 = -1\n$2 = 1\n" in output)
 output = gdb(FORK)  # QEMU 8.2 is killed for it, 9.1 gets an error
-killed = "terminated with signal SIGSYS" in output
+# gdb often loses a killed process before it can name the signal, so look for the process.
+killed = "$1 =" not in output and wait_for(lambda: "vm" not in processes(), 5)
 check(f"QEMU cannot start a process, {killed=}: {output[-300:]!r}", killed or "$1 = -1\n" in output)
 if not killed:
     runner.terminate()
