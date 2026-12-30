@@ -41,7 +41,11 @@ timeout 600 unshare --user --map-root-user --mount --net --pid --fork --kill-chi
             mkdir "$dir/qubes"
             still_refuses "$@"
         done
-        mount -n -o remount,bind,ro=recursive /
+        # mount_setattr(AT_FDCWD, "/", AT_RECURSIVE, MOUNT_ATTR_RDONLY): the mount
+        # program of Ubuntu 24.04 cannot make every mount read-only at once.
+        python3 -Ic "import ctypes, struct
+rdonly = struct.pack(\"4Q\", 1, 0, 0, 0)
+assert not ctypes.CDLL(None).syscall(442, -100, b\"/\", 0x8000, rdonly, 32)"
         for dir in /proc /run /var/log; do mount -n -o remount,bind,rw "$dir"; done
         still_refuses "$@"
         for dir in /etc/qubes-rpc /usr/local/etc/qubes-rpc /etc/qubes/rpc-config \
