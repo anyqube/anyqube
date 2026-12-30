@@ -31,7 +31,7 @@
 #include "ring.h"
 
 struct libvchan {
-    // listening socket (server, until a peer is accepted), connection (client)
+    // listening socket (server, until a peer is accepted), then the connection
     int socket_fd;
 
     // CID the peer must have (server only)
@@ -53,6 +53,12 @@ struct libvchan {
 
     // For libvchan_is_open
     volatile int state;
+
+    // libvchan_wait has reported the disconnect
+    int disconnect_reported;
+
+    // List of vchans whose sockets a forked child must close
+    struct libvchan *next;
 
     // Notification about changes in ring (data added/removed) from user thread
     int user_event_pipe[2];
@@ -81,9 +87,15 @@ struct libvchan {
 void *libvchan__server(void *arg);
 void *libvchan__client(void *arg);
 void *libvchan__connector(void *arg);
-/* Clears libvchan_fd_for_select(), unless disconnected. Call with the mutex held. */
+/* Clears libvchan_fd_for_select(), unless it signals a disconnect that libvchan_wait
+ * has not reported yet. Call with the mutex held. */
 void libvchan__clear_events(libvchan_t *ctrl);
 int libvchan__drain_pipe(int fd);
+/* Only the process that opened a vchan may keep its socket open. Otherwise the peer
+ * would not notice the end of that process while a child it forked still runs. */
+void libvchan__track(libvchan_t *ctrl);
+void libvchan__untrack(libvchan_t *ctrl); /* also closes the socket */
+void libvchan__set_socket(libvchan_t *ctrl, int fd); /* closes the old one */
 /* Retries until connected, or until libvchan_close() asks the thread to stop. */
 int libvchan__connect(libvchan_t *ctrl);
 
