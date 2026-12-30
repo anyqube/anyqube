@@ -68,7 +68,7 @@ def read_settings(path):
     settings = json.loads(text.decode("utf-8"), object_pairs_hook=unique)
     if not isinstance(settings, dict):
         raise Refused(f"{path}: not a JSON object")
-    disk_keys = {"template", "private"}
+    disk_keys = {"template", "modules", "private"}
     paths = {"kernel", "initrd"} | (disk_keys if disk_keys & settings.keys() else set())
     wrong = settings.keys() ^ {"version", "memory"} ^ paths
     if wrong:

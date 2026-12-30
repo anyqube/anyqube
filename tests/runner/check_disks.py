@@ -84,6 +84,7 @@ def needs_recovery(path):
 def tiny():
     template, private, other = DISKS / "template", new_private("a"), new_private("b")
     template.write_bytes(bytes(1 << 20))
+    FIX["modules"] = str(shutil.copy(template, DISKS / "modules"))
     (DISKS / "symlink").symlink_to(private)
     (DISKS / "hardlink").hardlink_to(private)
     no_label = shutil.copy(private, DISKS / "no-label")
@@ -96,7 +97,7 @@ def tiny():
             ["qubesdb-cmd", "-c", "read", "-d", "one", "/seen"], capture_output=True,
             check=False).stdout.strip() == b"one") and qube.runner.poll() is None)
         vm, daemon = processes()  # in the order of their start
-        for what, process, wanted in ("QEMU", vm, 4), ("the QubesDB daemon", daemon, 0):
+        for what, process, wanted in ("QEMU", vm, 5), ("the QubesDB daemon", daemon, 0):
             links = [os.readlink(link) for link in pathlib.Path(f"/proc/{process}/fd").iterdir()]
             held = {link for link in links if link.startswith((str(DISKS), "/var/tmp"))}
             check(f"{what} runs without root and holds {len(held)} disks",
@@ -121,6 +122,7 @@ def tiny():
     refused("no file system", "ext4", private=DISKS / "empty", template=template)
     refused("a device", "full path of a file", private="/dev/null", template=template)
     refused("no template", "template", private=other)
+    refused("no modules disk", "modules", private=other, template=template, modules="/missing")
     subprocess.run(["mount", "-t", "tmpfs", "-o", "size=1G", "tmpfs", "/var/tmp"], check=True)
     refused("little space", "GiB are free", private=other, template=template)
     subprocess.run(["umount", "/var/tmp"], check=True)
@@ -153,7 +155,10 @@ def worked(qube):
 
 def fedora():
     FIX.update(kernel=f"{BUILD}/template/vmlinuz", template=f"{BUILD}/template/root.img",
-               initrd=str(initrd("good")), memory=2048)
+               initrd=str(initrd("good")), memory=2048,
+               modules=f"{BUILD}/template/modules.img")
+    modules = pathlib.Path(FIX["modules"])
+    before = state(modules)
     first, second = new_private("a", "256M"), new_private("b", "256M")
     subprocess.run(["debugfs", "-w", "-f", "-", second], check=True, capture_output=True,
                    input=b"write AGENTS.md lost-file\nclri lost-file\n")
@@ -161,6 +166,13 @@ def fedora():
     a, b = Qube("a", private=first), Qube("b", private=second)
     (found, wrote), _ = worked(a), worked(b)
     check("both run at once from one template", found == "nothing" and len(processes()) == 4)
+    for qube in a, b:
+        check(f"{qube.name}: Fedora loads modules by name, from a read-only place",
+              "\nANYQUBE-MODULES loaded read-only\n" in qube.log.read_text(
+                  errors="replace").replace("\r", ""))
+    check("both use the same modules disk", all(
+        str(modules) in map(os.readlink, pathlib.Path(f"/proc/{vm}/fd").iterdir())
+        for vm in processes("-nodefaults")))
     check("both disks are in use", needs_recovery(first) and needs_recovery(second))
     check(f"the owner sees the repair: {b.said()!r}", re.search(
         "the VM says: fsck.ext4: .*lost-file", b.said()) and "has been repaired" in b.said())
@@ -200,6 +212,7 @@ def fedora():
             (Qube("script", private=third, initrd=initrd("no-script", no_script)),
              "anyqube-private.sh cannot run", "")]:
         qube.ends(what, 1, text)
+    check("the modules disk is unchanged", state(modules) == before)
 
 
 DISKS.mkdir()

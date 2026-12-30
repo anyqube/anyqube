@@ -27,7 +27,12 @@ serial() { cat "/sys/block/$(basename "$(readlink -f "$1")")/serial"; } # DEVICE
 for dir in /rw /home /usr/local; do
     echo "ANYQUBE-MOUNT $dir $(serial "$(findmnt --noheadings --nofsroot --output SOURCE "$dir")")"
 done
-# These two lines differ between boots, so they are not in the expected report.
+# These lines differ between boots, so they are not in the expected report.
+udevadm settle
+for disk in /dev/nvme?n? /dev/sd?; do
+    [ ! -b "$disk" ] || echo "ANYQUBE-OTHER-DISK ${disk%?}" \
+        "$(udevadm info --query=property --property=ID_SERIAL_SHORT,ID_SCSI_SERIAL --value "$disk" | tr '\n' ' ')"
+done
 echo "ANYQUBE-PRIVATE-NAME $(readlink -f /dev/xvdb)"
 file=/home/user/anyqube-test
 if [ -e "$file" ]; then found=old; else found=new; cat /proc/sys/kernel/random/boot_id > "$file"; fi

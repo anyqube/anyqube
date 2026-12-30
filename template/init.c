@@ -17,6 +17,7 @@
 #include <sys/mount.h>
 #include <sys/reboot.h>
 #include <sys/stat.h>
+#include <sys/utsname.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -45,9 +46,9 @@ __attribute__((format(printf, 1, 2))) static void refuse(const char *format, ...
     stop();
 }
 
-enum { ROOT, LAYER, SWAP, PRIVATE, DISKS };
+enum { ROOT, LAYER, SWAP, PRIVATE, MODULES, DISKS };
 static const char *const serials[DISKS] = {
-    "anyqube-root", "anyqube-layer", "anyqube-swap", "anyqube-private"
+    "anyqube-root", "anyqube-layer", "anyqube-swap", "anyqube-private", "anyqube-modules"
 };
 
 // Finds the disks by their serials, because the order of the names is not fixed.
@@ -151,6 +152,23 @@ static void check_new(const char *disk, const char *name, int is_swap)
         done += n;
     }
     close(fd);
+}
+
+// Mounts the disk with the kernel modules, which must be those of the running kernel.
+// etc gets the directory on it that belongs in /etc.
+static void mount_modules(const char *disk, char *etc, size_t size)
+{
+    struct utsname kernel;
+    char path[128];
+
+    if (uname(&kernel) || mkdir("/modules", 0755))
+        die("/modules");
+    if (mount(disk, "/modules", "ext4", MS_RDONLY | MS_NOSUID | MS_NODEV, ""))
+        refuse("the modules disk has no usable ext4 file system");
+    snprintf(path, sizeof(path), "/modules/%s/modules.dep", kernel.release);
+    if (access(path, F_OK))
+        refuse("the modules disk has no modules for the kernel %s", kernel.release);
+    snprintf(etc, size, "/modules/%s/etc", kernel.release);
 }
 
 static void make_snapshot(const char *origin, const char *layer)
@@ -273,7 +291,7 @@ static void repair_private(const char *disk)
 
 int main(void)
 {
-    char disks[DISKS][40] = { "" }, origin[48];
+    char disks[DISKS][40] = { "" }, origin[48], etc[128];
 
     umask(022);
     if (mount("dev", "/dev", "devtmpfs", 0, "") || mount("sys", "/sys", "sysfs", 0, ""))
@@ -284,6 +302,7 @@ int main(void)
 
     find_disks(disks);
     check_private(disks[PRIVATE]);
+    mount_modules(disks[MODULES], etc, sizeof(etc));
     check_new(disks[SWAP], "swap", 1);
     check_new(disks[LAYER], "layer", 0);
     snprintf(origin, sizeof(origin), "%s3", disks[ROOT]); // partition 3 is the root
@@ -293,7 +312,10 @@ int main(void)
         die("/dev/mapper/dmroot");
     if (mount("/dev/dm-0", "/root", "ext4", MS_NOATIME, ""))
         die("mount the template");
+    copy_files(etc, "/root/etc"); // keeps rare network protocols from loading by themselves
     copy_files("/files", "/root");
+    if (mount("/modules", "/root/usr/lib/modules", NULL, MS_MOVE, NULL))
+        die("mount the modules");
 
     if (mount("/dev", "/root/dev", NULL, MS_MOVE, NULL) || umount("/sys") ||
         chdir("/root") || mount(".", "/", NULL, MS_MOVE, NULL) || chroot(".") || chdir("/"))

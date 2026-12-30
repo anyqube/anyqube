@@ -93,8 +93,8 @@ class Console:
 def disk_options(files):
     options = ["-object", "rng-random,id=rng,filename=/dev/urandom",
                "-device", "virtio-rng-pci,rng=rng"]
-    for number, name in enumerate(("root", "layer", "swap", "private")):
-        common = {"read-only": name == "root", "discard": "unmap",
+    for number, name in enumerate(("root", "layer", "swap", "private", "modules")):
+        common = {"read-only": name in ("root", "modules"), "discard": "unmap",
                   "cache": {"no-flush": name in ("layer", "swap")}}
         options += [
             "-add-fd", f"fd={files[name].fileno()},set={number}",

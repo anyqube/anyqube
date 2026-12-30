@@ -35,10 +35,10 @@ class Disks(unittest.TestCase):
         header[1024 + 0x38:1024 + 0x3A] = b"\x53\xEF"
         header[1024 + 0x78:1024 + 0x88] = disks.LABEL
         (self.folder / "private").write_bytes(header)
-        for name in "template", "kernel", "initrd":
+        for name in "template", "modules", "kernel", "initrd":
             (self.folder / name).write_bytes(b"x")
         self.settings = {name: str(self.folder / name)
-                         for name in ("private", "template", "kernel", "initrd")}
+                         for name in ("private", "template", "modules", "kernel", "initrd")}
         patch = mock.patch.object(disks, "MIN_FREE", 0)
         patch.start()
         self.addCleanup(patch.stop)

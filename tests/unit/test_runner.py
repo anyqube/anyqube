@@ -44,6 +44,11 @@ class Runner(unittest.TestCase):
                      json.dumps(good) + " " * run.MAX_SETTINGS]:
             with self.subTest(text[:200]), self.assertRaises(run.Refused):
                 read(text)
+        disks = {key: __file__ for key in ("template", "modules", "private")}
+        self.assertEqual(read(json.dumps({**good, **disks})), {**good, **disks})
+        for key in disks:
+            with self.subTest(key), self.assertRaisesRegex(run.Refused, f"missing: {key}"):
+                read(json.dumps({**good, **{k: v for k, v in disks.items() if k != key}}))
         path.unlink()
         os.mkfifo(path)
         signal.alarm(10)  # opening a pipe must not hang; this ends the test if it does

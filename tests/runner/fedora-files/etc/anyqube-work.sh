@@ -4,5 +4,10 @@ until systemctl --quiet is-active multi-user.target; do sleep 0.2; done
 file=/home/user/anyqube-work
 found=$(cat "$file" 2>/dev/null || echo nothing)
 cat /proc/sys/kernel/random/boot_id > "$file"
+modules=
+for name in vmw_vsock_virtio_transport virtio_net snd_hda_intel; do
+    modprobe "$name" && grep -q "^$name " /proc/modules || modules+="no-$name "
+done
+if touch /usr/lib/modules/test 2>/dev/null; then place=writable; else place=read-only; fi
 # The login service cuts off programs that opened the console before it. So open it each time.
-while printf '\nANYQUBE-WORK %s %s\n' "$found" "$(cat "$file")" > /dev/ttyS0; do sleep 1; done
+while printf '\nANYQUBE-MODULES %s\nANYQUBE-WORK %s %s\n' "${modules:-loaded }$place" "$found" "$(cat "$file")" > /dev/ttyS0; do sleep 1; done

@@ -6,7 +6,7 @@
 | --- | --- |
 | Private disk of the qube | Kept; always run a copy, see below |
 | Template | An official Qubes template, pinned by checksum and signature, never modified. Our changes are copied into the temporary layer at each start |
-| Kernel | A pinned Fedora kernel and our own small initramfs, kept outside the template |
+| Kernel | A pinned Fedora kernel with all its modules, and our own small initramfs, kept outside the template |
 | Xen vchan | Replaced by a vchan library that uses vsock |
 | Xen shared memory for window pixels | Replaced by a shared memory device |
 | QubesDB (settings) | Kept, unchanged where possible |
@@ -47,12 +47,20 @@ The template asks for a relabel, which would replace the normal boot, so the ker
 | `anyqube-layer` | | Changes to the template; new at each start |
 | `anyqube-swap` | `/dev/xvdc1` | Swap; new at each start |
 | `anyqube-private` | `/dev/xvdb` | `/home`, `/usr/local` and `/rw` of the qube; kept |
+| `anyqube-modules` | `/usr/lib/modules` | All modules of our kernel, read-only; shared by all qubes |
+
+`template/fetch.sh` makes the modules disk from Fedora's signed packages. The same tools give
+the same file, but other versions of them may not, so its checksum is stored next to it and not
+in this repository. `fetch.sh` refuses a damaged or outdated one. The runner does not check
+the checksum at each start. Ten files from the packages keep rare, risky network protocols from
+loading by themselves; `template/init.c` copies them to `/etc/modprobe.d` in the layer.
 
 The Qubes scripts format `/dev/xvdb` if its start is empty, and repair it at every boot. A
 wrong disk there could lose its data. So `template/init.c` checks the disks first, and only
 reads them. It says why and turns the VM off when:
 
 - a serial is missing, unknown or there twice;
+- the modules disk cannot be mounted or has no modules for the running kernel;
 - the private disk has no ext4 file system with the label `anyqube-private`, has a damaged
   superblock, or is smaller than its file system;
 - the layer is not empty or the swap disk is not a new one. The VM would overwrite another
@@ -73,7 +81,8 @@ Known limits:
   start nor the next one tells the host. This must be fixed before the first real qube:
   [issue #34](https://github.com/anyqube/anyqube/issues/34).
 - Unknown disks of other types (NVMe, virtio-scsi, USB) are not refused. The kernel loads
-  their drivers only after our check, so the check does not see them.
+  their drivers only after our check, so the check does not see them. Fedora does see them, but
+  our udev rules name only virtio disks, so none of them can become `/home`.
 
 Only `template/new-private.sh`, on the host, makes a private disk. It never replaces a file.
 A copy of an older private disk needs the label once. Set it on the copy, a regular file, and
