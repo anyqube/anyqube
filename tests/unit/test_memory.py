@@ -194,7 +194,11 @@ class Report(unittest.TestCase):
                     self.assertIsNone(run.poll())
                 stop(run, write)
                 self.assertEqual(run.wait(20), code)
-            self.assertTrue(gone(pid.read_text(encoding="utf-8").split()[1]))
+            vm = pid.read_text(encoding="utf-8").split()[1]
+            if code == -signal.SIGKILL:  # then nobody waited for the VM's end
+                self.assertTrue(gone(vm))
+            else:
+                self.assertFalse(os.path.exists(f"/proc/{vm}"))
 
     def test_a_closed_input_ends_the_vm(self):
         self.ends_the_vm(lambda run, write: os.close(write))
@@ -231,7 +235,11 @@ class Report(unittest.TestCase):
                 (run.send_signal if number == signal.SIGKILL else
                  lambda n: os.killpg(run.pid, n))(number)
                 said = run.communicate(timeout=20)[0]
-            self.assertTrue(gone(pid.read_text(encoding="utf-8").split()[1]))
+            vm = pid.read_text(encoding="utf-8").split()[1]
+            if number == signal.SIGKILL:
+                self.assertTrue(gone(vm))
+            else:
+                self.assertFalse(os.path.exists(f"/proc/{vm}"))
             return run.returncode, said
 
     def test_ctrl_c_gives_a_plain_message(self):
