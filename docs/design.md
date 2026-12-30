@@ -4,13 +4,16 @@
 
 | Part | Treatment |
 | --- | --- |
-| Private disk of the qube | Kept; always run a copy |
+| Private disk of the qube | Kept; always run a copy, see below |
 | Template | An official Qubes template, pinned by checksum and signature, never modified. Our changes are copied into the temporary layer at each start |
 | Kernel | A pinned Fedora kernel and our own small initramfs, kept outside the template |
 | Xen vchan | Replaced by a vchan library that uses vsock |
 | Xen shared memory for window pixels | Replaced by a shared memory device |
 | QubesDB (settings) | Kept, unchanged where possible |
 | `qubesd` | Replaced by a small runner |
+
+The original qube in Qubes OS is never changed. Its private disk is copied once, when the
+qube is brought to Ubuntu. Changes made on Ubuntu stay in that copy between starts.
 
 ## Template start
 
@@ -56,7 +59,7 @@ reads them. It says why and turns the VM off when:
   disk with their serial.
 
 Then it runs a full `fsck.ext4 -f -p` on the private disk at every start. This can remove
-damaged files, so `template/boot.sh` shows on the host what a finished repair did, also the
+damaged files, so `template/boot.sh` and the runner show on the host what a finished repair did, also the
 normal one after a VM was killed. If errors remain, the VM stops. Before anyone can log in,
 `anyqube-private.service` checks that `/rw` and `/home` are on the private disk and
 writable, and stops the VM if not, or if the check itself cannot run. `/usr/local` is not
@@ -144,12 +147,30 @@ Known limit: a hostile qube can call again and again, and so fill the log.
 - **Every limit is required.** If one cannot be set, the VM does not start. A control message
   from QEMU that is malformed or longer than 64 KiB ends the qube.
 
+- **A qube with disks is stopped, not killed.** The first Ctrl-C, SIGTERM or SIGHUP presses
+  the power button of the VM every 3 seconds, and so does the end of its QubesDB daemon. After
+  90 seconds, or on a second signal more than a second after the first, the runner kills the
+  VM and ends with an error. A VM without disks has nothing to lose and is killed at once.
+- **One qube per private disk.** The runner locks the file itself, so a link to it is refused
+  too. It refuses a disk without ext4 or without the label `anyqube-private`, and changes
+  nothing. It makes no copy. Qubes share the template, which QEMU can only read.
+- **The layer and the swap disk are files without a name in `/var/tmp`.** They are gone when
+  QEMU ends, whatever the cause. The runner needs 2 GiB free there to start.
+- **The runner shows the repairs and refusals that the VM reports**, marked as said by the VM.
+  The VM can write such lines itself, so only printable ASCII, 200 characters per line and
+  100 repair lines are shown. A refusal can turn success into an error, and nothing else
+  depends on this text. The runner itself reads from the disk whether it was stopped cleanly.
+
 All three share one lock per qube name, so a name is free only when all have ended. A qube
 cannot be called `ro` or `*.ro`: its daemon would delete a socket of the computer itself
 or of another qube.
 
 Known limits, accepted for now:
 
+- If the runner is killed with `SIGKILL`, the qube stops like in a power cut.
+- Nothing backs up the copy on Ubuntu yet. That is needed before a real qube is used daily.
+- When the host's disk is full, QEMU pauses the VM. The runner does not say so yet and does not
+  let it continue.
 - The runner still runs as root.
 - **A hijacked QubesDB daemon can still reach other qubes over vsock.** It needs vsock, and
   every host process has CID 2. It can connect to the ports of another qube. It can also listen

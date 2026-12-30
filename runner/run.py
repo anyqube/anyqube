@@ -3,7 +3,8 @@
 """Runs one qube until it shuts down. The name of FILE is the name of the qube.
 
 The exit code is 0 only if the VM powered itself off, not after a crash or a restart.
-Ctrl-C or SIGTERM ends the VM at once, like a power cut. See README.md."""
+Ctrl-C or SIGTERM stops a VM with disks cleanly, and kills it when repeated or after 90
+seconds. A VM without disks has nothing to lose and ends at once. See README.md."""
 import argparse
 import ctypes
 import errno
@@ -21,9 +22,9 @@ import stat
 import struct
 import subprocess
 import sys
-import threading
 import time
 
+import disks
 import lockdown
 import qemu
 
@@ -67,14 +68,16 @@ def read_settings(path):
     settings = json.loads(text.decode("utf-8"), object_pairs_hook=unique)
     if not isinstance(settings, dict):
         raise Refused(f"{path}: not a JSON object")
-    wrong = settings.keys() ^ {"version", "kernel", "initrd", "memory"}
+    disk_keys = {"template", "private"}
+    paths = {"kernel", "initrd"} | (disk_keys if disk_keys & settings.keys() else set())
+    wrong = settings.keys() ^ {"version", "memory"} ^ paths
     if wrong:
         raise Refused(f"{path}: unknown or missing: {', '.join(sorted(wrong))}")
     if type(settings["version"]) is not int or settings["version"] != 1:
         raise Refused(f"{path}: version must be 1")
     if type(settings["memory"]) is not int or not 64 <= settings["memory"] <= 1 << 20:
         raise Refused(f"{path}: memory must be 64 to {1 << 20} (MiB)")
-    for key in "kernel", "initrd":
+    for key in sorted(paths):
         value = settings[key]
         if not (isinstance(value, str) and os.path.isabs(value) and os.path.isfile(value)):
             raise Refused(f"{path}: {key} must be the full path of a file")
@@ -168,7 +171,7 @@ def start_qubesdb(spawn, program, name, cid):
 
 
 def run(name, settings, console):
-    children = []
+    children, files, signals = [], None, None
     program = find_qubesdb()
     for number in STOP_SIGNALS:
         signal.signal(number, signal.default_int_handler)
@@ -176,15 +179,22 @@ def run(name, settings, console):
     lockdown.prepare_sockets()
     vhost, cid = claim_cid()  # stays open, so the CID is ours until the daemon has ended
     try:
-        vm, resume, wait = qemu.start(
-            functools.partial(spawn, lock_down=cid), settings, vhost, cid, console)
+        if "private" in settings:
+            files = disks.open_all(settings)
+            if disks.needs_recovery(files["private"]):
+                qemu.say("the private disk was not stopped cleanly the last time")
+        _, resume, wait = qemu.start(
+            functools.partial(spawn, lock_down=cid), settings, vhost, cid, console, files)
         daemon = start_qubesdb(spawn, program, name, cid)
         if spawn(["qubesdb-cmd", "-c", "write", "-d", name, "/name", name]).wait(10):
             raise Refused("could not write /name to QubesDB")
+        if files:  # from here on the VM has something to lose
+            signals = []
+            for number in STOP_SIGNALS:
+                signal.signal(number, lambda *_: signals.append(time.monotonic()))
         resume()
         print(f"{name} is running with CID {cid}", flush=True)
-        threading.Thread(target=lambda: (daemon.wait(), vm.kill()), daemon=True).start()
-        return wait()
+        return wait(daemon, signals)
     finally:
         for number in STOP_SIGNALS:
             signal.signal(number, signal.SIG_IGN)
@@ -195,6 +205,8 @@ def run(name, settings, console):
             except subprocess.TimeoutExpired:
                 child.kill()
                 child.wait()
+        if files and disks.needs_recovery(files["private"]):
+            qemu.say("the private disk was not stopped cleanly")
 
 
 def main():
