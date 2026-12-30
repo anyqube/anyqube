@@ -13,6 +13,8 @@ Collected on 29 December 2026 from the development branches (Qubes 4.4 component
 
 ## Overview
 
+The host we build for is Ubuntu 26.04. CI runs every test there, with QEMU 10.2 and Linux 7.0. (tested)
+
 The planned system. The vchan library and a small runner exist today, and the official
 template boots in tests. The runner starts it with a private disk and gives it its settings.
 

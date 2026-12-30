@@ -43,11 +43,12 @@ status=0
 "${as_root[@]}" timeout 300 unshare --mount bash -euc '
     mount --bind "$1" /mnt
     cd /mnt
-    # unshare of Ubuntu 24.04 cannot map several ranges, so this side writes them (in one write).
+    # The kernel accepts only one write. The printf of Ubuntu 26.04 makes one for each line.
     # guard.sh wants the line with only root first.
+    lines() { python3 -Ic "import os, sys; os.write(1, \"\n\".join(sys.argv[1:]).encode())" "$@"; }
     (
-        until env printf "0 0 1\n$5 $5 1\n$4\n" > /proc/$$/gid_map; do sleep 0.01; done
-        env printf "0 0 1\n$4\n" > /proc/$$/uid_map
+        until lines "0 0 1" "$5 $5 1" "$4" > /proc/$$/gid_map; do sleep 0.01; done
+        lines "0 0 1" "$4" > /proc/$$/uid_map
     ) 2>/dev/null &
     exec unshare --user \
         bash -c "until grep -q . /proc/self/uid_map; do sleep 0.01; done; exec \"\$@\"" - \
