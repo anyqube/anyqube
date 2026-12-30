@@ -188,6 +188,29 @@ def check_settings(qube, zone):
           found == f"{qube.name} {qube.name} {zone} active active inactive")
 
 
+def check_network(qube):
+    """The network services start when asked, and give a qube without a card no network."""
+    def said():
+        return re.findall(r"ANYQUBE-NETWORK (.*?);\r*$", qube.log.read_text(errors="replace"),
+                          re.MULTILINE)
+    wait_for(lambda: any(line.startswith("routes:") for line in said()), 60)
+    lines = said()
+    print("\n".join(dict.fromkeys(lines)), flush=True)
+    for what, line in [
+            ("ip, ss and nft run", "programs run"),
+            ("no network service starts by itself", "at boot:" + 5 * " inactive"),
+            ("the network services start", "started:" + 5 * " active"),
+            ("  and the firewall service did not start again", "restarts: 0"),
+            ("  and miss no file or program", "missing:"),
+            ("  and open no port", "new ports:"),
+            ("the only network card is the loopback", "cards: lo"),
+            ("  with only its own addresses", "addresses: lo 127.0.0.1/8 lo ::1/128"),
+            ("  and no route leads elsewhere", "routes:")]:
+        check(f"{qube.name}: {what}", line in lines)
+    check(f"{qube.name}: the firewall rules are loaded", any(
+        re.match("tables: .*table ip qubes( |$)", line) for line in lines))
+
+
 def replaced(program, script):
     """A directory with a script in place of this program. REAL in it is the real one."""
     folder = RUN / f"{program}-{len(list(RUN.iterdir()))}"
@@ -449,7 +472,11 @@ def fedora():
     subprocess.run(["debugfs", "-w", "-f", "-", second], check=True, capture_output=True,
                    input=b"write AGENTS.md lost-file\nclri lost-file\n")
 
-    a, b = Qube("a", private=first), Qube("b", private=second)
+    def network(etc):
+        shutil.copytree("tests/runner/network-files/etc", etc, dirs_exist_ok=True)
+
+    a = Qube("a", private=first, initrd=initrd("network", network))
+    b = Qube("b", private=second)
     (found, wrote), _ = worked(a), worked(b)
     check("both run at once from one template", found == "nothing" and len(processes()) == 4)
     for qube in a, b:
@@ -457,6 +484,7 @@ def fedora():
               "\nANYQUBE-MODULES loaded read-only\n" in qube.log.read_text(
                   errors="replace").replace("\r", ""))
         check_settings(qube, "Asia/Kathmandu +0545")
+    check_network(a)
     check("both use the same modules disk", all(
         str(modules) in map(os.readlink, pathlib.Path(f"/proc/{vm}/fd").iterdir())
         for vm in processes("-nodefaults")))
