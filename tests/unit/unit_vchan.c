@@ -3,6 +3,7 @@
  * so the tests run without a VM. The address maths and the peer check are the
  * library's own. */
 #define _GNU_SOURCE
+#include <dirent.h>
 #include <errno.h>
 #include <poll.h>
 #include <pthread.h>
@@ -624,6 +625,76 @@ static void test_client_waits_for_qube(void)
     alarm(120);
 }
 
+static int open_fds(void)
+{
+    int n = 0;
+    DIR *d = opendir("/proc/self/fd");
+    CHECK(d);
+    while (readdir(d))
+        n++;
+    closedir(d);
+    return n;
+}
+
+static void *much_later_host(void *arg)
+{
+    struct late *l = arg;
+    sleep(5);
+    fake_local = 2; /* the clients have resolved their addresses by now */
+    l->host = libvchan_server_init(QUBE, PORT + 4, 4096, 4096);
+    return NULL;
+}
+
+/* A qube gives up after 10 seconds, the host does not. All at the same time. */
+static void test_only_a_qube_gives_up(void)
+{
+    EVTCHN host_watch, watch, late_watch;
+    struct late l = { 0 };
+    struct timespec from, to;
+    pthread_t t;
+    int fds = open_fds();
+
+    alarm(30);
+    fake_peer = QUBE;
+    fake_local = 2;
+    libvchan_t *host = libvchan_client_init_async(QUBE, 514, &host_watch);
+    fake_local = QUBE;
+    libvchan_t *qube = libvchan_client_init_async(0, PORT + 3, &watch);
+    libvchan_t *early = libvchan_client_init_async(0, PORT + 4, &late_watch);
+    CHECK(host && qube && early);
+    CHECK(!pthread_create(&t, NULL, much_later_host, &l));
+
+    clock_gettime(CLOCK_MONOTONIC, &from);
+    CHECK(!libvchan_client_init(0, PORT + 3) && errno == ETIMEDOUT);
+    clock_gettime(CLOCK_MONOTONIC, &to);
+    double took = (double)(to.tv_sec - from.tv_sec) +
+                  (double)(to.tv_nsec - from.tv_nsec) / 1e9;
+    CHECK(took > 9.5 && took < 12.5);
+    CHECK(readable(watch, 2000));
+    CHECK(libvchan_client_init_async_finish(qube, true) == -1);
+    libvchan_close(qube);
+
+    /* A host program that started after 5 seconds was reached. */
+    pthread_join(t, NULL);
+    CHECK(l.host && libvchan_client_init_async_finish(early, true) == 0);
+    wait_state(l.host, VCHAN_CONNECTED);
+    libvchan_close(early);
+    libvchan_close(l.host);
+
+    /* The host is still trying, and reaches a qube that starts now. */
+    CHECK(!readable(host_watch, 300));
+    CHECK(libvchan_client_init_async_finish(host, true) == 1);
+    fake_local = QUBE;
+    fake_peer = 2;
+    qube = libvchan_server_init(0, 514, 4096, 4096);
+    CHECK(qube && readable(host_watch, 5000));
+    CHECK(libvchan_client_init_async_finish(host, true) == 0);
+    libvchan_close(host);
+    libvchan_close(qube);
+    CHECK(open_fds() == fds);
+    alarm(120);
+}
+
 static void test_address_scheme(void)
 {
     CHECK(libvchan__host_port(3, 111) == 196719);
@@ -662,6 +733,7 @@ int main(void)
     test_fork_does_not_keep_connection();
     test_async_connect();
     test_client_waits_for_qube();
+    test_only_a_qube_gives_up();
 
     char cmd[64];
     snprintf(cmd, sizeof(cmd), "rm -rf %s", dir);

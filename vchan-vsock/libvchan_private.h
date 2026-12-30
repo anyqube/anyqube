@@ -96,7 +96,8 @@ int libvchan__drain_pipe(int fd);
 void libvchan__track(libvchan_t *ctrl);
 void libvchan__untrack(libvchan_t *ctrl); /* also closes the socket */
 void libvchan__set_socket(libvchan_t *ctrl, int fd); /* closes the old one */
-/* Retries until connected, or until libvchan_close() asks the thread to stop. */
+/* Retries until connected, or until libvchan_close() asks the thread to stop. In a
+ * qube it gives up after about 10 seconds, with errno ETIMEDOUT. */
 int libvchan__connect(libvchan_t *ctrl);
 
 /* The system calls behind the vchan. The real one uses AF_VSOCK; the unit tests

@@ -46,6 +46,10 @@ typedef struct libvchan libvchan_t;
  */
 libvchan_t *libvchan_server_init(int domain, int port, size_t read_min, size_t write_min);
 
+/* Keeps trying while nothing listens. In a qube it gives up after about 10 seconds
+ * (up to about 12 if the host does not answer at all) and returns NULL with errno
+ * ETIMEDOUT. On the host there is no limit, because a qube may start slowly.
+ */
 libvchan_t *libvchan_client_init(int domain, int port);
 /* An alternative path for client connection, which connects in the background:
  * 1. Call libvchan_client_init_async().
@@ -55,7 +59,7 @@ libvchan_t *libvchan_client_init(int domain, int port);
  * Repeat steps 2-3 until libvchan_client_init_async_finish returns 0. It returns
  * 1 while the connection is still being tried. Abort on negative values (error).
  * If connection attempt failed or should be aborted, call libvchan_close() to
- * clean up.
+ * clean up. In a qube the attempt fails after the same time as above.
  */
 libvchan_t *libvchan_client_init_async(int domain, int port, EVTCHN *watch_fd);
 int libvchan_client_init_async_finish(libvchan_t *ctrl, bool blocking);

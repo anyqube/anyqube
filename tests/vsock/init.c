@@ -10,9 +10,12 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <time.h>
 
 #include "bulk.h"
 #include "hello.h"
+
+#define VCHAN_PORT_NOBODY 114
 
 static void load_modules(void)
 {
@@ -69,6 +72,20 @@ static int greet_host(void)
     return ret;
 }
 
+/* Nothing on the host listens on this port. */
+static int gives_up_on_host(void)
+{
+    struct timespec from, to;
+
+    clock_gettime(CLOCK_MONOTONIC, &from);
+    libvchan_t *c = libvchan_client_init(0, VCHAN_PORT_NOBODY);
+    int error = errno;
+    clock_gettime(CLOCK_MONOTONIC, &to);
+    long took = (long)(to.tv_sec - from.tv_sec);
+    printf("connect to nobody: %s after %ld s\n", c ? "connected" : strerror(error), took);
+    return c || error != ETIMEDOUT || took < 9 || took > 13;
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -83,7 +100,7 @@ int main(void)
     execl("/runner_test", "runner_test", NULL); /* only in the VM of tests/runner */
     int bad = greet_host();
     if (!bad)
-        bad = bulk_test() || bulk_test_listen();
+        bad = bulk_test() || bulk_test_listen() || gives_up_on_host();
     printf("ANYQUBE-GUEST %s\n", bad ? "FAIL" : "PASS");
     sync();
     reboot(RB_AUTOBOOT); /* QEMU runs with -no-reboot, so this ends the VM */
