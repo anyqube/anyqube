@@ -50,10 +50,11 @@ wrong disk there could lose its data. So `template/init.c` checks the disks befo
 the system, and only reads them. If a serial is missing, unknown or there twice, or the
 private disk has no ext4 file system with the label `anyqube-private`, it says why and turns
 the VM off; `template/boot.sh` then prints the reason and ends with an error. The VM does not
-go on with a temporary `/home`, because work saved there would be lost. A copy of a private
-disk from Qubes needs the label first.
+go on with a temporary `/home`, because work saved there would be lost.
 
 Only `template/new-private.sh`, on the host, makes a private disk. It never replaces a file.
+A copy of an older private disk needs the label once. Set it on the copy, a regular file, and
+never on the original: `e2label COPY.img anyqube-private`.
 
 ## vsock addresses
 
