@@ -56,11 +56,12 @@ reads them. It says why and turns the VM off when:
   disk with their serial.
 
 Then it runs a full `fsck.ext4 -f -p` on the private disk at every start. This can remove
-damaged files, so `template/boot.sh` shows every repair on the host. If errors remain, the VM
-stops. Before anyone can log in, `anyqube-private.service` checks that `/rw` and `/home` are
-on the private disk and writable, and turns the VM off if not. So the VM does not go on with
-a temporary `/home`, where work would be lost. `template/boot.sh` prints the reason of each
-stop and ends with an error.
+damaged files, so `template/boot.sh` shows every repair on the host, also the normal one
+after a VM was killed. If errors remain, the VM stops. Before anyone can log in,
+`anyqube-private.service` checks that `/rw` and `/home` are on the private disk and
+writable, and turns the VM off if not. So the VM does not go on with a temporary `/home`,
+where work would be lost. `template/boot.sh` prints the reason of each stop and ends with an
+error.
 
 Known limit: unknown disks of other types (NVMe, virtio-scsi, USB) are not refused. The
 kernel loads their drivers only after our check, so the check does not see them.

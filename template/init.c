@@ -267,8 +267,8 @@ static void repair_private(const char *disk)
               "Parts of it may have been changed.\n", stderr);
         stop();
     }
-    fputs("ANYQUBE-INIT NOTE The private disk was damaged and has been repaired. "
-          "Files may be missing.\n", stderr);
+    fputs("ANYQUBE-INIT NOTE The private disk has been repaired. "
+          "Files are missing if fsck.ext4 removed something.\n", stderr);
 }
 
 int main(void)
