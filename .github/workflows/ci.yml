@@ -46,6 +46,20 @@ jobs:
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: make test-qrexec
 
+  passt:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install passt and nft
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends passt nftables
+      # Do not switch off Ubuntu's limit on user namespaces here. The test needs it on.
+      - run: make test-passt
+
   vm:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
