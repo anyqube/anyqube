@@ -1,8 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Usage: run.sh [disks|fedora|qrexec]
+# Usage: run.sh [disks|fedora|qrexec|terminal]
 # Builds a tiny VM with QubesDB in it and runs check.py, which starts it with the runner.
-# With an argument it runs check_disks.py instead; "fedora" and "qrexec" need no tiny VM.
+# With an argument it runs check_disks.py instead; only "disks" needs the tiny VM too.
 # The runner then also starts qrexec-daemon, so these refuse to run on a Qubes computer.
 # "make test-vm" calls this after tests/vsock/run.sh, which leaves the kernel and drivers.
 # The daemons get private /run and /var/log. See tests/qubesdb/guard.sh.
@@ -19,7 +19,7 @@ qdb=build/qubesdb/src
 qrexec=build/qrexec/src
 export LD_LIBRARY_PATH=$PWD/build:$PWD/$qdb/client
 
-if [ "$mode" != fedora ] && [ "$mode" != qrexec ]; then
+if [ -z "$mode" ] || [ "$mode" = disks ]; then
     rm -rf "$root"
     mkdir -p "$root"/{bin,dev,lib64,run/qubes,var/log/qubes}
     ln -s lib64 "$root/lib"
