@@ -267,10 +267,11 @@ def running(name, text):
 
 
 def alive(*words):
-    """The process IDs of everything that belongs to a qube, also qrexec and the runner."""
-    lines = subprocess.check_output(["ps", "-eww", "-o", "pid=,args="], text=True).splitlines()
-    return [int(line.split()[0]) for line in lines if re.search(
-        r"qemu-system-x86_64 |qubesdb-daemon |qrexec-|run\.py |command\.py ", line)
+    """The process IDs of everything that belongs to a qube, also qrexec and the runner.
+    Not those in state Z: they have ended, and nobody here collects them."""
+    lines = subprocess.check_output(["ps", "-eww", "-o", "pid=,stat=,args="], text=True)
+    return [int(line.split()[0]) for line in lines.splitlines() if re.search(
+        r"^ *\d+ [^Z].*(qemu-system-x86_64 |qubesdb-daemon |qrexec-|run\.py |command\.py )", line)
         and set(words) <= set(re.split(r"[ /]", line))]
 
 
