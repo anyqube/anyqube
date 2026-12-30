@@ -38,7 +38,8 @@ slow without KVM.
 `sudo runner/run.py FILE` runs one VM until it shuts down. FILE is named after the qube and
 holds JSON: `version` (1), `memory` (MiB), `kernel` and `initrd` (full paths). It needs
 `qubesdb-daemon`, built with systemd support, and `qubesdb-cmd` in root's `PATH`.
-The kernel and the initrd must be readable for everyone, because QEMU does not run as root.
+The kernel, the initrd and `qubesdb-daemon` with its libraries must be readable for everyone,
+because QEMU and the daemon do not run as root.
 
 ## Where to look
 

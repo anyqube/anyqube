@@ -86,9 +86,15 @@ Known limit: a hostile qube can call again and again, and so fill the log.
   with it. The VM and the daemon stay its children, and the kernel kills both if the
   runner dies, even by `SIGKILL`. A QubesDB daemon built without systemd support would
   leave the runner, so the runner refuses it.
-- **QEMU never runs as root.** Each running qube has its own user number, 0x70000000 + CID.
-  The runner does not take a CID while any process still has its user number. QEMU's user
-  must be able to read the kernel and the initramfs.
+- **QEMU and the QubesDB daemon never run as root, and each running qube has its own two user
+  numbers:** 0x70000000 + CID for QEMU and 0x70010000 + CID for the daemon. The runner does
+  not take a CID while any process still has one of them. QEMU's user must be able to read the
+  kernel and the initramfs, and the daemon's user its program and libraries.
+- **Only root and the daemons can enter /var/run/qubes.** It belongs to root and to the group
+  0x70010000, which all daemons share, with mode 1770. The sticky bit keeps a daemon from
+  removing the files of others. The socket that accepts changes has mode 0600. The runner
+  removes what a killed daemon of the same qube left. It refuses to start if something else
+  uses the directory, as on a Qubes computer.
 - **The runner opens /dev/vhost-vsock and the console file and passes them to QEMU.** QEMU
   opens /dev/kvm itself, through the group `kvm`.
 - **QEMU may not create sockets.** Every host process has CID 2, so a QEMU that was broken
@@ -103,7 +109,14 @@ or of another qube.
 
 Known limits, accepted for now:
 
-- The runner and the QubesDB daemon still run as root.
+- The runner still runs as root.
+- **A hijacked QubesDB daemon can still reach other qubes over vsock.** It needs vsock, and
+  every host process has CID 2. It can connect to the ports of another qube. It can also listen
+  on another qube's settings port while that is free, and give false settings to a qube that
+  connects then.
+- A hijacked QubesDB daemon can read the settings of other qubes, because QubesDB opens its
+  read-only sockets to everyone who can enter the directory. It can also take unused names
+  there, including those of qrexec, so that another qube cannot start.
 - The kernel's kill on the runner's death covers crashes, not a hostile QEMU. That one could
   live on, and could release the lock of its own qube.
 - The group `kvm` also opens /dev/vhost-vsock and /dev/vhost-net. A hostile QEMU could take
