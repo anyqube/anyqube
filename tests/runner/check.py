@@ -59,7 +59,7 @@ def refused(what, file, reason, **options):
     before = processes()
     runner = start(file, stderr=subprocess.PIPE, text=True, **options)
     error = runner.communicate(timeout=20)[1]
-    check(f"refused: {what}", runner.returncode == 1 and reason in error)
+    check(f"refused: {what}: {error.strip()}", runner.returncode == 1 and reason in error)
     check("  and nothing else started or ended", processes() == before)
 
 
@@ -227,7 +227,7 @@ for what, code, reason in (
         ("the group", "lockdown.grp.getgrnam = {}.__getitem__", "no group kvm"),
         ("no_new_privs", "lockdown.PR_SET_NO_NEW_PRIVS = 9999", "preexec_fn"),
         ("the socket filter", "lockdown.socket_filter = lambda: b''", "preexec_fn"),
-        ("QEMU's sandbox", "lockdown.REFUSED += 317,  # seccomp", "seccomp")):
+        ("QEMU's sandbox", "lockdown.REFUSED += 317,  # seccomp", "-sandbox")):
     refused(f"{what} cannot be set", FILE, reason,
             program=changed(what.replace(" ", "-"), code))
 check("  and none of these VMs ran", os.path.getsize(CONSOLE) == ran)
