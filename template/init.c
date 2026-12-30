@@ -17,6 +17,7 @@
 #include <sys/mount.h>
 #include <sys/reboot.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 static void stop(void)
@@ -87,12 +88,19 @@ static void find_disks(char out[DISKS][40])
             refuse("no disk has the serial '%s'", serials[i]);
 }
 
+static uint32_t le32(const unsigned char *p)
+{
+    return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
 static void check_private(const char *disk)
 {
     unsigned char super[1024]; // the ext4 superblock, which starts at byte 1024
     int fd = open(disk, O_RDONLY | O_CLOEXEC);
+    uint64_t size, blocks;
+    uint32_t crc = ~0U;
 
-    if (fd < 0)
+    if (fd < 0 || ioctl(fd, BLKGETSIZE64, &size))
         die(disk);
     if (pread(fd, super, sizeof(super), 1024) != sizeof(super) ||
         super[0x38] != 0x53 || super[0x39] != 0xef)
@@ -100,6 +108,18 @@ static void check_private(const char *disk)
     // new-private.sh sets this label. It shows that the disk was meant to be used here.
     if (memcmp(super + 0x78, serials[PRIVATE], strlen(serials[PRIVATE]) + 1))
         refuse("the private disk does not have the label '%s'", serials[PRIVATE]);
+    for (int i = 0; i < 1020; i++) { // CRC-32C, in the last four bytes
+        crc ^= super[i];
+        for (int bit = 0; bit < 8; bit++)
+            crc = crc >> 1 ^ (crc & 1 ? 0x82f63b78 : 0);
+    }
+    if (le32(super + 0x64) & 0x400 && crc != le32(super + 1020)) // only with metadata_csum
+        refuse("the private disk is damaged: wrong checksum of the ext4 superblock");
+    blocks = le32(super + 0x4);
+    if (le32(super + 0x60) & 0x80) // the 64bit feature
+        blocks |= (uint64_t)le32(super + 0x150) << 32;
+    if (le32(super + 0x18) > 6 || blocks > size >> (10 + le32(super + 0x18)))
+        refuse("the private disk is smaller than its file system");
     close(fd);
 }
 
@@ -206,6 +226,51 @@ static void copy_files(const char *from, const char *to)
     closedir(d);
 }
 
+// Checks and repairs the private disk with the template's own program, before the Qubes
+// scripts do so without telling the host. boot.sh shows the NOTE lines there.
+static void repair_private(const char *disk)
+{
+    static char out[65536], rest[4096];
+    size_t used = 0;
+    ssize_t n;
+    int fds[2], status;
+    pid_t pid;
+
+    if (mount("proc", "/proc", "proc", 0, "") || pipe(fds) || (pid = fork()) < 0)
+        die("start fsck.ext4");
+    if (!pid) {
+        dup2(fds[1], 1);
+        dup2(fds[1], 2);
+        close(fds[0]);
+        close(fds[1]);
+        // -f: also when the disk is marked clean. -p: only repairs that need no decision.
+        execl("/usr/sbin/fsck.ext4", "fsck.ext4", "-f", "-p", disk, (char *)NULL);
+        _exit(127);
+    }
+    close(fds[1]);
+    while ((n = used < sizeof(out) - 1 ? read(fds[0], out + used, sizeof(out) - 1 - used)
+                                       : read(fds[0], rest, sizeof(rest))) > 0)
+        if (used < sizeof(out) - 1)
+            used += n;
+    close(fds[0]);
+    if (waitpid(pid, &status, 0) != pid || umount("/proc"))
+        die("fsck.ext4");
+    if (WIFEXITED(status) && !WEXITSTATUS(status))
+        return;
+    // The text can contain file names from the disk; boot.sh removes control characters.
+    for (char *line = strtok(out, "\r\n"); line; line = strtok(NULL, "\r\n"))
+        fprintf(stderr, "ANYQUBE-INIT NOTE fsck.ext4: %s\n", line);
+    if (used == sizeof(out) - 1)
+        fputs("ANYQUBE-INIT NOTE fsck.ext4: (more lines were cut)\n", stderr);
+    if (!WIFEXITED(status) || WEXITSTATUS(status) & ~3) { // 1 and 2: all errors are repaired
+        fputs("ANYQUBE-INIT FAIL the private disk could not be checked and repaired. "
+              "Parts of it may have been changed.\n", stderr);
+        stop();
+    }
+    fputs("ANYQUBE-INIT NOTE The private disk was damaged and has been repaired. "
+          "Files may be missing.\n", stderr);
+}
+
 int main(void)
 {
     char disks[DISKS][40] = { "" }, origin[48];
@@ -233,6 +298,7 @@ int main(void)
     if (mount("/dev", "/root/dev", NULL, MS_MOVE, NULL) || umount("/sys") ||
         chdir("/root") || mount(".", "/", NULL, MS_MOVE, NULL) || chroot(".") || chdir("/"))
         die("switch to the template");
+    repair_private(disks[PRIVATE]);
     execl("/sbin/init", "/sbin/init", (char *)NULL);
     die("/sbin/init");
 }

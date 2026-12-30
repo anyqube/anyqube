@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Usage: boot.sh PRIVATE [EXTRA_FILES [KERNEL_OPTIONS [QEMU_OPTIONS...]]]
 # Boots the template read-only with a new temporary layer. The console is on stdout.
-# If the VM refuses to start, this ends with an error and the reason is on stderr.
+# If the VM refuses to start, this ends with an error and the reason is on stderr. A repair
+# of the private disk is also reported there.
 # PRIVATE is the private disk, a file made by new-private.sh. Changes to it are kept.
 # With PRIVATE "none" the VM has no private disk; it must then refuse to start.
 # EXTRA_FILES is a directory that is copied into the layer, on top of template/files.
@@ -52,6 +53,8 @@ for name in ${DISK_ORDER:-root layer swap private}; do
     drives+=(-drive "if=none,id=$name,format=raw,file=${disks[$name]}"
         -device "virtio-blk-pci,drive=$name,serial=anyqube-$name")
 done
+shopt -s lastpipe # the loop can then set a variable
+failed=
 timeout "${BOOT_TIMEOUT:-600}" qemu-system-x86_64 \
     -machine q35 -accel "$accel" -cpu max -m 2048 -smp 2 -sandbox on \
     -nodefaults -no-reboot -display none -serial stdio -nic none \
@@ -59,9 +62,15 @@ timeout "${BOOT_TIMEOUT:-600}" qemu-system-x86_64 \
     -object rng-random,id=rng,filename=/dev/urandom -device virtio-rng-pci,rng=rng \
     -kernel "$image/vmlinuz" -initrd "$run/initramfs.cpio" \
     -append "console=ttyS0 panic=-1 ${options[*]} ${3:-}" "${@:4}" < /dev/null |
-    tee "$run/console"
-if why=$(grep -am1 '^ANYQUBE-INIT FAIL ' "$run/console"); then
-    # The console is hostile input: print no control characters from it.
-    echo "The VM did not start: $(tr -cd '[:print:]' <<< "${why#ANYQUBE-INIT FAIL }")" >&2
-    exit 1
-fi
+    while IFS= read -r line || [ -n "$line" ]; do
+        printf '%s\n' "$line"
+        # The console is hostile input: show no control characters from it on stderr.
+        text=${line//[^[:print:]]/}
+        case $text in
+            "ANYQUBE-INIT NOTE "*) echo "${text#ANYQUBE-INIT NOTE }" >&2 ;;
+            "ANYQUBE-INIT FAIL "*)
+                failed=yes
+                echo "The VM did not start: ${text#ANYQUBE-INIT FAIL }" >&2 ;;
+        esac
+    done
+[ -z "$failed" ]

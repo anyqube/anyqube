@@ -5,7 +5,8 @@
 # wrote to /etc. A file in /home must survive a restart with the disks in another order, and
 # a rebuild of the template: the test deletes build/template and fetches it again.
 # Another boot, with a mount whose disk does not exist, must give another report.
-# With missing or unknown disks the VM must stop, say why, and change none of them.
+# With missing, unknown or damaged disks the VM must stop and say why. It must not change
+# them, unless only the repair program can find the damage. The host must see each repair.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 expected=tests/template/expected-report.txt
@@ -21,6 +22,29 @@ boot() { # NAME PRIVATE EXTRA_FILES [KERNEL_OPTIONS]; leaves the report in $tmp/
     echo "boot $1: ended after $((SECONDS - start)) s"
 }
 
+stops() { # NAME REASON PRIVATE EXTRA_FILES; the VM must stop before anyone can use /home
+    local log=build/template-boot-stops-$1.log
+    if template/boot.sh "$tmp/$3" "$4" systemd.wants=anyqube-report.service \
+        > "$log" 2> "$tmp/$1.err"; then
+        echo "FAIL: boot.sh gave no error: $1" >&2; exit 1
+    fi
+    cat "$tmp/$1.err" >> "$log"
+    grep -qF "The VM did not start: $2" "$tmp/$1.err" && ! grep -aq '^ANYQUBE-HOME' "$log" ||
+        { tail -n 40 "$log"; echo "FAIL: the VM did not stop: $1" >&2; exit 1; }
+    echo "stopped: $1: $2"
+}
+repairs() { # The damaged disk loses a file. The host must see its name, and the VM goes on.
+    local log=build/template-boot-repairs.log
+    template/boot.sh "$tmp/damaged.img" tests/template/files \
+        systemd.wants=anyqube-report.service > "$log" 2> "$tmp/repairs.err" ||
+        { tail -n 40 "$log"; echo "FAIL: the boot with a repair ended with an error" >&2; exit 1; }
+    cat "$tmp/repairs.err" >> "$log"
+    grep -q 'fsck.ext4: .*lost-file' "$tmp/repairs.err" &&
+        grep -q 'has been repaired' "$tmp/repairs.err" &&
+        grep -aq '^ANYQUBE-MOUNT /home anyqube-private' "$log" ||
+        { cat "$tmp/repairs.err"; echo "FAIL: the host did not see the repair" >&2; exit 1; }
+    echo "repaired, and the host sees which file was removed"
+}
 boot_expected() { # NAME; boots with the private disk of the test
     boot "$1" "$private" tests/template/files
     diff -u "$expected" "$tmp/$1" || { echo "FAIL: boot $1 gave another report" >&2; exit 1; }
@@ -66,6 +90,15 @@ cp "$tmp/layer.img" "$tmp/used-layer.img" && put used-layer $((64 * 1024 * 1024 
 cp "$tmp/swap.img" "$tmp/used-swap.img" && put used-swap 40000000
 cp "$tmp/swap.img" "$tmp/mixed-swap.img" && put mixed-swap 1080 # the ext4 signature is here
 yes "not a file system" | head -c 64M > "$tmp/garbage.img" || true
+cp "$private" "$tmp/short.img" && truncate --size 128M "$tmp/short.img"
+cp "$private" "$tmp/bad-super.img" && put bad-super 1056
+change() { # NAME COMMAND...; makes NAME.img, a private disk changed by these debugfs commands
+    cp "$private" "$tmp/$1.img"
+    printf '%s\n' "${@:2}" | PATH=$PATH:/usr/sbin:/sbin debugfs -w -f - "$tmp/$1.img" > /dev/null 2>&1
+}
+change bad-root 'clri <2>'
+change home-file 'write AGENTS.md home'
+change damaged 'write AGENTS.md lost-file' 'clri lost-file'
 system=(layer.img:anyqube-layer swap.img:anyqube-swap)
 good=private.img:anyqube-private
 refused none "no disk has the serial 'anyqube-private'" "${system[@]}"
@@ -81,6 +114,10 @@ for name in empty garbage; do
     refused "$name" "the private disk is empty or has no ext4 file system" "${system[@]}" \
         "$name.img:anyqube-private"
 done
+refused short "the private disk is smaller than its file system" "${system[@]}" \
+    short.img:anyqube-private
+refused bad-super "the private disk is damaged: wrong checksum" "${system[@]}" \
+    bad-super.img:anyqube-private
 # The VM writes to these two, so a disk of another kind must not get their serials.
 for name in other used-layer; do
     refused "layer-$name" "the layer disk already contains data" "$name.img:anyqube-layer" \
@@ -98,7 +135,13 @@ cat > "$tmp/files/etc/systemd/system/missing.mount" <<'UNIT'
 What=/dev/missing
 Where=/missing
 UNIT
-boot missing "$tmp/missing.img" "$tmp/files" systemd.wants=missing.mount &
+mkdir -p "$tmp/no-rw/etc"
+echo "/dev/mapper/dmroot / ext4 defaults 1 1" > "$tmp/no-rw/etc/fstab" # has no /rw
+cp -r tests/template/files/. "$tmp/no-rw"
+{
+    boot missing "$tmp/missing.img" "$tmp/files" systemd.wants=missing.mount
+    repairs
+} &
 missing=$!
 
 boot_expected 1
@@ -106,6 +149,9 @@ written=$(sed -n 's/^ANYQUBE-HOME new //p' "$tmp/1.all")
 [ -n "$written" ] || { echo "FAIL: boot 1 wrote no file in /home" >&2; exit 1; }
 DISK_ORDER="private swap layer root" boot_expected 2
 check_kept 2 /dev/vda
+stops bad-root "the private disk could not be checked" bad-root.img tests/template/files
+stops home-file "/home is not on the private disk" home-file.img tests/template/files
+stops no-rw "/rw is not on the private disk" other.img "$tmp/no-rw"
 
 wait "$missing"
 added=$(diff "$expected" "$tmp/missing" | grep '^[<>]' || true)

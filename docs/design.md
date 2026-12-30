@@ -46,13 +46,24 @@ The template asks for a relabel, which would replace the normal boot, so the ker
 | `anyqube-private` | `/dev/xvdb` | `/home`, `/usr/local` and `/rw` of the qube; kept |
 
 The Qubes scripts format `/dev/xvdb` if its start is empty, and repair it at every boot. A
-wrong disk there could lose its data. So `template/init.c` checks the disks before it starts
-the system, and only reads them. If a serial is missing, unknown or there twice, or the
-private disk has no ext4 file system with the label `anyqube-private`, it says why and turns
-the VM off. It also does that if the layer is not empty or the swap disk is not a new one:
-the VM would overwrite another disk with their serial. `template/boot.sh` then prints the
-reason and ends with an error. The VM does not go on with a temporary `/home`, because work
-saved there would be lost.
+wrong disk there could lose its data. So `template/init.c` checks the disks first, and only
+reads them. It says why and turns the VM off when:
+
+- a serial is missing, unknown or there twice;
+- the private disk has no ext4 file system with the label `anyqube-private`, has a damaged
+  superblock, or is smaller than its file system;
+- the layer is not empty or the swap disk is not a new one. The VM would overwrite another
+  disk with their serial.
+
+Then it runs a full `fsck.ext4 -f -p` on the private disk at every start. This can remove
+damaged files, so `template/boot.sh` shows every repair on the host. If errors remain, the VM
+stops. Before anyone can log in, `anyqube-private.service` checks that `/rw` and `/home` are
+on the private disk and writable, and turns the VM off if not. So the VM does not go on with
+a temporary `/home`, where work would be lost. `template/boot.sh` prints the reason of each
+stop and ends with an error.
+
+Known limit: unknown disks of other types (NVMe, virtio-scsi, USB) are not refused. The
+kernel loads their drivers only after our check, so the check does not see them.
 
 Only `template/new-private.sh`, on the host, makes a private disk. It never replaces a file.
 A copy of an older private disk needs the label once. Set it on the copy, a regular file, and
