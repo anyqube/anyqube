@@ -10,6 +10,8 @@ tests/manual/refuse-on-qubes.sh
 [ $$ = 1 ] || { echo "$0 must be started by private.sh, see its first lines" >&2; exit 2; }
 export PYTHONDONTWRITEBYTECODE=1 # or root would own files in the repository
 
+echo "ANYQUBE-MANUAL start" >> "$2" # the time for the password is over
+
 # Ctrl-C reaches this script too. Only the closed input may stop the qube, and only once,
 # because the runner kills the VM at a second signal.
 trap '' INT HUP

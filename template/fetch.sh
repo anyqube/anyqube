@@ -40,7 +40,9 @@ packages=${2:-$new}
 get() { # NAME URL SHA256 KEYFILE; downloads if needed, and always checks
     if [ ! -e "$packages/$1.rpm" ]; then
         echo "downloading $2"
-        curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+        progress=--silent
+        [ ! -t 2 ] || progress=--progress-bar
+        curl --fail "$progress" --show-error --location --proto '=https' --proto-redir '=https' \
             --retry 3 --output "$packages/$1.rpm" "$2"
     fi
     template/verify.sh "$packages/$1.rpm" "$3" "$4"

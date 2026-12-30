@@ -1,7 +1,8 @@
 # Try it by hand
 
 Each script shows one thing on an ordinary Ubuntu 24.04 computer with KVM. It says what it
-does and what you should see. Run it without `sudo`.
+does and what you should see. Run it without `sudo`. It needs 8 GB of free disk space at first,
+4 GB later, and 2 GB of free memory.
 
 | Script | What it shows |
 | --- | --- |
@@ -15,7 +16,8 @@ moment. If Fedora runs by then, it is shut down cleanly, which can take up to 90
 1. **One topic each.**
 2. **Nothing changes outside `build/manual/`.** The disks there are fake, and no option names
    another disk. The script compares the names of our files in `/run`, `/var/log` and `/var/tmp`
-   before and after. Any exception is said before it happens. There is one: the kernel module
+   before and after, as far as a normal user can read them, and says how much it could not read.
+   It refuses links in `build/manual/`, which could lead elsewhere. Any exception is said before it happens. There is one: the kernel module
    `vhost_vsock` is loaded if it is not yet, and stays until the next restart. `sudo` itself
    keeps its usual records, such as its log.
 3. **A reason before each `sudo`.** The script says why root is needed and what the command
