@@ -3,7 +3,7 @@
 # Usage: boot.sh PRIVATE [EXTRA_FILES [KERNEL_OPTIONS [QEMU_OPTIONS...]]]
 # Boots the template read-only with a new temporary layer. The console is on stdout.
 # If the VM refuses to start, this ends with an error and the reason is on stderr. A repair
-# of the private disk is also reported there.
+# of the private disk is also reported there. A VM that crashes or resets is an error too.
 # PRIVATE is the private disk, a file made by new-private.sh. Changes to it are kept.
 # With PRIVATE "none" the VM has no private disk; it must then refuse to start.
 # EXTRA_FILES is a directory that is copied into the layer, on top of template/files.
@@ -53,11 +53,16 @@ for name in ${DISK_ORDER:-root layer swap private}; do
     drives+=(-drive "if=none,id=$name,format=raw,file=${disks[$name]}"
         -device "virtio-blk-pci,drive=$name,serial=anyqube-$name")
 done
+# QEMU returns 0 after a reset as well. Only its SHUTDOWN event tells how the VM ended.
+mkfifo "$run/qmp"
+exec 3<> "$run/qmp" # stays open, because QEMU sends no events after the end of its input
+echo '{"execute": "qmp_capabilities"}' >&3
 shopt -s lastpipe # the loop can then set a variable
 failed=
 timeout "${BOOT_TIMEOUT:-600}" qemu-system-x86_64 \
     -machine q35 -accel "$accel" -cpu max -m 2048 -smp 2 -sandbox on \
     -nodefaults -no-reboot -display none -serial stdio -nic none \
+    -chardev "file,id=qmp,path=$run/events,input-path=$run/qmp" -mon chardev=qmp,mode=control \
     "${drives[@]}" \
     -object rng-random,id=rng,filename=/dev/urandom -device virtio-rng-pci,rng=rng \
     -kernel "$image/vmlinuz" -initrd "$run/initramfs.cpio" \
@@ -73,4 +78,6 @@ timeout "${BOOT_TIMEOUT:-600}" qemu-system-x86_64 \
                 echo "The VM did not start: ${text#ANYQUBE-INIT FAIL }" >&2 ;;
         esac
     done
-[ -z "$failed" ]
+[ -z "$failed" ] || exit 1
+grep -q '"event": "SHUTDOWN".*"reason": "guest-shutdown"' "$run/events" ||
+    { echo "The VM crashed or restarted" >&2; exit 1; }
