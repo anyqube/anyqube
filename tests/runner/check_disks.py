@@ -675,6 +675,9 @@ def refuses():
 
 
 def terminal():
+    # In that of the host, the terminals have a group that is not mapped here.
+    subprocess.run(["mount", "-t", "devpts", "-o", "mode=620,ptmxmode=666", "devpts", "/dev/pts"],
+                   check=True)
     tmux_alone()
     use_template()
     a = Qube("a", private=new_private("a", "256M"))
