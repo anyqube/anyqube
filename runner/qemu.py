@@ -152,8 +152,9 @@ def start(spawn, settings, vhost, cid, console, files=None):
             if "error" in reply:
                 raise OSError(f"QEMU refused {command}: {reply['error']}")
 
-    def wait(daemon=None, signals=None):
-        """When the daemon ends, the VM is stopped, or killed if signals is None.
+    def wait(daemons=None, signals=None):
+        """When one of the daemons, {name: process}, ends, the VM is stopped, or killed if
+        signals is None.
         signals is a list to which the signal handlers add the time."""
         reason = why = began = None
         pressed, more, inputs = 0, True, [ours, *([copy.pipe] if copy else [])]
@@ -169,8 +170,10 @@ def start(spawn, settings, vhost, cid, console, files=None):
                     data = message.get("data")
                     reason = str(data.get("reason")) if isinstance(data, dict) else None
             now = time.monotonic()
-            if not why and daemon and daemon.poll() is not None:
-                why = "its QubesDB ended"
+            ended = [name for name, daemon in (daemons or {}).items()
+                     if daemon.poll() is not None]
+            if not why and ended:
+                why = f"its {ended[0]} ended"
                 if signals is None:
                     process.kill()
             if signals is None or not (why or signals):

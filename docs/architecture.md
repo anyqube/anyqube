@@ -40,9 +40,9 @@ right to left is hostile input.
 | --- | --- | --- |
 | vchan library | `vchan-vsock/` | Works in tests |
 | VM test | `tests/vsock/` | Runs in CI |
-| Template start | `template/` | Boots in tests with a fake private disk, without working Qubes programs |
+| Template start | `template/` | Boots in tests with a fake private disk |
 | QubesDB | upstream, unchanged | Runs in a tiny VM and in the template in CI; not in a real qube |
-| qrexec and policy | upstream, unchanged; `runner/qrexec_policy.py` | Runs in CI without a VM; not in a real qube, issue #5 |
+| qrexec and policy | upstream, unchanged; `runner/qrexec_policy.py` | Runs commands in the template in CI; not in a real qube |
 | Runner | `runner/` | Starts and stops a tiny VM with QubesDB, and the template with a fake private disk, in CI |
 | Network, display, sound, devices | open | No issue yet |
 
@@ -96,7 +96,7 @@ Qubes programs talk through the vchan library. The library is the main place to 
   forever. Check this again before the display and sound programs are added. (read)
 - QubesDB runs with it unchanged, between a tiny VM and its host. (tested)
 - qrexec runs with it unchanged and passes its own socket tests, over local sockets in
-  place of vsock. Not in a VM yet. (tested)
+  place of vsock. It also runs commands in the template over vsock. (tested)
 - A forked child does not keep a connection open. A fork while another thread is still
   connecting can. (tested; the exception is read)
 - It derives from `qubes-core-vchan-socket`, which is GPL 2 or later.
