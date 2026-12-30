@@ -3,24 +3,29 @@ CFLAGS ?= -std=c11 -O2 -g -Wall -Wextra -Werror
 B := build
 QDB := $(B)/qubesdb/src
 
-.PHONY: test test-vm test-qubesdb test-qrexec test-template test-runner-fedora test-passt clean
+.PHONY: test test-vm test-memory test-qubesdb test-qrexec test-template test-runner-fedora test-passt clean
 VCHAN_SRC := $(addprefix vchan-vsock/,init.c io.c ring.c socket.c)
 VCHAN_HDR := $(wildcard vchan-vsock/*.h)
 
-test: $(B)/unit_hello $(B)/unix_client $(B)/unit_vchan $(B)/vchan_host
+test: $(B)/unit_hello $(B)/unix_client $(B)/unit_vchan $(B)/vchan_host $(B)/unit_memory
 	$(B)/unit_hello
 	$(B)/unit_vchan
+	$(B)/unit_memory
 	python3 -m unittest discover -s tests/unit -v
-	for f in tests/vsock/run.sh tests/qubesdb/*.sh tests/qrexec/*.sh tests/runner/*.sh tests/passt/run.sh scripts/*.sh template/*.sh template/files/etc/*.sh tests/template/*.sh tests/template/files/etc/*.sh; do bash -n $$f || exit 1; done
+	for f in tests/vsock/run.sh tests/memory/run.sh tests/qubesdb/*.sh tests/qrexec/*.sh tests/runner/*.sh tests/passt/run.sh scripts/*.sh template/*.sh template/files/etc/*.sh tests/template/*.sh tests/template/files/etc/*.sh; do bash -n $$f || exit 1; done
 
-test-vm: $(B)/init $(B)/vchan_host $(B)/libvchan.so
+test-vm: $(B)/init $(B)/vchan_host $(B)/libvchan.so $(B)/memory.cpio
 	tests/vsock/run.sh
+	tests/memory/run.sh
 	SYSTEMD=1 tests/qubesdb/build.sh # the runner needs a daemon that stays its child
 	$(CC) $(CFLAGS) -Itests/vsock -I$(QDB)/include tests/runner/guest.c \
 		-L$(QDB)/client -lqubesdb -o $(B)/runner_test
 	tests/runner/run.sh
 	HOST_ONLY=1 tests/qrexec/build.sh # the runner starts qrexec-daemon for a VM with disks
 	tests/runner/run.sh disks
+
+test-memory: $(B)/memory.cpio
+	tests/memory/run.sh
 
 test-qubesdb: $(B)/libvchan.so $(B)/standin.so
 	tests/qubesdb/build.sh
@@ -53,6 +58,14 @@ $(B)/unix_client: tests/unit/unix_client.c tests/vsock/hello.h | $(B)
 	$(CC) $(CFLAGS) -Itests/vsock $< -o $@
 $(B)/unit_vchan: tests/unit/unit_vchan.c $(VCHAN_SRC) $(VCHAN_HDR) | $(B)
 	$(CC) $(CFLAGS) -pthread -Ivchan-vsock tests/unit/unit_vchan.c $(VCHAN_SRC) -o $@
+$(B)/unit_memory: tests/unit/unit_memory.c tests/memory/pattern.h | $(B)
+	$(CC) $(CFLAGS) -Itests/memory $< -o $@
+$(B)/memory.cpio: tests/memory/speed.c tests/memory/pattern.h $(B)/init
+	rm -rf $(B)/memory-initramfs
+	mkdir -p $(B)/memory-initramfs
+	cp $(B)/init $(B)/memory-initramfs/init
+	$(CC) $(CFLAGS) -static tests/memory/speed.c -o $(B)/memory-initramfs/runner_test
+	cd $(B)/memory-initramfs && find . | cpio -o -H newc --quiet > ../memory.cpio
 $(B)/init: tests/vsock/init.c tests/vsock/hello.h tests/vsock/bulk.h $(VCHAN_SRC) $(VCHAN_HDR) | $(B)
 	$(CC) $(CFLAGS) -static -pthread -Itests/vsock -Ivchan-vsock tests/vsock/init.c $(VCHAN_SRC) -o $@
 $(B)/vchan_host: tests/vsock/vchan_host.c tests/vsock/bulk.h $(VCHAN_SRC) $(VCHAN_HDR) | $(B)
