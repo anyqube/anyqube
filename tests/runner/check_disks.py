@@ -95,6 +95,12 @@ def tiny():
         check("the tiny VM runs", wait_for(lambda: qube.runner.poll() is not None or subprocess.run(
             ["qubesdb-cmd", "-c", "read", "-d", "one", "/seen"], capture_output=True,
             check=False).stdout.strip() == b"one") and qube.runner.poll() is None)
+        vm, daemon = processes()  # in the order of their start
+        for what, process, wanted in ("QEMU", vm, 4), ("the QubesDB daemon", daemon, 0):
+            links = [os.readlink(link) for link in pathlib.Path(f"/proc/{process}/fd").iterdir()]
+            held = {link for link in links if link.startswith((str(DISKS), "/var/tmp"))}
+            check(f"{what} runs without root and holds {len(held)} disks",
+                  os.stat(f"/proc/{process}").st_uid != 0 and len(held) == wanted)
         return qube
 
     def refused(what, reason, **settings):

@@ -73,7 +73,10 @@ Qubes programs talk through the vchan library. The library is the main place to 
 
 - `qrexec-daemon` takes a `--policy-program` option, so it can run without `qubesd`. (tested)
 - It asks the socket `/run/qubes/policy.sock` before that program. Whoever starts the daemon
-  must make sure that the socket does not exist. (read)
+  must make sure that no such socket answers. (read)
+- The runner puts a file of root in that place before any QubesDB daemon starts. A QubesDB
+  daemon cannot replace or delete it, and connecting to it fails. (tested) `qrexec-daemon`
+  then goes on to our program. (read)
 - It refuses a call if the program is missing, fails or is killed, but waits for one that
   hangs. (tested; the waiting is read)
 - Software updates in a template use a proxy at `127.0.0.1:8082`. (read)

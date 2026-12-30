@@ -85,4 +85,6 @@ class Runner(unittest.TestCase):
     def test_user_in_use(self):
         with mock.patch.object(lockdown, "FIRST_USER", os.getuid()):
             self.assertTrue(lockdown.in_use(0))
+        with mock.patch.object(lockdown, "FIRST_DAEMON", os.getuid()):
+            self.assertTrue(lockdown.in_use(0))
         self.assertFalse(lockdown.in_use(3))

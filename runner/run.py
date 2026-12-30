@@ -113,11 +113,14 @@ def claim_cid():
 
 
 def spawner(lock, children):
-    def spawn(arguments, fds=(), lock_down=None, **options):
-        """lock_down is the CID of the qube whose QEMU this is."""
+    def spawn(arguments, fds=(), lock_down=None, daemon_of=None, **options):
+        """lock_down is the CID of the qube whose QEMU this is, daemon_of the CID of the
+        qube whose QubesDB daemon this is."""
         runner = os.getpid()
         if lock_down is not None:
             options.update(lockdown.identity(lock_down))
+        if daemon_of is not None:
+            options.update(lockdown.daemon_identity(daemon_of))
 
         def tie():
             """Have the kernel kill this child when the runner ends in any way."""
@@ -126,6 +129,8 @@ def spawner(lock, children):
                 os._exit(126)
             if lock_down is not None:
                 lockdown.apply()
+            if daemon_of is not None:
+                lockdown.apply_to_daemon()
 
         children.append(subprocess.Popen(
             arguments, pass_fds=(lock.fileno(), *fds), preexec_fn=tie,
@@ -146,15 +151,22 @@ def find_qubesdb():
 
 def start_qubesdb(spawn, program, name, cid):
     """Start the daemon. With NOTIFY_SOCKET it stays our child and says when it is ready."""
-    path = f"{STATE}/{name}.notify"
-    pathlib.Path(path).unlink(missing_ok=True)
+    files = f"{lockdown.SOCKETS}/qubesdb.{name}"
+    path = f"{files}.notify"
+    # A killed daemon leaves its files. The next one has another user and can't remove them.
+    for old in f"{files}.sock", f"{files}.ro.sock", f"{files}.pid", path:
+        pathlib.Path(old).unlink(missing_ok=True)
     with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as notify:
         notify.bind(path)
+        os.chmod(path, 0o600)
+        os.chown(path, lockdown.FIRST_DAEMON + cid, -1)
         notify.settimeout(10)
-        daemon = spawn([program, str(cid), name],
+        # By default every daemon could write to the settings of every other.
+        daemon = spawn([program, "--rw-socket-perms=600", str(cid), name], daemon_of=cid,
                        env={**os.environ, "NOTIFY_SOCKET": path})
         if notify.recv(100) != b"READY=1":
             raise Refused("QubesDB did not start")
+    os.unlink(path)
     return daemon
 
 
@@ -164,6 +176,7 @@ def run(name, settings, console):
     for number in STOP_SIGNALS:
         signal.signal(number, signal.default_int_handler)
     spawn = spawner(take_lock(name), children)
+    lockdown.prepare_sockets()
     vhost, cid = claim_cid()  # stays open, so the CID is ours until the daemon has ended
     try:
         if "private" in settings:

@@ -193,8 +193,8 @@ def start(spawn, settings, vhost, cid, console, files=None):
                 for _ in range(100):  # what it wrote last; a pipe holds less than this
                     if not copy.read():
                         break
-            # The VM powers off normally when anyqube-private.service stops it. This text may
-            # turn success into an error, and nothing else: the VM can write what it wants.
+            # A VM that refuses to go on resets, which is an error already. This text may turn
+            # success into an error, and nothing else: the VM can write what it wants.
             if copy.failed and result == 0:
                 return "the VM reported a failure"
         if why and result == 0:

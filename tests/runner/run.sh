@@ -30,8 +30,8 @@ if [ "$mode" != fedora ]; then
 fi
 
 as_root=(); [ "$(id -u)" = 0 ] || as_root=(sudo)
-# The users of the VMs and the group kvm must exist in the namespace, not only root.
-vms="$((0x70000000)) $((0x70000000)) 65536"
+# The users of the VMs, those of the daemons and the group kvm must exist in the namespace, not only root.
+vms="$((0x70000000)) $((0x70000000)) 131072"
 kvm=$(getent group kvm | cut -d: -f3)
 before=$(own_sockets)
 status=0

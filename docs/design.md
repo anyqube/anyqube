@@ -59,15 +59,21 @@ reads them. It says why and turns the VM off when:
   disk with their serial.
 
 Then it runs a full `fsck.ext4 -f -p` on the private disk at every start. This can remove
-damaged files, so `template/boot.sh` shows every repair on the host, also the normal one
-after a VM was killed. If errors remain, the VM stops. Before anyone can log in,
+damaged files, so `template/boot.sh` and the runner show on the host what a finished repair did, also the
+normal one after a VM was killed. If errors remain, the VM stops. Before anyone can log in,
 `anyqube-private.service` checks that `/rw` and `/home` are on the private disk and
-writable, and turns the VM off if not. So the VM does not go on with a temporary `/home`,
-where work would be lost. `template/boot.sh` prints the reason of each stop and ends with an
-error.
+writable, and stops the VM if not, or if the check itself cannot run. `/usr/local` is not
+part of this check. So the VM does not go on with a temporary `/home`, where work would be
+lost. `template/boot.sh` prints the reason of each stop and ends with an error. It does the
+same when the VM crashes or resets: every stop is a reset, never a normal power-off.
 
-Known limit: unknown disks of other types (NVMe, virtio-scsi, USB) are not refused. The
-kernel loads their drivers only after our check, so the check does not see them.
+Known limits:
+
+- If the VM is killed while a repair is being written, files can be removed and neither that
+  start nor the next one tells the host. This must be fixed before the first real qube:
+  [issue #34](https://github.com/anyqube/anyqube/issues/34).
+- Unknown disks of other types (NVMe, virtio-scsi, USB) are not refused. The kernel loads
+  their drivers only after our check, so the check does not see them.
 
 Only `template/new-private.sh`, on the host, makes a private disk. It never replaces a file.
 A copy of an older private disk needs the label once. Set it on the copy, a regular file, and
@@ -124,9 +130,15 @@ Known limit: a hostile qube can call again and again, and so fill the log.
   with it. The VM and the daemon stay its children, and the kernel kills both if the
   runner dies, even by `SIGKILL`. A QubesDB daemon built without systemd support would
   leave the runner, so the runner refuses it.
-- **QEMU never runs as root.** Each running qube has its own user number, 0x70000000 + CID.
-  The runner does not take a CID while any process still has its user number. QEMU's user
-  must be able to read the kernel and the initramfs.
+- **QEMU and the QubesDB daemon never run as root, and each running qube has its own two user
+  numbers:** 0x70000000 + CID for QEMU and 0x70010000 + CID for the daemon. The runner does
+  not take a CID while any process still has one of them. QEMU's user must be able to read the
+  kernel and the initramfs, and the daemon's user its program and libraries.
+- **Only root and the daemons can enter /var/run/qubes.** It belongs to root and to the group
+  0x70010000, which all daemons share, with mode 1770. The sticky bit keeps a daemon from
+  removing the files of others. The socket that accepts changes has mode 0600. The runner
+  removes what a killed daemon of the same qube left. It refuses to start if something else
+  uses the directory, as on a Qubes computer.
 - **The runner opens /dev/vhost-vsock and the console file and passes them to QEMU.** QEMU
   opens /dev/kvm itself, through the group `kvm`.
 - **QEMU may not create sockets.** Every host process has CID 2, so a QEMU that was broken
@@ -159,7 +171,14 @@ Known limits, accepted for now:
 - Nothing backs up the copy on Ubuntu yet. That is needed before a real qube is used daily.
 - When the host's disk is full, QEMU pauses the VM. The runner does not say so yet and does not
   let it continue.
-- The runner and the QubesDB daemon still run as root.
+- The runner still runs as root.
+- **A hijacked QubesDB daemon can still reach other qubes over vsock.** It needs vsock, and
+  every host process has CID 2. It can connect to the ports of another qube. It can also listen
+  on another qube's settings port while that is free, and give false settings to a qube that
+  connects then.
+- A hijacked QubesDB daemon can read the settings of other qubes, because QubesDB opens its
+  read-only sockets to everyone who can enter the directory. It can also take unused names
+  there, including those of qrexec, so that another qube cannot start.
 - The kernel's kill on the runner's death covers crashes, not a hostile QEMU. That one could
   live on, and could release the lock of its own qube.
 - The group `kvm` also opens /dev/vhost-vsock and /dev/vhost-net. A hostile QEMU could take
