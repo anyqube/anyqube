@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+[Unit]
+Description=Stop the VM if it did not get its settings from the host
+DefaultDependencies=no
+# Only template/boot.sh, a tool for tests, sets this. It has no QubesDB on the host.
+ConditionKernelCommandLine=!anyqube.no-settings
+# Not Requires: this must also run when these two have failed.
+After=qubes-db.service qubes-sysinit.service
+# The first one would wait 10 minutes for a missing seed. The others use the private disk.
+Before=systemd-random-seed.service systemd-fsck@dev-xvdb.service qubes-mount-dirs.service
+Before=rw.mount home.mount usr-local.mount local-fs.target sysinit.target
+# Also if the script itself cannot run. The runner counts a reset as an error.
+FailureAction=reboot-force
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/bash /etc/anyqube-settings.sh

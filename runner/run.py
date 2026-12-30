@@ -6,10 +6,12 @@ The exit code is 0 only if the VM powered itself off, not after a crash or a res
 Ctrl-C or SIGTERM stops a VM with disks cleanly, and kills it when repeated or after 90
 seconds. A VM without disks has nothing to lose and ends at once. See README.md."""
 import argparse
+import base64
 import ctypes
 import errno
 import fcntl
 import functools
+import itertools
 import json
 import os
 import pathlib
@@ -82,6 +84,28 @@ def read_settings(path):
         if not (isinstance(value, str) and os.path.isabs(value) and os.path.isfile(value)):
             raise Refused(f"{path}: {key} must be the full path of a file")
     return settings
+
+
+def host_zone(link="/etc/localtime", zones="/usr/share/zoneinfo"):
+    """The name of this computer's time zone. Fedora makes a path out of it."""
+    try:
+        path = os.path.normpath(os.path.join(os.path.dirname(link), os.readlink(link)))
+        zone = path.removeprefix(f"{zones}/")
+        if zone != path and re.fullmatch(r"[A-Za-z0-9_+/-]{1,64}", zone):
+            with open(path, "rb") as file:
+                if file.read(4) == b"TZif":
+                    return zone
+    except OSError:
+        pass
+    raise Refused(f"unknown time zone: {link} is not a link to a zone in {zones}")
+
+
+def qube_settings(name, zone):
+    """What Fedora must have before it mounts the private disk. The settings file cannot
+    change these: with the persistence "full", Fedora would relabel itself and power off."""
+    return {"/name": name, "/qubes-timezone": zone, "/qubes-vm-type": "AppVM",
+            "/qubes-vm-persistence": "rw-only", "/qubes-service/meminfo-writer": "0",
+            "/qubes-random-seed": base64.b64encode(os.urandom(64)).decode()}
 
 
 def take_lock(name):
@@ -172,7 +196,7 @@ def start_qubesdb(spawn, program, name, cid):
 
 def run(name, settings, console):
     children, files, signals = [], None, None
-    program = find_qubesdb()
+    program, zone = find_qubesdb(), host_zone()
     for number in STOP_SIGNALS:
         signal.signal(number, signal.default_int_handler)
     spawn = spawner(take_lock(name), children)
@@ -186,8 +210,9 @@ def run(name, settings, console):
         _, resume, wait = qemu.start(
             functools.partial(spawn, lock_down=cid), settings, vhost, cid, console, files)
         daemon = start_qubesdb(spawn, program, name, cid)
-        if spawn(["qubesdb-cmd", "-c", "write", "-d", name, "/name", name]).wait(10):
-            raise Refused("could not write /name to QubesDB")
+        if spawn(["qubesdb-cmd", "-c", "write", "-d", name,
+                  *itertools.chain(*qube_settings(name, zone).items())]).wait(10):
+            raise Refused("could not write the settings to QubesDB")
         if files:  # from here on the VM has something to lose
             signals = []
             for number in STOP_SIGNALS:

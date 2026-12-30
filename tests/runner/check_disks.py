@@ -42,7 +42,8 @@ def processes(*words):
 
 
 class Qube:
-    def __init__(self, name, console=True, **settings):
+    def __init__(self, name, console=True, path="", **settings):
+        """path is a directory whose programs replace those of the same name."""
         self.log = RUN / f"{name}.log"
         self.log.unlink(missing_ok=True)
         (RUN / name).write_text(json.dumps({"version": 1, **FIX, **{
@@ -51,7 +52,8 @@ class Qube:
         with open(self.errors, "wb") as errors:
             self.runner = subprocess.Popen(
                 ["runner/run.py", *(["--console", self.log] if console else []), RUN / name],
-                stdout=subprocess.DEVNULL, stderr=errors)
+                stdout=subprocess.DEVNULL, stderr=errors,
+                env={**os.environ, "PATH": f"{path}:{os.environ['PATH']}"} if path else None)
 
     def said(self):
         return self.errors.read_text(encoding="utf-8")
@@ -79,6 +81,12 @@ def state(path):
 def needs_recovery(path):
     with open(path, "rb") as file:
         return bool(file.read(2048)[1024 + 0x60] & 4)
+
+
+def mounted(path):
+    """Whether this disk was ever mounted: ext4 stores the time. new-private.sh leaves it 0."""
+    with open(path, "rb") as file:
+        return any(file.read(2048)[1024 + 0x2C:1024 + 0x30])
 
 
 def tiny():
@@ -153,7 +161,88 @@ def worked(qube):
     return found.groups()
 
 
+def set_zone(zone):
+    """Changes the time zone of the host, in a copy of /etc that only this test sees."""
+    copy = RUN / "etc"
+    if not copy.exists():
+        # Some files cannot be read here. The test needs none of them.
+        subprocess.run(["cp", "-rd", "/etc", copy], stderr=subprocess.DEVNULL, check=False)
+        subprocess.run(["mount", "--bind", copy, "/etc"], check=True)
+    pathlib.Path("/etc/localtime").unlink(missing_ok=True)
+    pathlib.Path("/etc/localtime").symlink_to(f"/usr/share/zoneinfo/{zone}")
+
+
+def check_settings(qube, zone):
+    """Name in QubesDB, name of Fedora, zone, then the state of our check and two services."""
+    found = re.search(r"^ANYQUBE-SETTINGS (.*?)\s*$", qube.log.read_text(errors="replace"),
+                      re.MULTILINE)[1]
+    check(f"{qube.name}: Fedora has the settings of the host: {found}",
+          found == f"{qube.name} {qube.name} {zone} active active inactive")
+
+
+def replaced(program, script):
+    """A directory with a script in place of this program. REAL in it is the real one."""
+    folder = RUN / f"{program}-{len(list(RUN.iterdir()))}"
+    folder.mkdir()
+    (folder / program).write_text(
+        "#!/bin/bash\n" + script.replace("REAL", shutil.which(program)), encoding="utf-8")
+    (folder / program).chmod(0o755)
+    return folder
+
+
+def no_settings():
+    """Fedora must stop before it mounts the private disk."""
+    def without(key):
+        return replaced("qubesdb-cmd", f"""args=()
+while [ $# -gt 0 ]; do
+    if [ "$1" = {key} ]; then shift; else args+=("$1"); fi
+    shift
+done
+exec REAL "${{args[@]}}"
+""")
+
+    def no_script(etc):
+        folder = etc / "systemd/system/anyqube-settings.service.d"
+        folder.mkdir()
+        (folder / "test.conf").write_text(
+            "[Service]\nExecStart=\nExecStart=/missing\n", encoding="utf-8")
+
+    def other_template(etc):
+        folder = etc.parent / "usr/lib/qubes/init"
+        folder.mkdir(parents=True)
+        (folder / "qubes-sysinit.sh").write_text("exit 0\n", encoding="utf-8")
+
+    # This daemon waits for another qube, so nothing answers this one.
+    nobody = replaced("qubesdb-daemon", """# passes NOTIFY_SOCKET on
+exec REAL "$1" $(($2 > 3 ? $2 - 1 : 4)) "$3"
+""")
+    qubes = []
+    for name, text, options in [  # all at the same time
+            ("nodaemon", "the VM says: no settings: QubesDB did not start", {"path": nobody}),
+            ("nozone", "the VM says: the setting /qubes-timezone is missing",
+             {"path": without("/qubes-timezone")}),
+            ("noseed", "the VM says: the setting /qubes-random-seed is missing",
+             {"path": without("/qubes-random-seed")}),
+            ("nocheck", "the VM crashed or restarted", {"initrd": initrd("nocheck", no_script)}),
+            ("noxen", "the VM says: qubes-sysinit did not work",
+             {"initrd": initrd("noxen", other_template)})]:
+        disk = new_private(name, "256M")
+        qubes.append((Qube(name, private=disk, **options), text, disk))
+    for qube, text, disk in qubes:
+        qube.ends("Fedora stops", 1, text)
+        check("  and never mounted the private disk", not mounted(disk))
+
+    set_zone("Mars/Base")
+    disk = new_private("mars", "256M")
+    before = state(disk)
+    qube = Qube("mars", private=disk)
+    qube.ends("an unknown time zone of the host", 1, "unknown time zone", 10)
+    check("  and QEMU did not start", state(disk) == before and not qube.log.read_bytes()
+          and not pathlib.Path("/run/anyqube/mars.lock").exists())  # made before QEMU starts
+
+
 def fedora():
+    set_zone("Asia/Kathmandu")
     FIX.update(kernel=f"{BUILD}/template/vmlinuz", template=f"{BUILD}/template/root.img",
                initrd=str(initrd("good")), memory=2048,
                modules=f"{BUILD}/template/modules.img")
@@ -170,6 +259,7 @@ def fedora():
         check(f"{qube.name}: Fedora loads modules by name, from a read-only place",
               "\nANYQUBE-MODULES loaded read-only\n" in qube.log.read_text(
                   errors="replace").replace("\r", ""))
+        check_settings(qube, "Asia/Kathmandu +0545")
     check("both use the same modules disk", all(
         str(modules) in map(os.readlink, pathlib.Path(f"/proc/{vm}/fd").iterdir())
         for vm in processes("-nodefaults")))
@@ -183,14 +273,19 @@ def fedora():
     check("both disks were stopped cleanly", not (
         needs_recovery(first) or needs_recovery(second) or "not stopped" in a.said() + b.said()))
 
+    set_zone("America/Phoenix")
     a, b = Qube("a", private=first), Qube("b", private=second)
     check("the file in /home survived", worked(a)[0] == wrote)
     worked(b)
+    check_settings(a, "America/Phoenix -0700")  # so neither zone is just Fedora's default
+    check("  and a private disk in use counts as mounted", mounted(first))
     b.runner.kill()
     check("the runner is killed: nothing is left", wait_for(lambda: len(processes()) == 2, 10))
+    began = time.monotonic()
     os.kill(processes("a")[-1], signal.SIGKILL)
     a.ends("its QubesDB daemon died", 1, "stopped cleanly because its QubesDB ended")
     check("  and the disk was stopped cleanly", not needs_recovery(first))
+    check("  in under 30 seconds", time.monotonic() - began < 30)
 
     def no_rw(etc):
         (etc / "fstab").write_text("/dev/mapper/dmroot / ext4 defaults 1 1\n", encoding="utf-8")
@@ -212,6 +307,7 @@ def fedora():
             (Qube("script", private=third, initrd=initrd("no-script", no_script)),
              "anyqube-private.sh cannot run", "")]:
         qube.ends(what, 1, text)
+    no_settings()
     check("the modules disk is unchanged", state(modules) == before)
 
 

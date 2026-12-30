@@ -1,7 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Usage: boot.sh PRIVATE [EXTRA_FILES [KERNEL_OPTIONS [QEMU_OPTIONS...]]]
-# A tool for the tests; runner/run.py starts a qube. It takes no lock on the disks.
+# A tool for the tests; runner/run.py starts a qube. It takes no lock on the disks, and has no
+# QubesDB, so it switches off the check that the VM got its settings.
 # Boots the template read-only with a new temporary layer. The console is on stdout.
 # If the VM refuses to start, this ends with an error and the reason is on stderr. A
 # finished repair of the private disk is also reported there, but not one that was cut off
@@ -68,7 +69,7 @@ timeout "${BOOT_TIMEOUT:-600}" qemu-system-x86_64 \
     "${drives[@]}" \
     -object rng-random,id=rng,filename=/dev/urandom -device virtio-rng-pci,rng=rng \
     -kernel "$image/vmlinuz" -initrd "$run/initramfs.cpio" \
-    -append "console=ttyS0 panic=-1 ${options[*]} ${3:-}" "${@:4}" "${last[@]}" < /dev/null |
+    -append "console=ttyS0 panic=-1 anyqube.no-settings ${options[*]} ${3:-}" "${@:4}" "${last[@]}" < /dev/null |
     while IFS= read -r line || [ -n "$line" ]; do
         printf '%s\n' "$line"
         # The console is hostile input: show no control characters from it on stderr.

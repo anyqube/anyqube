@@ -17,20 +17,20 @@ qube is brought to Ubuntu. Changes made on Ubuntu stay in that copy between star
 
 ## Template start
 
-Until QubesDB works in the VM (issue #4), one of our files lets the boot go on without the
-random seed from QubesDB, which Qubes makes mandatory. The host gives randomness through
-virtio-rng instead. Remove `template/files/etc/systemd/system/systemd-random-seed.service.d`
-after that.
+With the runner, Fedora gets its settings through QubesDB, see below. `template/boot.sh` is only
+a tool for tests and has no QubesDB. Its kernel option `anyqube.no-settings` switches off the
+check of the settings, and one of our files lets the boot go on without the random seed. The
+runner never sets that option.
 
 SELinux is on but permissive, as the template sets it: it logs problems and blocks nothing.
 The template asks for a relabel, which would replace the normal boot, so the kernel option
 `systemd.unit=multi-user.target` selects the normal one.
 
-`tests/template/expected-report.txt` lists what does not work in the test boot:
+`tests/template/expected-report.txt` lists what does not work in the test boot, without QubesDB:
 
 | Units | Why |
 | --- | --- |
-| `qubes-db` | Fails: it opens a Xen channel |
+| `qubes-db` | Fails: there is no daemon on the host |
 | `qubes-qrexec-agent` | Fails: it loads a Xen kernel module |
 | `qubes-gui-agent` | Fails: it reads settings from QubesDB |
 | `qubes-sync-time` | Fails: it asks another qube through the qrexec agent |
@@ -112,6 +112,35 @@ The runner starts one QubesDB daemon per qube start. When the VM process has end
 stops the daemon and waits for it to exit before it reuses the qube name or CID. The
 vchan library does not report a dead qube. If the host daemon restarts without a setting
 it had before, a running qube keeps the old value.
+
+In Fedora, our vchan library lies in the temporary layer in place of the Xen one, and the
+template's own QubesDB program uses it. `anyqube-sysinit.sh` runs a copy of `qubes-sysinit`
+without its wait for a Xen device. It fails if that wait is not there exactly once.
+
+The runner writes these before the VM runs. The settings file cannot change them:
+
+| Setting | Value |
+| --- | --- |
+| `/name` | The name of the qube |
+| `/qubes-timezone` | The zone that `/etc/localtime` of the host links to. If it is not a known zone, the runner refuses to start |
+| `/qubes-vm-type` | `AppVM` |
+| `/qubes-vm-persistence` | `rw-only`. With `full`, Fedora would relabel itself and power off |
+| `/qubes-service/meminfo-writer` | `0`, because it needs Xen |
+| `/qubes-random-seed` | New at each start |
+
+**Without all of them Fedora does not start.** `anyqube-settings.service` checks them, the zone
+and `qubes-sysinit` before the private disk is mounted. It stops the VM and gives the reason,
+and also stops it if the check itself cannot run. It does not use `FailureAction` on `qubes-db`:
+that program also ends when the host's daemon has been gone for about 10 seconds, and Fedora
+must then still stop cleanly.
+
+Known limits:
+
+- The repair of the private disk (see Disks) runs before this check. The disk is not mounted
+  then, but a repair can change it.
+- Other users of the host can briefly see the random seed in the arguments of `qubesdb-cmd`. It
+  only adds to the randomness from virtio-rng.
+- A qube can change its own settings in QubesDB. Nothing on the host may trust them.
 
 Do not rely on a second daemon for the same CID being refused. The library refuses it
 only while the first one waits for the qube. Once the qube has connected, the port is

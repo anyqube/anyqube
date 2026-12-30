@@ -9,5 +9,10 @@ for name in vmw_vsock_virtio_transport virtio_net snd_hda_intel; do
     modprobe "$name" && grep -q "^$name " /proc/modules || modules+="no-$name "
 done
 if touch /usr/lib/modules/test 2>/dev/null; then place=writable; else place=read-only; fi
+zone=$(readlink /etc/localtime)
+settings="$(qubesdb-read /name 2>&1) $(uname -n) ${zone#*/zoneinfo/} $(date +%z)"
+for unit in anyqube-settings qubes-sysinit qubes-meminfo-writer; do
+    settings+=" $(systemctl is-active $unit)"
+done
 # The login service cuts off programs that opened the console before it. So open it each time.
-while printf '\nANYQUBE-MODULES %s\nANYQUBE-WORK %s %s\n' "${modules:-loaded }$place" "$found" "$(cat "$file")" > /dev/ttyS0; do sleep 1; done
+while printf '\nANYQUBE-SETTINGS %s\nANYQUBE-MODULES %s\nANYQUBE-WORK %s %s\n' "$settings" "${modules:-loaded }$place" "$found" "$(cat "$file")" > /dev/ttyS0; do sleep 1; done
