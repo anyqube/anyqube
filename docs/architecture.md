@@ -113,8 +113,8 @@ Qubes programs talk through the vchan library. The library is the main place to 
 - Plan: this memory for the pixels, a change in the qube's X driver
   (`xf86-video-dummy` in `qubes-gui-agent-linux`), and a change in `qubes-guid`. (assumed)
 - We do not use QEMU's `ivshmem` device. Reading its memory in the qube depends on the processor
-  and on how Linux maps it. On GitHub's runners, through write-combining, as an X server maps it: less than 400 MB/s on AMD, where a
-  cached mapping reached 7900 to 18900. On Intel every mapping reached more than 6000, also the
+  and on how Linux maps it. On GitHub's runners, through write-combining, as an X server maps it:
+  less than 400 MB/s on AMD, where a cached mapping reached 7900 to 18900. On Intel every mapping reached more than 6000, also the
   uncached one. So the memory was really cached there, and Intel is not shown to be fast at
   write-combining. `make test-memory` measures it; these are the middle speeds of the first
   35 measurements. (tested in VMs inside a VM, not on a real computer)
