@@ -1,15 +1,20 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Starts qubes with disks. Called by run.sh: "disks" uses the tiny VM, which ignores the
-power button, and "fedora" and "qrexec" the template. All private disks are fake and made here."""
+power button, and "fedora", "qrexec" and "terminal" the template. All private disks are fake and
+made here."""
+import fcntl
 import hashlib
 import json
 import os
 import pathlib
 import re
 import shutil
+import select
 import signal
+import struct
 import subprocess
 import sys
+import termios
 import time
 
 sys.path.insert(0, "runner")
@@ -503,9 +508,92 @@ def fedora():
     check("the modules disk is unchanged", state(modules) == before)
 
 
+class Screen:
+    """A terminal of the host. As with sudo, it belongs to a person, not to root."""
+    PERSON = lockdown.FIRST_USER + 196607  # the last user that run.sh maps
+
+    def __init__(self):
+        self.ours, self.theirs = os.openpty()
+        os.fchown(self.theirs, self.PERSON, -1)
+        os.fchmod(self.theirs, 0o620)
+        self.resize(24, 80)
+        self.before, self.seen = termios.tcgetattr(self.theirs), b""
+
+    def resize(self, rows, columns):
+        fcntl.ioctl(self.theirs, termios.TIOCSWINSZ, struct.pack("4H", rows, columns, 0, 0))
+
+    def start(self, arguments, **options):
+        return subprocess.Popen(
+            arguments, stdin=self.theirs, stdout=self.theirs, stderr=self.theirs,
+            start_new_session=True, **options,
+            preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
+
+    def type(self, data):
+        os.write(self.ours, data)
+
+    def shows(self, what, text, seconds=20):
+        """Waits until the terminal received this. Forgets everything up to it."""
+        def found():
+            while select.select([self.ours], [], [], 0)[0]:
+                self.seen += os.read(self.ours, 65536)
+            return text in self.seen
+        ok = wait_for(found, seconds)
+        check(f"{what}: {text!r}" + ("" if ok else f" is not in {self.seen!r}"), ok)
+        self.seen = self.seen.partition(text)[2]
+
+
+BECOME = """import os, sys
+sys.path.insert(0, "runner")
+import lockdown
+lockdown.become_qrexec(int(sys.argv[1]))
+try:
+    os.close(os.open(os.ttyname(0), os.O_RDWR))
+    sys.exit("this user can open the terminal by name, so the test shows nothing")
+except PermissionError:
+    os.execvp(sys.argv[2], sys.argv[2:])"""
+
+
+def tmux_alone():
+    """tmux works as the user of a qrexec-daemon, in a terminal that this user cannot open."""
+    check("tmux is installed", shutil.which("tmux"))
+    user = lockdown.FIRST_QREXEC + 1  # no VM has the CID 1
+    folder, screen = lockdown.prepare_qrexec("alone", 1), Screen()
+    inside = 'echo "user $(id -u)"; read -r x; echo "got $x"; read -r x; stty size; read -r x'
+    client = screen.start(
+        [sys.executable, "-c", BECOME, str(user), "tmux", "-f", "/dev/null",
+         "-S", f"{folder}/terminal", "new-session", "sh", "-c", inside],
+        env={"PATH": os.environ["PATH"], "TERM": "xterm-256color"})
+    screen.shows("tmux draws, as the user of the daemon", f"user {user}".encode())
+    screen.type(b"hello\r")
+    screen.shows("  and takes input", b"got hello")
+    screen.resize(30, 100)
+    time.sleep(1)
+    screen.type(b"\r")
+    screen.shows("  and follows the size, less its own line", b"29 100")
+    screen.type(b"\r")
+    screen.shows("  and gives the screen back", b"\x1b[?1049l")
+    check("  and ends without an error", client.wait(10) == 0)
+    check("  and the terminal has its old settings",
+          termios.tcgetattr(screen.theirs) == screen.before)
+    check("  and nothing of that user is left", wait_for(lambda: not processes_of(user), 10))
+    lockdown.remove_qrexec("alone")
+
+
+def processes_of(user):
+    """The process IDs of this user, without ended ones that nobody here collects."""
+    lines = subprocess.check_output(["ps", "-eo", "pid=,uid=,stat="], text=True).splitlines()
+    return [pid for pid, owner, stat in map(str.split, lines)
+            if owner == str(user) and stat[0] != "Z"]
+
+
+def terminal():
+    tmux_alone()
+
+
 DISKS.mkdir()
 temporary = set(os.listdir("/var/tmp"))
-{"disks": tiny, "fedora": fedora, "qrexec": qrexec}[sys.argv[1]]()
+{"disks": tiny, "fedora": fedora, "qrexec": qrexec,
+ "terminal": terminal}[sys.argv[1]]()
 left = processes(), set(os.listdir("/var/tmp")) - temporary
 check(f"nothing is left: {left}", not any(left))
 print("PASS")
