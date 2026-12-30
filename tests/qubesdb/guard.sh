@@ -7,7 +7,8 @@ set -euo pipefail
 
 refuse() { echo "refusing to start QubesDB: $1" >&2; exit 1; }
 
-# The first user namespace maps every user; one made by run.sh maps a single user.
+# The first user namespace maps every user. In ours the first line maps only root;
+# tests/runner/run.sh adds more lines, which are not read here.
 read -r _ _ users < /proc/self/uid_map
 [ "$users" = 1 ] || refuse "not in a private user namespace"
 for dir in /var/run/qubes /var/log/qubes; do

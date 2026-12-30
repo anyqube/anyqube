@@ -30,7 +30,7 @@ static char dir[] = "/tmp/unit_vchan.XXXXXX";
 static uint32_t fake_local = QUBE;
 static uint32_t fake_peer = QUBE;
 static uint32_t last_listen_port, last_connect_cid, last_connect_port;
-static int connect_error; /* when set, every connect fails with it */
+static _Atomic int connect_error; /* when set, every connect fails with it */
 
 static void path_for(uint32_t port, struct sockaddr_un *a)
 {
@@ -69,9 +69,10 @@ static int t_connect(uint32_t cid, uint32_t port)
     path_for(port, &a);
     last_connect_cid = cid;
     last_connect_port = port;
-    if (connect_error) {
+    int error = connect_error; /* read once: a test may reset it at any moment */
+    if (error) {
         close(fd);
-        errno = connect_error;
+        errno = error;
         return -1;
     }
     if (connect(fd, (struct sockaddr *)&a, sizeof(a))) {
@@ -518,10 +519,12 @@ static void test_blocked_recv_keeps_disconnect(void)
 }
 
 /* A process with a vchan forks a child and is killed. The child lives on, but the
- * peer must see the disconnect. The process is the server, then the client. */
+ * peer must see the disconnect. The process is an async client, a client, a server. */
 static void test_fork_does_not_keep_connection(void)
 {
-    for (int server = 1; server >= 0; server--) {
+    for (int kind = 0; kind < 3; kind++) {
+        int async = kind == 0, server = kind == 2;
+        EVTCHN watch;
         pid_t child;
         libvchan_t *peer = NULL;
         fake_local = server ? QUBE : 2;
@@ -533,9 +536,11 @@ static void test_fork_does_not_keep_connection(void)
         if (!owner) {
             fake_local = QUBE;
             libvchan_t *c = server ? libvchan_server_init(0, 600, 4096, 4096)
+                          : async ? libvchan_client_init_async(0, 600, &watch)
                                    : libvchan_client_init(0, 600);
             CHECK(c);
             wait_state(c, VCHAN_CONNECTED);
+            CHECK(!async || libvchan_client_init_async_finish(c, true) == 0);
             child = fork();
             if (!child)
                 for (;;)
