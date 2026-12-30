@@ -3,7 +3,8 @@
 # Boots the template with a fake private disk that this test makes. Each boot must give exactly
 # the expected report: the same failed services, and no trace of the file that the boot before
 # wrote to /etc. A file in /home must survive a restart with the disks in another order, and
-# a rebuild of the template: the test deletes build/template and fetches it again.
+# a rebuild of the template: the test deletes build/template and unpacks it again from the
+# packages of the first time. They are checked again, and a changed one is refused.
 # Another boot, with a mount whose disk does not exist, must give another report.
 # With missing, unknown or damaged disks the VM must stop and say why. It must not change
 # them, unless only the repair program can find the damage. The host must see each repair.
@@ -11,7 +12,10 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 expected=tests/template/expected-report.txt
 tmp=$(mktemp -d)
-trap 'wait; rm -rf "$tmp"' EXIT
+packages=
+trap 'wait; rm -rf "$tmp" "$packages"' EXIT
+mkdir -p build
+packages=$(mktemp -d build/packages.XXXXXX)
 
 boot() { # NAME PRIVATE EXTRA_FILES [KERNEL_OPTIONS [QEMU_OPTIONS...]]; leaves the report in $tmp/NAME
     local log=build/template-boot-$1.log start=$SECONDS
@@ -75,6 +79,9 @@ refused() { # NAME REASON FILE:SERIAL...; only the root disk comes from boot.sh
         { echo "FAIL: a disk was changed: $reason" >&2; exit 1; }
     echo "refused, no disk changed: $reason"
 }
+
+rm -rf build/template
+template/fetch.sh build/template "$packages"
 
 for name in private other missing; do template/new-private.sh "$tmp/$name.img" 256M; done
 private=$tmp/private.img
@@ -192,7 +199,31 @@ echo "a unit that never started is noticed"
 unmodified() { (cd build/template && sha256sum --check ../../template/unpacked.sha256 "$tmp/modules.sum"); }
 unmodified
 rm -rf build/template
-template/fetch.sh
+refetch() { PATH="$tmp/bin:$PATH" template/fetch.sh "$1" "$packages" > "$tmp/fetch.log" 2>&1; }
+mkdir "$tmp/bin" "$tmp/out"
+printf '#!/bin/bash\necho "FAIL: a second download" >&2\nexit 1\n' > "$tmp/bin/curl"
+printf '#!/bin/bash\necho "FAIL: unpacked a changed package" >&2\nexit 1\n' > "$tmp/bin/rpm2cpio"
+chmod +x "$tmp"/bin/*
+for package in "$packages"/*.rpm; do
+    last() { dd of="$package" bs=1 seek=$(($(stat -c %s "$package") - 1)) conv=notrunc status=none; }
+    tail -c 1 "$package" > "$tmp/byte"
+    LC_ALL=C tr '\000-\377' '\001-\377\000' < "$tmp/byte" | last
+    if refetch "$tmp/out/template"; then
+        echo "FAIL: fetch.sh accepted a changed package: $package" >&2; exit 1
+    fi
+    grep -qF "$package: FAILED" "$tmp/fetch.log" && ! grep -q '^FAIL' "$tmp/fetch.log" &&
+        [ -z "$(ls -A "$tmp/out")" ] ||
+        { cat "$tmp/fetch.log"; echo "FAIL: not refused before unpacking: $package" >&2; exit 1; }
+    last < "$tmp/byte"
+    echo "refused before unpacking: ${package##*/} was changed after the download"
+done
+rm "$tmp/bin/rpm2cpio"
+refetch build/template || { cat "$tmp/fetch.log"; echo "FAIL: no second unpacking" >&2; exit 1; }
+cat "$tmp/fetch.log"
+for package in "$packages"/*.rpm; do
+    grep -qxF "$package: digests signatures OK" "$tmp/fetch.log" ||
+        { echo "FAIL: the signature was not checked again: $package" >&2; exit 1; }
+done
 DISK_ORDER="swap private root layer" boot_expected 3
 check_kept 3 /dev/vdb
 unmodified
