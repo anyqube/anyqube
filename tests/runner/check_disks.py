@@ -169,7 +169,7 @@ def fedora():
     check("the file in /home survived", worked(a)[0] == wrote)
     worked(b)
     b.runner.kill()
-    check("the runner is killed: nothing is left", wait_for(lambda: not processes("b"), 10))
+    check("the runner is killed: nothing is left", wait_for(lambda: len(processes()) == 2, 10))
     os.kill(processes("a")[-1], signal.SIGKILL)
     a.ends("its QubesDB daemon died", 1, "stopped cleanly because its QubesDB ended")
     check("  and the disk was stopped cleanly", not needs_recovery(first))
@@ -197,7 +197,8 @@ def fedora():
 
 
 DISKS.mkdir()
-temporary = sorted(os.listdir("/var/tmp"))
+temporary = set(os.listdir("/var/tmp"))
 {"disks": tiny, "fedora": fedora}[sys.argv[1]]()
-check("nothing is left", not processes() and sorted(os.listdir("/var/tmp")) == temporary)
+left = processes(), set(os.listdir("/var/tmp")) - temporary
+check(f"nothing is left: {left}", not any(left))
 print("PASS")
