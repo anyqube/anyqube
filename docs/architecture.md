@@ -110,11 +110,13 @@ Qubes programs talk through the vchan library. The library is the main place to 
   (`xf86-video-dummy` in `qubes-gui-agent-linux`), and a change in `qubes-guid`. (assumed)
 - `ivshmem` in QEMU is built for Linux hosts only. (read)
 - Reading that memory in the qube depends on the processor and on how Linux maps it. On GitHub's
-  runners, through write-combining, as an X server maps it: 185 to 380 MB/s on AMD, where a
-  cached mapping reached 9900 to 15400. On Intel every mapping reached about 7400, also the
+  runners, through write-combining, as an X server maps it: 185 to 395 MB/s on AMD, where a
+  cached mapping reached 9900 to 18600. On Intel every mapping reached about 7500, also the
   uncached one. So the memory was really cached there, and Intel is not shown to be fast at
   write-combining. `make test-memory` measures it. (tested in VMs inside a VM, not on a real
   computer)
+- As a virtual memory module (NVDIMM, `/dev/dax0.0`) the same memory is read fast on both: 13800
+  and 18900 MB/s on two AMD processors, about 7400 on Intel. (tested in the same way)
 - `qubes-guid` is an X11 program. On Ubuntu it needs XWayland. (assumed to work)
 
 ## Network
