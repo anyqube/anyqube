@@ -3,6 +3,7 @@ import os
 import pathlib
 import signal
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -51,9 +52,18 @@ class Policy(unittest.TestCase):
 
     def test_never_waits(self):
         self.rules.unlink()
-        os.mkfifo(self.rules)  # opening it would wait forever
-        result = self.ask("dom0", "test.Plain")
-        self.assertEqual((result.returncode, result.stdout), (-signal.SIGALRM, ""))
+        os.mkfifo(self.rules)  # a plain open would wait until the time limit
+        for special in str(self.rules), "/dev/zero":
+            self.assert_refused(self.ask("dom0", "test.Plain", rules=special),
+                                "no usable rules: not a regular file")
+
+    def test_time_limit(self):
+        code = ("import sys, time; sys.path.insert(0, sys.argv.pop(1)); import qrexec_policy\n"
+                "qrexec_policy.read_rules = lambda: time.sleep(15)\n"
+                "qrexec_policy.main()")
+        result = subprocess.run([sys.executable, "-B", "-c", code, PROGRAM.parent, "--", "work",
+                                 "dom0", "test.Plain"], stdout=subprocess.PIPE, timeout=20)
+        self.assertEqual((result.returncode, result.stdout), (-signal.SIGALRM, b""))
 
     def test_hostile_names_cannot_fake_the_log(self):
         result = self.ask("a\nb\x1b[2J\udcff", "x" * 60000)

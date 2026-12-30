@@ -31,6 +31,9 @@ vchan_host   ----------------------->  port 65536 + 113  init: 3. bulk transfer,
    the vchan, and the host must see the disconnect within 5 seconds.
 6. The guest powers off.
 
+A program in the guest gives up connecting to the host after about 10 seconds, so the host
+programs must listen by then. The host keeps trying to reach the guest without a limit.
+
 The test passes only if the guest and both host programs report success.
 
 ## Files

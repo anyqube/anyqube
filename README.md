@@ -9,8 +9,8 @@ QEMU/KVM instead of Xen. A qube keeps its private disk. The template around it i
 an official Qubes template, which is never modified.
 
 **Status: early.** A runner starts a tiny test VM and its QubesDB settings over vsock, the
-channel everything else will be built on. The official template boots in a test, without
-working Qubes programs. No real qube starts yet.
+channel everything else will be built on. It also starts the official template with a private
+disk and stops it cleanly, but without working Qubes programs. No real qube starts yet.
 
 ## Run the tests
 

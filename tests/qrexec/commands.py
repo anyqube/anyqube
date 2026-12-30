@@ -2,8 +2,10 @@
 """Runs commands and services between the real qrexec programs of a host and a qube, with
 our rule program. The stand-in of tests/qubesdb takes the place of vsock.
 Only run.sh may start this, after guard.sh."""
+import errno
 import os
 import pathlib
+import socket
 import subprocess
 import tempfile
 import time
@@ -149,6 +151,20 @@ class Commands(unittest.TestCase):
                 self.assertIn(f"qrexec-policy: refused {service} from fake-qube to {target}: ",
                               self.log("daemon"))
         self.assertEqual(self.log("daemon").count("qrexec-policy: refused"), 5)
+
+    def test_placeholder_leads_to_our_rule_program(self):
+        """The runner puts a file of root in place of policy.sock. See runner/lockdown.py."""
+        self.addCleanup(POLICY_SOCKET.unlink)
+        POLICY_SOCKET.touch(0o600)
+        self.start_both()
+        # The daemon is not root, so it may not open root's file. Mode 0 stands for that.
+        for number, (mode, error) in enumerate(((0o600, errno.ECONNREFUSED), (0, errno.EACCES)), 1):
+            with self.subTest(mode=mode), socket.socket(socket.AF_UNIX) as probe:
+                POLICY_SOCKET.chmod(mode)
+                self.assertEqual(probe.connect_ex(str(POLICY_SOCKET)), error)
+                self.assert_allowed()
+                self.assertEqual(self.call("dom0", "test.Unnamed"), (REFUSED, b"", False))
+                self.assertEqual(self.log("daemon").count("qrexec-policy: refused"), number)
 
     def test_missing_or_crashed_rule_program_refuses(self):
         self.start_both()
