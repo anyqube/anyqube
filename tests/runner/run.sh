@@ -24,10 +24,9 @@ ldd "$root/runner_test" "$root/bin/qubesdb-daemon" | grep -o '/[^ ]*\.so[^ ]*' |
 (cd "$root" && find . | cpio -o -H newc --quiet) > build/runner-initramfs.cpio
 
 as_root=(); [ "$(id -u)" = 0 ] || as_root=(sudo)
-# Root, the group kvm, and the users of the VMs. The first line is for guard.sh.
-users=$((0x70000000)); kvm=$(getent group kvm | cut -d: -f3)
-maps=(--map-users=0:0:1 --map-users=$users:$users:65536
-    --map-groups=0:0:1 "--map-groups=$kvm:$kvm:1" --map-groups=$users:$users:65536)
+# The users of the VMs and the group kvm must exist in the namespace, not only root.
+vms="$((0x70000000)) $((0x70000000)) 65536"
+kvm=$(getent group kvm | cut -d: -f3)
 before=$(own_sockets)
 status=0
 # /mnt: root in the inner namespace may not look into a private home directory.
@@ -35,7 +34,15 @@ status=0
 "${as_root[@]}" timeout 300 unshare --mount bash -euc '
     mount --bind "$1" /mnt
     cd /mnt
-    exec unshare "${@:4}" --mount --pid --fork --kill-child --mount-proc \
+    # unshare of Ubuntu 24.04 cannot map several ranges, so this side writes them (in one write).
+    # guard.sh wants the line with only root first.
+    (
+        until env printf "0 0 1\n$5 $5 1\n$4\n" > /proc/$$/gid_map; do sleep 0.01; done
+        env printf "0 0 1\n$4\n" > /proc/$$/uid_map
+    ) 2>/dev/null &
+    exec unshare --user \
+        bash -c "until grep -q . /proc/self/uid_map; do sleep 0.01; done; exec \"\$@\"" - \
+        unshare --mount --pid --fork --kill-child --mount-proc \
         env PATH="/mnt/$2/daemon:/mnt/$2/client:$3" \
             LD_LIBRARY_PATH="/mnt/build:/mnt/$2/client" bash -euc "
         for dir in /run /var/log; do
@@ -44,7 +51,7 @@ status=0
             mount -t tmpfs tmpfs \$dir/qubes
         done
         tests/qubesdb/guard.sh
-        exec python3 -u tests/runner/check.py"' - "$PWD" "$qdb" "$PATH" "${maps[@]}" 2>&1 |
+        exec python3 -u tests/runner/check.py"' - "$PWD" "$qdb" "$PATH" "$vms" "$kvm" 2>&1 |
     tee build/runner.log || status=$?
 after=$(own_sockets)
 printf 'QubesDB sockets of this computer before:\n%s\nand after:\n%s\n' \
