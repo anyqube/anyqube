@@ -212,7 +212,11 @@ def start_qrexec(spawn, program, name, cid):
     return spawn([program, "--direct", f"--socket-dir={lockdown.prepare_qrexec(name, cid)}",
                   f"--policy-program={policy}", f"--uuid={uuid.uuid4()}", str(cid), name, "user"],
                  qrexec_of=cid,  # by default it gives up when Fedora needs over a minute
-                 env={**qrexec_environment(), "QREXEC_STARTUP_NOWAIT": "1"})
+                 env={**qrexec_environment(), "QREXEC_STARTUP_NOWAIT": "1",
+                      # The default starts with a directory in /run/qubes. This user cannot
+                      # enter that, and then no service starts. QubesDB daemons can write there.
+                      "QUBES_RPC_CONFIG_PATH":
+                          "/usr/local/etc/qubes/rpc-config:/etc/qubes/rpc-config"})
 
 
 def run(name, settings, console):

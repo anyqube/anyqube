@@ -149,7 +149,8 @@ class Runner(unittest.TestCase):
             with mock.patch.object(lockdown, "FIRST_QREXEC", os.getuid() - 3):
                 self.assertTrue(lockdown.in_use(3))
         self.assertLessEqual(spawn.call_args.kwargs["env"].keys(),
-                             {"PATH", "LD_LIBRARY_PATH", "QREXEC_STARTUP_NOWAIT"})
+                             {"PATH", "LD_LIBRARY_PATH", "QREXEC_STARTUP_NOWAIT",
+                              "QUBES_RPC_CONFIG_PATH"})
         self.assertEqual(spawn.call_args.kwargs["qrexec_of"], 3)
 
     def test_only_a_qrexec_user_is_taken(self):
