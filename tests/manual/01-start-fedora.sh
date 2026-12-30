@@ -1,0 +1,197 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Usage: 01-start-fedora.sh [--remove]
+# Starts Fedora on this computer, lets it keep a file, stops it, and looks for the file again.
+# --remove deletes everything that this script made. See README.md.
+# It changes nothing outside build/manual, except that it may load a kernel module.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+tests/manual/refuse-on-qubes.sh # must stay first
+umask 022
+PATH=$PATH:/usr/sbin:/sbin
+
+shared=$(pwd -P)/build/manual # the template, for all scripts in this folder
+own=$shared/01-start-fedora
+source=$shared/source # a copy of our programs. They are built and run there.
+name=my-fedora # the name of the settings file is the name of the qube
+hold='' root_part='' started=''
+
+say() { printf '\n== %s\n' "$*"; }
+stop() { printf '\n%s\n' "$*" >&2; exit 1; }
+show() { printf '   $ %s\n' "$*"; "$@"; }
+
+finish() { # runs at every end of this script, also after Ctrl-C
+    status=$?
+    trap '' INT TERM HUP
+    stop_fedora || true
+    [ "$status" != 130 ] || printf '\nYou stopped this script.\n'
+    [ -n "$started" ] || exit "$status"
+    if [ "$before" != "$(our_files)" ]; then
+        echo "Our files in /run, /var/log or /var/tmp changed:"
+        diff <(echo "$before") <(our_files) || true
+        status=1
+    fi
+    if [ -n "$(find "$shared" -user root -print -quit)" ]; then
+        echo "Files in $shared belong to root."
+        status=1
+    fi
+    if [ "$status" = 0 ]; then result=PASS; else result=FAIL; fi
+    printf '\nNothing is left running.\n%s. The logs are in %s\n' "$result" "$own"
+    exit "$status"
+}
+
+our_files() { # in the real folders, which must stay as they are
+    find /run /var/log /var/tmp -xdev \( -iname '*anyqube*' -o -iname '*qubes*' \) \
+        2> /dev/null | sort
+}
+
+check_computer() {
+    local missing=() package
+    command -v dpkg-query > /dev/null || stop "This script needs Ubuntu 24.04."
+    for package in qemu-system-x86 gcc libc6-dev make git pkg-config libsystemd-dev cpio rpm \
+        curl ca-certificates kmod e2fsprogs python3; do
+        [ "$(dpkg-query -W -f '${db:Status-Status}' "$package" 2> /dev/null)" = installed ] ||
+            missing+=("$package")
+    done
+    [ -e /sys/module/vhost_vsock ] || modprobe --dry-run --quiet vhost_vsock 2> /dev/null ||
+        missing+=("linux-modules-extra-$(uname -r)")
+    [ ${#missing[@]} = 0 ] || echo "Something is missing. This command installs it:
+    sudo apt install ${missing[*]}" >&2
+    [ -e /dev/kvm ] || echo "/dev/kvm is missing, so this computer cannot run VMs now.
+Turn on virtualization (Intel VT-x or AMD SVM) in the BIOS settings. No package helps." >&2
+    [ ${#missing[@]} = 0 ] && [ -e /dev/kvm ] || stop "Nothing was started or changed."
+    zone=$(PYTHONPATH=runner python3 -Bc 'import run; print(run.host_zone())' 2> /dev/null) ||
+        stop "The time zone of this computer is unknown. Set it in the system settings."
+}
+
+copy_programs() { # new at every run. Only what was built there before stays.
+    rm -rf "$shared/tmp"
+    mkdir -p "$source" "$shared/tmp"
+    export TMPDIR=$shared/tmp
+    find "$source" -mindepth 1 -maxdepth 1 ! -name build -exec rm -rf {} +
+    cp -r Makefile runner template tests vchan-vsock "$source"
+    cd "$source"
+}
+
+get_template() {
+    if [ ! -e "$shared/template" ]; then
+        [ "$(df --output=avail -B1G . | tail -1)" -ge 8 ] ||
+            stop "The template needs 8 GB of free space here while it is unpacked."
+        say "Fedora must be downloaded once: about 850 MB, from qubes-os.org and fedoraproject.org."
+        read -r -p "Download it now? [y/N] " answer || true
+        [[ ${answer:-} = [yY]* ]] || stop "Nothing was downloaded or started."
+    fi
+    say "Getting and checking Fedora. This can take some minutes."
+    template/fetch.sh "$shared/template" || stop "That failed. If the template is damaged, use --remove."
+}
+
+build() {
+    say "Building our own programs. Nothing is installed."
+    if ! { make build/libvchan.so build/template_init && SYSTEMD=1 tests/qubesdb/build.sh; } \
+        > "$own/build.log" 2>&1; then
+        tail -n 20 "$own/build.log" >&2
+        stop "The build failed. The log is $own/build.log"
+    fi
+    say "Making a new, empty, fake private disk. It is a file, and Fedora keeps /home in it."
+    rm -f "$own/private.img"
+    template/new-private.sh "$own/private.img" 256M
+    # These files make Fedora report by itself, because it takes no commands yet.
+    template/initramfs.sh "$own/initramfs" tests/runner/fedora-files
+    python3 -c 'import json, sys; print(json.dumps({"version": 1, "memory": 2048,
+        **dict(word.split("=", 1) for word in sys.argv[1:])}))' \
+        "kernel=$shared/template/vmlinuz" "initrd=$own/initramfs" "private=$own/private.img" \
+        "template=$shared/template/root.img" "modules=$shared/template/modules.img" > "$own/$name"
+}
+
+report() { # LOG WORD; what Fedora says about WORD. Only printable text gets to the terminal.
+    tr -d '\r' < "$1" | LC_ALL=C grep -a -m1 -E "^ANYQUBE-$2 [ -~]{1,200}\$"
+}
+
+start_fedora() { # LOG; sets found, wrote and settings
+    local log=$1 command end=$((SECONDS + 180))
+    : > "$log"
+    command=(sudo unshare --mount --pid --fork --kill-child --mount-proc
+        tests/manual/run-private.sh "$own/$name" "$log")
+    printf '   $ %s\n' "${command[*]}"
+    # Fedora runs as long as this pipe is open. The end of this script closes it in any case.
+    exec {hold}> >(exec "${command[@]}")
+    root_part=$!
+    until work=$(report "$log" 'WORK (nothing|[0-9a-f-]{36})'); do
+        [ -e "/proc/$root_part" ] || stop "Fedora did not start, or it ended early."
+        [ $SECONDS -lt $end ] || stop "Fedora did not report within 3 minutes."
+        sleep 1
+    done
+    read -r _ found wrote <<< "$work"
+    settings=$(report "$log" SETTINGS)
+}
+
+stop_fedora() { # fails if Fedora did not stop cleanly
+    [ -n "$root_part" ] || return 0
+    [ -z "$hold" ] || exec {hold}>&-
+    hold=''
+    local status=0
+    wait "$root_part" || status=$? # Ctrl-C can end this wait. Then finish waits again.
+    root_part=''
+    return "$status"
+}
+
+check_settings() {
+    local fedora_name fedora_zone
+    read -r _ fedora_name _ fedora_zone _ <<< "$settings"
+    echo "   Name:      you see $fedora_name, and it should be $name"
+    echo "   Time zone: you see $fedora_zone, and it should be $zone, as on this computer"
+    [ "$fedora_name $fedora_zone" = "$name $zone" ] || stop "Fedora has other settings."
+}
+
+[ "$(id -u)" != 0 ] || stop "Run this without sudo. It asks for sudo itself, and shows why."
+[[ $own != *[[:space:]]* ]] || stop "The path of this folder must not contain spaces."
+[ "$(realpath -m "$own")" = "$own" ] || stop "$own must not be behind a link."
+case $# in 0) ;; 1) [ "$1" = --remove ] ;; *) false ;; esac || stop "usage: $0 [--remove]"
+trap finish EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+[ $# = 1 ] || check_computer
+mkdir -p "$own"
+exec 9< "$shared"
+flock --nonblock 9 || stop "This script is already running."
+
+if [ $# = 1 ]; then
+    rm -rf "$shared"
+    rmdir --ignore-fail-on-non-empty build
+    echo "Removed $shared"
+    exit
+fi
+
+echo "This script starts Fedora twice, in a VM without a window or network. You only watch."
+echo "It uses a fake private disk. All its files are in $shared"
+copy_programs
+get_template
+build
+say "The next steps need root rights, so sudo may ask for your password."
+if [ ! -e /sys/module/vhost_vsock ]; then
+    echo "   This loads a kernel module, the channel between this computer and the VM."
+    echo "   It is the only change outside the folder. It stays until the next restart."
+    show sudo modprobe vhost_vsock
+fi
+before=$(our_files)
+started=yes
+
+say "First start. It can take 2 minutes."
+start_fedora "$own/start-1.log"
+say "Fedora runs. It took its name and time zone from this computer:"
+check_settings
+[ "$found" = nothing ] || stop "The new disk was not empty."
+echo "   Fedora wrote a file in /home with this text: $wrote"
+kept=$wrote
+say "Stopping Fedora."
+stop_fedora || stop "Fedora did not stop cleanly."
+
+say "Second start, with the same private disk."
+start_fedora "$own/start-2.log"
+check_settings
+echo "   The file in /home: you see $found"
+echo "                it should be $kept"
+[ "$found" = "$kept" ] || stop "The file is not the same."
+say "The file is still there. Stopping Fedora."
+stop_fedora || stop "Fedora did not stop cleanly."

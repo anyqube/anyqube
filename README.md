@@ -37,6 +37,11 @@ the PAM headers and Python's `psutil`.
 network access. It is slow without KVM. It deletes `build/template`, downloads the packages
 once and unpacks them twice.
 
+## Try it by hand
+
+On an ordinary Ubuntu 24.04 computer, `tests/manual/01-start-fedora.sh` starts Fedora and shows
+what to look for. See [tests/manual/](tests/manual/README.md).
+
 ## Run a VM
 
 `sudo runner/run.py FILE` runs one VM until it shuts down. FILE is named after the qube and
