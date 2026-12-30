@@ -17,6 +17,7 @@ disk, runs commands in it and stops it cleanly. No real qube starts yet.
 ```
 make test       # level 1: fast, no VM
 make test-vm    # level 2: boots a tiny VM, needs Linux with KVM
+make test-memory  # level 2: only the speed of memory shared with a tiny VM, part of test-vm
 make test-qubesdb  # level 1: passes settings between two QubesDB daemons, no VM
 make test-qrexec   # level 1: qrexec's own socket tests with our vchan library, no VM
 make test-template  # level 4: downloads the official template (650 MB) and boots it
