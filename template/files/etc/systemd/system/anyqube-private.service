@@ -4,6 +4,7 @@ Description=Stop the VM if /rw or /home is not on the private disk
 After=qubes-mount-dirs.service rw.mount home.mount
 # The login, the Qubes GUI agent and the qrexec agent all wait for this one.
 Before=systemd-user-sessions.service
+# If the script itself cannot run.
 FailureAction=poweroff-force
 
 [Service]
