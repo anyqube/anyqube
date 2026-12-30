@@ -28,6 +28,7 @@
 #include <errno.h>
 #include <limits.h>
 #include <poll.h>
+#include <time.h>
 #include "libvchan.h"
 #include "libvchan_private.h"
 
@@ -36,6 +37,7 @@
  * the first byte, and write and send wait until everything has moved. */
 static int do_read(libvchan_t *ctrl, void *data, size_t size, int all);
 static int do_write(libvchan_t *ctrl, const void *data, size_t size, int all);
+static int wait_event(libvchan_t *ctrl);
 
 int libvchan_read(libvchan_t *ctrl, void *data, size_t size) {
     return do_read(ctrl, data, size, 0);
@@ -98,7 +100,7 @@ static int do_read(libvchan_t *ctrl, void *data, size_t size, int all) {
                 return -1;
             }
             pthread_mutex_unlock(&ctrl->mutex);
-            if (libvchan_wait(ctrl) < 0)
+            if (wait_event(ctrl) < 0)
                 return -1;
             pthread_mutex_lock(&ctrl->mutex);
             continue;
@@ -131,7 +133,7 @@ static int do_read(libvchan_t *ctrl, void *data, size_t size, int all) {
             return -1;
         }
         pthread_mutex_unlock(&ctrl->mutex);
-        if (libvchan_wait(ctrl) < 0)
+        if (wait_event(ctrl) < 0)
             return -1;
         pthread_mutex_lock(&ctrl->mutex);
     }
@@ -176,7 +178,7 @@ static int do_write(libvchan_t *ctrl, const void *data, size_t size, int all) {
             return (int)done;
         }
         pthread_mutex_unlock(&ctrl->mutex);
-        if (libvchan_wait(ctrl) < 0)
+        if (wait_event(ctrl) < 0)
             return -1;
         pthread_mutex_lock(&ctrl->mutex);
     }
@@ -185,11 +187,13 @@ static int do_write(libvchan_t *ctrl, const void *data, size_t size, int all) {
     return (int)done;
 }
 
-int libvchan_wait(libvchan_t *ctrl) {
+/* Waits for any change. Leaves a disconnect for libvchan_wait to report. */
+static int wait_event(libvchan_t *ctrl) {
     struct pollfd fds[1];
     fds[0].fd = ctrl->socket_event_pipe[0];
     fds[0].events = POLLIN;
-    while (poll(fds, 1, -1) < 0) {
+    /* Nothing else will happen after a disconnect. */
+    while (libvchan_is_open(ctrl) != VCHAN_DISCONNECTED && poll(fds, 1, -1) < 0) {
         if (errno != EINTR) {
             perror("poll wait");
             return -1;
@@ -202,11 +206,29 @@ int libvchan_wait(libvchan_t *ctrl) {
     return 0;
 }
 
+int libvchan_wait(libvchan_t *ctrl) {
+    if (wait_event(ctrl) < 0)
+        return -1;
+    pthread_mutex_lock(&ctrl->mutex);
+    if (ctrl->disconnect_reported) {
+        /* The caller missed it. qrexec-agent does while it starts, and then calls this
+         * in a loop: neither hang nor use a full processor core. */
+        pthread_mutex_unlock(&ctrl->mutex);
+        nanosleep(&(struct timespec){ .tv_nsec = 100 * 1000 * 1000 }, NULL);
+        return 0;
+    }
+    if (ctrl->state == VCHAN_DISCONNECTED) {
+        ctrl->disconnect_reported = 1;
+        libvchan__clear_events(ctrl);
+    }
+    pthread_mutex_unlock(&ctrl->mutex);
+    return 0;
+}
+
 void libvchan__clear_events(libvchan_t *ctrl) {
     libvchan__drain_pipe(ctrl->socket_event_pipe[0]);
-    /* Nothing else will happen after a disconnect, so stay readable. */
     uint8_t byte = 0;
-    if (ctrl->state == VCHAN_DISCONNECTED &&
+    if (ctrl->state == VCHAN_DISCONNECTED && !ctrl->disconnect_reported &&
         write(ctrl->socket_event_pipe[1], &byte, 1) != 1 &&
         errno != EAGAIN && errno != EWOULDBLOCK)
         perror("write");
