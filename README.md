@@ -27,8 +27,8 @@ and what `make test-qubesdb` needs, except user namespaces.
 namespaces. It fetches a pinned QubesDB into `build/` and installs nothing. Do not run
 QubesDB from `build/` by hand on a Qubes computer: it would replace the real sockets.
 
-`make test-template` needs `qemu-system-x86`, `gcc`, `cpio`, `rpm` and network access. It is
-slow without KVM.
+`make test-template` needs `qemu-system-x86`, `gcc`, `cpio`, `rpm`, `e2fsprogs` and network
+access. It is slow without KVM. It deletes `build/template` and downloads it again.
 
 ## Run a VM
 

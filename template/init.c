@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // First program in the VM. Puts a temporary writable layer over the read-only
 // template, copies our files into that layer, and starts the template's systemd.
+// Before that it checks the disks, and turns the VM off if one is missing or unknown: the
+// Qubes scripts would format an empty private disk and repair a damaged one.
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/dm-ioctl.h>
 #include <linux/fs.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,16 +19,39 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-static void die(const char *what)
+static void stop(void)
 {
-    fprintf(stderr, "ANYQUBE-INIT FAIL %s: %s\n", what, strerror(errno));
     sync();
     reboot(RB_AUTOBOOT); // QEMU runs with -no-reboot, so this ends the VM
     _exit(1);
 }
 
-// Finds a disk by its serial, because the order of the names is not fixed.
-static void find_disk(const char *serial, const char *suffix, char *out, size_t size)
+static void die(const char *what)
+{
+    fprintf(stderr, "ANYQUBE-INIT FAIL %s: %s\n", what, strerror(errno));
+    stop();
+}
+
+__attribute__((format(printf, 1, 2))) static void refuse(const char *format, ...)
+{
+    va_list args;
+
+    fputs("ANYQUBE-INIT FAIL ", stderr);
+    va_start(args, format);
+    vfprintf(stderr, format, args);
+    va_end(args);
+    fputs(". No disk was changed.\n", stderr);
+    stop();
+}
+
+enum { ROOT, LAYER, SWAP, PRIVATE, DISKS };
+static const char *const serials[DISKS] = {
+    "anyqube-root", "anyqube-layer", "anyqube-swap", "anyqube-private"
+};
+
+// Finds the disks by their serials, because the order of the names is not fixed.
+// Every disk must be known, and each serial must be there exactly once.
+static void find_disks(char out[DISKS][40])
 {
     DIR *d = opendir("/sys/block");
     struct dirent *e;
@@ -34,21 +60,44 @@ static void find_disk(const char *serial, const char *suffix, char *out, size_t 
         die("/sys/block");
     while ((e = readdir(d))) {
         char path[300], got[32] = "";
+        int i = 0;
+
+        // Only real disks have this; loop and device-mapper devices do not.
+        snprintf(path, sizeof(path), "/sys/block/%s/device", e->d_name);
+        if (e->d_name[0] == '.' || access(path, F_OK))
+            continue;
         snprintf(path, sizeof(path), "/sys/block/%s/serial", e->d_name);
         FILE *f = fopen(path, "r");
-        if (!f)
-            continue;
-        if (fgets(got, sizeof(got), f))
-            got[strcspn(got, "\n")] = 0;
-        fclose(f);
-        if (!strcmp(got, serial)) {
-            snprintf(out, size, "/dev/%.32s%s", e->d_name, suffix);
-            closedir(d);
-            return;
+        if (f) {
+            if (fgets(got, sizeof(got), f))
+                got[strcspn(got, "\n")] = 0;
+            fclose(f);
         }
+        while (i < DISKS && strcmp(got, serials[i]))
+            i++;
+        if (i == DISKS)
+            refuse("disk %s has the unknown serial '%s'", e->d_name, got);
+        if (out[i][0])
+            refuse("two disks have the serial '%s'", got);
+        snprintf(out[i], sizeof(out[i]), "/dev/%.32s", e->d_name);
     }
-    errno = ENODEV;
-    die(serial);
+    closedir(d);
+    for (int i = 0; i < DISKS; i++)
+        if (!out[i][0])
+            refuse("no disk has the serial '%s'", serials[i]);
+}
+
+static void check_private(const char *disk)
+{
+    unsigned char super[1024]; // the ext4 superblock, which starts at byte 1024
+    int fd = open(disk, O_RDONLY | O_CLOEXEC);
+
+    if (fd < 0)
+        die(disk);
+    if (pread(fd, super, sizeof(super), 1024) != sizeof(super) ||
+        super[0x38] != 0x53 || super[0x39] != 0xef)
+        refuse("the private disk is empty or has unknown content");
+    close(fd);
 }
 
 static void make_snapshot(const char *origin, const char *layer)
@@ -126,7 +175,7 @@ static void copy_files(const char *from, const char *to)
 
 int main(void)
 {
-    char origin[64], layer[64];
+    char disks[DISKS][40] = { "" }, origin[48];
 
     umask(022);
     if (mount("dev", "/dev", "devtmpfs", 0, "") || mount("sys", "/sys", "sysfs", 0, ""))
@@ -135,9 +184,10 @@ int main(void)
     for (int i = 0; fd >= 0 && i < 3; i++)
         dup2(fd, i);
 
-    find_disk("anyqube-root", "3", origin, sizeof(origin)); // partition 3 is the root
-    find_disk("anyqube-layer", "", layer, sizeof(layer));
-    make_snapshot(origin, layer);
+    find_disks(disks);
+    check_private(disks[PRIVATE]);
+    snprintf(origin, sizeof(origin), "%s3", disks[ROOT]); // partition 3 is the root
+    make_snapshot(origin, disks[LAYER]);
     // The template's fstab uses this name.
     if (symlink("../dm-0", "/dev/mapper/dmroot") && errno != EEXIST)
         die("/dev/mapper/dmroot");

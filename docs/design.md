@@ -32,8 +32,26 @@ The template asks for a relabel, which would replace the normal boot, so the ker
 | `qubes-gui-agent` | Fails: it reads settings from QubesDB |
 | `qubes-sync-time` | Fails: it asks another qube through the qrexec agent |
 | `qubes-sysinit`, `qubes-relabel-root`, `qubes-relabel-rw` | Not started: they need `qubes-db` |
-| `dev-xvdb.device` | Not started: the VM has no private disk |
-| `systemd-fsck@dev-xvdb`, `rw.mount`, `home.mount`, `usr-local.mount`, `qubes-bind-dirs` | Not started: they need the private disk |
+
+## Disks
+
+**Disks are recognised by their serial, never by their order.** The kernel names, such as
+`/dev/vdb`, depend on the order. Our udev rules make the names that the template expects:
+
+| Serial | Name in the template | Content |
+| --- | --- | --- |
+| `anyqube-root` | `/dev/mapper/dmroot`, with the layer | The template, read-only |
+| `anyqube-layer` | | Changes to the template; new at each start |
+| `anyqube-swap` | `/dev/xvdc1` | Swap; new at each start |
+| `anyqube-private` | `/dev/xvdb` | `/home`, `/usr/local` and `/rw` of the qube; kept |
+
+The Qubes scripts format `/dev/xvdb` if its start is empty, and repair it at every boot. A
+wrong disk there could lose its data. So `template/init.c` checks the disks before it starts
+the system, and only reads them. If a serial is missing, unknown or there twice, or the
+private disk has unknown content, it says why and turns the VM off. The VM does not go on
+with a temporary `/home`, because work saved there would be lost.
+
+Only `template/new-private.sh`, on the host, makes a private disk. It never replaces a file.
 
 ## vsock addresses
 

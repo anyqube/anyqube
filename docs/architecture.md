@@ -40,7 +40,7 @@ right to left is hostile input.
 | --- | --- | --- |
 | vchan library | `vchan-vsock/` | Works in tests |
 | VM test | `tests/vsock/` | Runs in CI |
-| Template start | `template/` | Boots in tests, without working Qubes programs |
+| Template start | `template/` | Boots in tests with a fake private disk, without working Qubes programs |
 | QubesDB | upstream, unchanged | Runs in a tiny VM in CI; not in a real qube, issue #4 |
 | qrexec and policy | `patches/` if needed | Not started, issue #5 |
 | Runner | `runner/` | Starts and stops a tiny VM and its QubesDB in CI |

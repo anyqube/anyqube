@@ -1,3 +1,4 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-# The template's fstab expects swap here.
+# The names that the template expects. A disk is recognised by its serial, never by its order.
 SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", ATTR{serial}=="anyqube-swap", SYMLINK+="xvdc1"
+SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", ATTR{serial}=="anyqube-private", SYMLINK+="xvdb"

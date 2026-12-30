@@ -23,6 +23,15 @@ systemctl list-jobs --plain --no-legend | sed 's/^/ANYQUBE-JOB /'
 echo "ANYQUBE-SWAP $(swapon --noheadings --show=SIZE)"
 echo "ANYQUBE-RNG $(cat /sys/class/misc/hw_random/rng_current)"
 echo "ANYQUBE-SELINUX $(getenforce)"
+serial() { cat "/sys/block/$(basename "$(readlink -f "$1")")/serial"; } # DEVICE
+for dir in /rw /home /usr/local; do
+    echo "ANYQUBE-MOUNT $dir $(serial "$(findmnt --noheadings --nofsroot --output SOURCE "$dir")")"
+done
+# These two lines differ between boots, so they are not in the expected report.
+echo "ANYQUBE-PRIVATE-NAME $(readlink -f /dev/xvdb)"
+file=/home/user/anyqube-test
+if [ -e "$file" ]; then found=old; else found=new; cat /proc/sys/kernel/random/boot_id > "$file"; fi
+echo "ANYQUBE-HOME $found $(cat "$file")"
 [ ! -e /etc/anyqube-change ] || echo "ANYQUBE-ETC old change found"
 echo changed > /etc/anyqube-change && sync && echo "ANYQUBE-ETC $(cat /etc/anyqube-change)"
 echo "ANYQUBE-BOOT END"
