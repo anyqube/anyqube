@@ -52,8 +52,9 @@ test-runner-fedora: $(B)/template_init $(B)/libvchan.so
 	for test in $(FEDORA_TESTS); do tests/runner/run.sh $$test || exit 1; done
 	template/fetch.sh # checks that the template is unmodified
 
-test-windows: $(B)/libvchan.so
+test-windows: $(B)/libvchan.so $(B)/standin.so
 	tests/windows/build.sh
+	tests/windows/run.sh
 
 test-passt:
 	tests/passt/run.sh
