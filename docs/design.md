@@ -147,7 +147,7 @@ The runner writes these before the VM runs. The settings file cannot change them
 | `/qubes-gui-enabled` | `False`: nothing on the host works with the Qubes GUI agent yet. Our `30_anyqube.conf` starts it only with `True` |
 | `/qubes-random-seed` | New at each start |
 
-**Without them Fedora does not start**, except without `/qubes-gui-enabled`. `anyqube-settings.service` checks the others, the zone
+**Without all of them Fedora does not start.** `anyqube-settings.service` checks them, the zone
 and `qubes-sysinit` before the private disk is mounted. It stops the VM and gives the reason,
 and also stops it if the check itself cannot run. It does not use `FailureAction` on `qubes-db`:
 that program also ends when the host's daemon has been gone for about 10 seconds, and Fedora
