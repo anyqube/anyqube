@@ -26,7 +26,7 @@ jobs:
           - part: boot
             run: make test-template
           - part: commands
-            run: make test-runner-fedora FEDORA_TESTS="terminal network qrexec xorg"
+            run: make test-runner-fedora FEDORA_TESTS="terminal network qrexec xorg hangs"
           - part: settings
             run: make test-runner-fedora FEDORA_TESTS="windows fedora anyqube xterm"
     runs-on: ubuntu-26.04
@@ -76,6 +76,12 @@ jobs:
         with:
           name: template-logs
           path: build/template-boot-*.log
+      - name: Keep the console logs of a test that failed
+        if: failure() && matrix.part != 'boot'
+        uses: actions/upload-artifact@v7
+        with:
+          name: runner-logs-${{ matrix.part }}
+          path: build/runner-logs/
 
   template:
     needs: part

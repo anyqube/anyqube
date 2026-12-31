@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Starts qubes with disks. Called by run.sh: "disks", "full" and "guid" use the tiny VM, and
-"anyqube", "fedora", "network", "qrexec", "terminal", "windows", "xorg" and "xterm" the template.
-All private disks are fake and made here."""
+"anyqube", "fedora", "hangs", "network", "qrexec", "terminal", "windows", "xorg" and "xterm" the
+template. All private disks are fake and made here."""
 import array
 import contextlib
 import errno
@@ -23,6 +23,7 @@ import time
 
 sys.path.insert(0, "runner")
 import check_anyqube as with_anyqube  # noqa: E402
+import check_startup as with_startup  # noqa: E402
 import check_guid as with_guid  # noqa: E402
 import check_network as with_network  # noqa: E402
 import check_xterm as with_xterm  # noqa: E402
@@ -33,6 +34,7 @@ import window_memory  # noqa: E402
 RUN = pathlib.Path("/run")
 DISKS = RUN / "disks"
 BUILD = "/mnt/build"
+LOGS = pathlib.Path(BUILD, "runner-logs")  # of a test that failed, whole
 FIX = {"kernel": f"{BUILD}/vmlinuz", "initrd": f"{BUILD}/runner-initramfs.cpio", "memory": 256}
 
 
@@ -41,6 +43,7 @@ def check(what, ok):
     if not ok:
         for log in sorted([*RUN.glob("*.err"), *RUN.glob("*.log")]):
             print(f"== {log}\n" + log.read_text(errors="replace")[-6000:])
+            shutil.copy(log, LOGS / f"{sys.argv[1]}-{log.name}")
         sys.exit(1)  # ends the namespace, and everything in it
 
 
@@ -132,7 +135,7 @@ def tiny():
     subprocess.run(["e2label", no_label, "other"], check=True)
     (DISKS / "empty").write_bytes(bytes(1 << 20))
 
-    def start():
+    def start(ready=True):
         qube = Qube("one", private=private, template=template)
         check("the tiny VM runs", wait_for(lambda: qube.runner.poll() is not None or subprocess.run(
             ["qubesdb-cmd", "-c", "read", "-d", "one", "/seen"], capture_output=True,
@@ -143,6 +146,11 @@ def tiny():
             held = {link for link in links if link.startswith((str(DISKS), "/var/tmp"))}
             check(f"{what} runs without root and holds {len(held)} disks",
                   os.stat(f"/proc/{process}").st_uid != 0 and len(held) == wanted)
+        if not ready:
+            return qube
+        database(qube, "write", "/ready", "say so")  # the rules below are those of a ready qube
+        check("  and says that it is ready", wait_for(
+            lambda: b"ANYQUBE-INIT READY" in qube.log.read_bytes(), 10))
         return qube
 
     def refused(what, reason, **settings):
@@ -176,6 +184,25 @@ def tiny():
     check("one signal does not kill the VM", len(processes("one")) == 1 and processes())
     one.runner.send_signal(signal.SIGINT)
     one.ends("a second signal does", 1, "second signal", 10)
+
+    # Before it is ready, only the user kills it, and each message says what the next Ctrl-C does.
+    one = start(ready=False)
+    os.kill(processes("one")[-1], signal.SIGKILL)
+    check("the runner says that a helper ended", wait_for(
+        lambda: "its QubesDB ended, so the qube has to stop" in one.said(), 10))
+    for _ in range(2):  # as from a closed terminal
+        one.runner.send_signal(signal.SIGHUP)
+        time.sleep(2)
+    check(f"  and that the next Ctrl-C does not kill: {one.said()!r}", one.runner.poll() is None
+          and one.said().count("The next Ctrl-C does not kill the qube yet") == 1)
+    one.runner.send_signal(signal.SIGINT)
+    check("  and after that one, that the next one does", wait_for(
+        lambda: "The next Ctrl-C kills the qube at once" in one.said(), 10))
+    time.sleep(2)
+    check("  and it still runs", one.runner.poll() is None)
+    one.runner.send_signal(signal.SIGINT)
+    one.ends("a second Ctrl-C kills it", 1, "because of a second Ctrl-C. It had to stop because "
+             "its QubesDB ended", 10)
 
 
 def initrd(name, change=lambda etc: None):
@@ -457,16 +484,18 @@ exec REAL "$@"
     first, second = new_private("a", "256M"), new_private("b", "256M")
     a, b = Qube("a", path=path, private=first), Qube("b", private=second)
     c = Qube("c", private=new_private("c", "256M"), initrd=initrd("no-agent", no_agent))
+    # The answer takes 60 seconds. The checks up to its end run at the same time. It starts before
+    # Fedora is up, because the runner stops c 60 seconds after that.
+    check("c starts", wait_for(pathlib.Path(lockdown.QREXEC, "c").exists, 20))
+    called = time.monotonic()
+    silent = subprocess.Popen(["runner/command.py", "c", "true"], stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     began = time.monotonic()
     ready = wait_for(lambda: a.runner.poll() is not None or
                      command("a", "echo ready")[:2] == (0, b"ready\n"), 150)
     check(f"Fedora runs commands after {time.monotonic() - began:.0f} s",
           ready and a.runner.poll() is None)
     worked(c)
-    # The answer takes 60 seconds. The checks up to its end run at the same time.
-    called = time.monotonic()
-    silent = subprocess.Popen(["runner/command.py", "c", "true"], stdin=subprocess.DEVNULL,
-                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     found = command("a", "echo hello; exit 7")
     check(f"output and exit code arrive: {found}", found == (7, b"hello\n", b""))
     found = command("a", "echo out; echo err >&2; exit 3")
@@ -505,12 +534,13 @@ exec REAL "$@"
     a.ends("SIGTERM", 0, "stopping")
 
     clients = [running("b", text) for text in ends]
-    # Only these exact processes may still be there, and only while that call waits.
+    # Only these exact processes may still be there, and only while that call or c waits.
     waiting = family(silent.pid, c.runner.pid)
     b.runner.kill()
     cut_off("the runner is killed", clients)
     check(f"  and nothing is left but the call that waits: {alive()} {sorted(waiting)}", wait_for(
-        lambda: not set(alive()) - (waiting if silent.poll() is None else set()), 10))
+        lambda: not set(alive()) - (
+            waiting if None in (silent.poll(), c.runner.poll()) else set()), 10))
 
     a, b = Qube("a", private=first), Qube("b", private=second)
     check("both start again, one after its runner was killed",
@@ -531,8 +561,8 @@ exec REAL "$@"
     check(f"Fedora runs but never answers, for {time.monotonic() - called:.0f} s: "
           f"{silent.returncode} {output} {error}",
           silent.returncode == 125 and b"does not answer" in error)
-    c.runner.send_signal(signal.SIGTERM)
-    c.ends("SIGTERM without an answer", 0, "stopping")
+    c.ends("no answer", 1, "c does not take commands: its program for them did not start within "
+           "60 seconds. The qube is being stopped. Start it again.\n")
     check("  and the processes that were left out are gone too", wait_for(
         lambda: not waiting & set(alive()), 10))
     check(f"nothing of any qube is left: {alive()} {os.listdir(lockdown.QREXEC)}",
@@ -748,14 +778,15 @@ class Screen:
     def type(self, data):
         os.write(self.ours, data)
 
+    def read(self):
+        while select.select([self.ours], [], [], 0)[0]:
+            data = os.read(self.ours, 65536)
+            self.seen, self.all = self.seen + data, self.all + data
+        return self.seen
+
     def shows(self, what, text, seconds=20):
         """Waits until the terminal received this. Forgets everything up to it."""
-        def found():
-            while select.select([self.ours], [], [], 0)[0]:
-                data = os.read(self.ours, 65536)
-                self.seen, self.all = self.seen + data, self.all + data
-            return text in self.seen
-        ok = wait_for(found, seconds)
+        ok = wait_for(lambda: text in self.read(), seconds)
         check(f"{what}: {text!r}" + ("" if ok else f" is not in {self.seen!r}"), ok)
         self.seen = self.seen.partition(text)[2]
 
@@ -1256,12 +1287,15 @@ def xorg():
 
 DISKS.mkdir()
 temporary = set(os.listdir("/var/tmp"))
-{"disks": tiny, "fedora": fedora, "full": full, "qrexec": qrexec,
- "guid": lambda: with_guid.run(sys.modules[__name__]),
- "network": lambda: with_network.run(sys.modules[__name__]),
- "anyqube": lambda: with_anyqube.run(sys.modules[__name__]),
- "terminal": terminal, "windows": windows, "xorg": xorg,
- "xterm": lambda: with_xterm.run(sys.modules[__name__])}[sys.argv[1]]()
+tests = {
+    "disks": tiny, "fedora": fedora, "full": full, "qrexec": qrexec,
+    "hangs": lambda: with_startup.run(sys.modules[__name__]),
+    "guid": lambda: with_guid.run(sys.modules[__name__]),
+    "network": lambda: with_network.run(sys.modules[__name__]),
+    "anyqube": lambda: with_anyqube.run(sys.modules[__name__]),
+    "terminal": terminal, "windows": windows, "xorg": xorg,
+    "xterm": lambda: with_xterm.run(sys.modules[__name__])}
+reports.run(tests[sys.argv[1]], check)
 left = processes(), set(os.listdir("/var/tmp")) - temporary
 check(f"nothing is left: {left}", not any(left))
 print("PASS")

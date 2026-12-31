@@ -153,7 +153,7 @@ static int serve(void)
     char *daemon[] = {"/bin/qubesdb-daemon", "0", NULL}, *none[] = {NULL}, *name, *stop;
     qdb_handle_t db;
     unsigned int len;
-    int status;
+    int status, ready = 0;
     pid_t pid;
     /* The daemon goes to the background once it has all settings. /name is read only
      * once: it must be there before the VM runs. */
@@ -167,6 +167,10 @@ static int serve(void)
     if (!access(window[0], X_OK) && posix_spawn(&pid, window[0], NULL, NULL, window, none))
         printf("cannot start %s\n", window[0]);
     while (!(stop = qdb_read(db, "/stop", NULL))) {
+        if (!ready && qdb_read(db, "/ready", NULL)) {
+            printf("\nANYQUBE-INIT READY\n"); /* what template/files/etc/anyqube-private.sh says */
+            ready = 1;
+        }
         if (qdb_read(db, "/disk", NULL)) {
             use_disk(db);
             return 0;

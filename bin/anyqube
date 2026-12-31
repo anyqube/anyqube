@@ -17,7 +17,7 @@ TOP = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOP / "runner"))
 try:
     import disks  # noqa: E402
-    from run import Refused, check_name, unique  # noqa: E402
+    from run import Refused, already_running, check_name, unique  # noqa: E402
 except ImportError as problem:  # such as a link into a folder that this user may not enter
     sys.exit(f"anyqube: cannot use the programs in {TOP / 'runner'}, which must be a real folder "
              f"that you can read: {problem}")
@@ -205,7 +205,7 @@ def start(options):
     folder = existing(options.name)
     now = state(folder)
     if now == "running":
-        raise Refused(f"{options.name} is already running")
+        raise Refused(already_running(options.name))
     if now != "stopped":
         raise Refused(f"{options.name} cannot start. It is {now}")
     as_root(options.name, full_settings(folder), "run.py", str(SHOWN / "settings" / options.name))
