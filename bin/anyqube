@@ -15,8 +15,12 @@ import sys
 
 TOP = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOP / "runner"))
-import disks  # noqa: E402
-from run import Refused, check_name, unique  # noqa: E402
+try:
+    import disks  # noqa: E402
+    from run import Refused, check_name, unique  # noqa: E402
+except ImportError as problem:  # such as a link into a folder that this user may not enter
+    sys.exit(f"anyqube: cannot use the programs in {TOP / 'runner'}, which must be a real folder "
+             f"that you can read: {problem}")
 
 QUBES = pathlib.Path.home() / ".local/share/anyqube"
 SETTINGS, PRIVATE = "settings.json", "private.img"
@@ -148,7 +152,7 @@ def delete(options):
 
 def check_programs():
     """The daemons of a qube have users of their own, and must be able to read their programs."""
-    for path in TOP / "build", PROGRAMS, TOP / "runner":
+    for path in TOP / "build", PROGRAMS, TEMPLATE, TOP / "runner":
         if path.is_symlink():  # it could lead to a place that these users cannot enter
             raise Refused(f"{path} is a link, but a qube needs a real folder there")
     if not all(path.exists() for path in (TEMPLATE / "done", PROGRAMS / "initrd")):

@@ -317,14 +317,18 @@ class AnyQube(unittest.TestCase):
         self.call("create", "work", "--disk", "256M")
         private = self.home / "private"
         private.mkdir()
-        for path in top / "build/programs", top / "build":
+        for path in (top / name for name in ("build/programs", "build/template", "build", "runner")):
             for mode in 0o755, 0:
                 path.rename(private / "real")
                 path.symlink_to(private / "real")
                 private.chmod(mode)
                 with self.subTest(path, mode=mode):
                     said = self.call("start", "work", works=False, top=top)
-                    self.assertIn(f"{path} is a link", said)
+                    if path.name == "runner" and not mode:  # then no command works
+                        self.assertIn(f"{path}, which must be a real folder", said)
+                        self.assertIn(f"{path}, which", self.call("list", works=False, top=top))
+                    else:
+                        self.assertIn(f"{path} is a link", said)
                 private.chmod(0o755)
                 path.unlink()
                 (private / "real").rename(path)
