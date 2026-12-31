@@ -11,6 +11,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
+# Only one test in a checkout: a second one would delete files that the first still uses.
+# The lock is on the directory, so it leaves no file. It ends with the last process that has it.
+# sudo does not pass it on, but tee has it too, and lives as long as the test can still write.
+exec {checkout}< .
+flock -n "$checkout" || { echo "refusing to start: a test already runs in this checkout" >&2; exit 1; }
+
 own_sockets() { stat -c '%i %F %Y %n' /var/run/qubes/qubesdb* 2>/dev/null || true; }
 
 mode=${1:-}
