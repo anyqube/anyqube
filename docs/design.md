@@ -326,6 +326,9 @@ Known limits:
 - **A gap when the `nft` is killed.** The rule is gone at once, and `passt` until the runner has
   ended it: 7 to 39 ms in 30 trials on Ubuntu 26.04 while other VMs ran. In that time a qube can
   reach the computer and the home network.
+- **That gap has no fixed limit.** Only the main loop of the runner watches the `nft`. If the runner
+  hangs or is stopped and the `nft` is killed too, `passt` runs on without the rule: in a test with
+  SIGSTOP still after 6 seconds. It ended when the runner continued. This needs two faults at once.
 - When the runner is killed there is no such gap: in 30 trials the rule was still there when
   `passt` had ended, 4 to 9 ms after the kill. If the watcher is killed at the same moment, there
   is one.
