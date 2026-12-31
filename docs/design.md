@@ -192,10 +192,13 @@ The runner writes these before the VM runs. The settings file cannot change them
 | `/qubes-vm-type` | `AppVM` |
 | `/qubes-vm-persistence` | `rw-only`. With `full`, Fedora would relabel itself and power off |
 | `/qubes-service/meminfo-writer` | `0`, because it needs Xen |
-| `/qubes-gui-enabled` | `False`, also with `"windows": true`: Fedora does not open windows on the host yet. Our `30_anyqube.conf` starts it only with `True` |
+| `/qubes-gui-enabled` | `True` with `"windows": true`, else `False`. Our `30_anyqube.conf` starts the window program of Fedora only with `True` |
+| `/default-user` | `user`, only with windows |
+| `/qubes-gui-domain-xid` | `0`, only with windows: the window program takes its host from this |
+| `/keyboard-layout` | Only with windows: layout, variant and options from `/etc/default/keyboard` of the host, with `+` between them |
 | `/qubes-random-seed` | New at each start |
 
-**Without all of them Fedora does not start.** `anyqube-settings.service` checks them, the zone
+**Without those that every qube has, Fedora does not start.** `anyqube-settings.service` checks them, the zone
 and `qubes-sysinit` before the private disk is mounted. It stops the VM and gives the reason,
 and also stops it if the check itself cannot run. It does not use `FailureAction` on `qubes-db`:
 that program also ends when the host's daemon has been gone for about 10 seconds, and Fedora
@@ -440,8 +443,7 @@ The runner starts one `qubes-guid` for each qube with `"windows": true`:
 - **If the windows have never worked, the runner stops the qube** as with Ctrl-C, and ends with an
   error that says why. That is when `qubes-guid` ends before it has connected to the window program
   of the qube, as with a screen that is not there, or has not connected within 300 seconds. Fedora
-  needed up to 110 seconds in CI until its first command. Before #112 its window program never
-  starts, so `"windows": true` is of no use with Fedora yet.
+  needed up to 110 seconds in CI until its first command.
 - **In both cases the runner says how to go on**: `"windows": false` starts the qube without windows,
   and `runner/command.py --terminal NAME` opens a terminal in it. A `label` may stay.
 - **If `qubes-guid` ends after that, the qube runs on**, because stopping it could lose work. The
@@ -455,6 +457,10 @@ The runner starts one `qubes-guid` for each qube with `"windows": true`:
 - **There is no copy and paste.** `runner/guid.conf` switches the keys off, and the files that
   `qubes-guid` uses for it would be in its private directory. What is not drawn yet is grey.
 - **`zenity` is hidden from it**, so wrong values from the qube are ignored and no dialog appears.
+- **The keyboard layout is that of `/etc/default/keyboard`**, read when the qube starts. If the file
+  has none that can be used, the runner says so. If Fedora does not know the layout or its variant,
+  `anyqube-settings.sh` says so. The qube then starts with the American one.
+- **Fedora sends no icons.** The host would refuse each call. A file of ours switches the sender off.
 - **Its messages go to the console file**, because the qube can cause any number of them.
 
 **Decision of the owner, 31 December 2026:** for test qubes it is acceptable that a hijacked
@@ -469,6 +475,9 @@ Known limits:
   inside, the runner says that the windows are gone although the qube is only stopping.
 - 500 very large windows could use up the memory of the computer: Xwayland probably keeps a copy of
   each. This is not tested.
+- A program that is opened while `qubes-guid` is not there gets a tiny window. Resizing repairs it.
+- A command in the first seconds of a qube can run before the session of Fedora is ready. A program
+  with windows then says `Can't open display`.
 - When a qube stops in the middle of a message, `qubes-guid` waits and its windows freeze.
 
 ## Test levels

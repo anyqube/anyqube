@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).parents[2]
 sys.path.insert(0, str(ROOT / "runner"))
@@ -49,6 +50,32 @@ class Settings(unittest.TestCase):
             "/name": "a", "/qubes-timezone": "Area/City", "/qubes-vm-type": "AppVM",
             "/qubes-vm-persistence": "rw-only", "/qubes-service/meminfo-writer": "0",
             "/qubes-gui-enabled": "False"})
+        windows = run.qube_settings("a", "Area/City", "de+nodeadkeys")
+        windows.pop("/qubes-random-seed")
+        self.assertEqual(windows, {
+            **one, "/qubes-gui-enabled": "True", "/default-user": "user",
+            "/qubes-gui-domain-xid": "0", "/keyboard-layout": "de+nodeadkeys"})
+
+    def test_keyboard_of_the_host(self):
+        file = self.folder / "keyboard"
+        for text, layout in (
+                ('# a comment\nXKBMODEL="pc105"\nXKBLAYOUT="de"\nXKBVARIANT=""\n', "de"),
+                ("XKBLAYOUT=us\nXKBVARIANT=intl\nXKBOPTIONS=\n", "us+intl"),
+                ("XKBLAYOUT='us,de'\nXKBVARIANT=',nodeadkeys'\n", "us,de+,nodeadkeys"),
+                ("XKBLAYOUT=us\nXKBOPTIONS=grp:alt_shift_toggle,ctrl:nocaps\n",
+                 "us++grp:alt_shift_toggle,ctrl:nocaps")):
+            file.write_text(text, encoding="utf-8")
+            with self.subTest(text), mock.patch("qemu.say") as say:
+                self.assertEqual(run.host_keyboard(file), layout)
+                say.assert_not_called()
+        for bad in (b"", b"XKBLAYOUT=\n", b'XKBLAYOUT="de', b"XKBLAYOUT=-display\n", b"\xff",
+                    b"XKBLAYOUT=de\nXKBVARIANT=-option\n", b"XKBLAYOUT='de us'\n",
+                    b"XKBLAYOUT='de\nus'\n", b"XKBLAYOUT=de+x\n", b"XKBLAYOUT='*'\n",
+                    b"XKBLAYOUT=" + b"d" * 201, None):
+            file.unlink() if bad is None else file.write_bytes(bad)
+            with self.subTest(bad), mock.patch("qemu.say") as say:
+                self.assertEqual(run.host_keyboard(file), "us")
+                self.assertRegex(say.call_args[0][0], "cannot use the keyboard .* American one$")
 
     def test_xen_wait(self):
         script, copy = self.folder / "script", self.folder / "copy"
@@ -67,19 +94,25 @@ class Settings(unittest.TestCase):
 
     def test_missing_setting_stops_fedora(self):
         good = run.qube_settings("a", "Area/City")
-        commands, zones, console = (self.folder / name for name in ("bin", "zones", "console"))
+        commands, zones, console, symbols = (
+            self.folder / name for name in ("bin", "zones", "console", "symbols"))
+        symbols.mkdir()
+        for name in "us", "de":
+            (symbols / name).write_text(f'xkb_symbols "{name}-x" {{\n', encoding="utf-8")
         (zones / "Area").mkdir(parents=True)
         (zones / "Area/City").touch()
         commands.mkdir()
         for name, text in (("systemctl", "exit 0"), ("dmesg", "exit 0"),
-                           ("qubesdb-read", f'cat "{self.folder}/db$1"')):
+                           ("qubesdb-read", f'cat "{self.folder}/db$1"'),
+                           ("qubesdb-write", f'echo "$2" > "{self.folder}/db$1"')):
             (commands / name).write_text(f"#!/bin/sh\n{text}\n", encoding="utf-8")
             (commands / name).chmod(0o755)
         script = (ROOT / "template/files/etc/anyqube-settings.sh").read_text(encoding="utf-8")
         # By their full paths: this computer may have real ones, and bash can change PATH.
         for real, ours in (("/dev/console", console), ("/usr/share/zoneinfo", zones),
+                           ("/usr/share/X11/xkb/symbols", symbols),
                            *((name, commands / name) for name in (
-                               "systemctl", "dmesg", "qubesdb-read"))):
+                               "systemctl", "dmesg", "qubesdb-read", "qubesdb-write"))):
             self.assertIn(real, script)
             script = script.replace(real, str(ours))
 
@@ -104,3 +137,17 @@ class Settings(unittest.TestCase):
         code, said = start({**good, "/qubes-timezone": "Mars/Base"})
         self.assertEqual(code, 1)
         self.assertIn("FAIL Fedora does not know the time zone of the host.", said)
+
+        def keyboard(layout):
+            """What Fedora says, and the layout that it then uses."""
+            code, said = start({**good, "/keyboard-layout": layout})
+            self.assertEqual(code, 0)  # never a reason to stop
+            return said, (self.folder / "db/keyboard-layout").read_text(encoding="utf-8").strip()
+        for layout in "de", "de+de-x", "us,de+,de-x", "us++ctrl:nocaps", "us,de+us-x":
+            with self.subTest(layout):
+                self.assertEqual(keyboard(layout), ("", layout))
+        for layout in "xx", "de+us-x", "us,xx", "us,de+,us-x", "de+de", "xx++ctrl:nocaps":
+            with self.subTest(layout):
+                self.assertEqual(keyboard(layout), (
+                    f"\nANYQUBE-INIT NOTE Fedora does not know the keyboard layout {layout}. "
+                    "It uses the American one.\n", "us"))

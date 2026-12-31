@@ -62,9 +62,6 @@ space it uses. `create --memory 4G --disk 20G --no-network work` changes that. T
 
 Still to do for version 0.1, a Fedora qube with network and windows:
 
-- [ ] Show the windows of Fedora programs on the Ubuntu desktop
-  ([#111](https://github.com/anyqube/anyqube/issues/111),
-  [#112](https://github.com/anyqube/anyqube/issues/112))
 - [ ] Test a real Fedora program in its window
   ([#113](https://github.com/anyqube/anyqube/issues/113))
 - [ ] Start and use a qube with `./bin/anyqube`
@@ -72,9 +69,8 @@ Still to do for version 0.1, a Fedora qube with network and windows:
 - [ ] A guide from a fresh Ubuntu to a Fedora window
   ([#118](https://github.com/anyqube/anyqube/issues/118))
 
-**Fedora has no windows before [#112](https://github.com/anyqube/anyqube/issues/112), so leave
-`"windows"` off in the settings of a qube until then.** Otherwise the qube does not start,
-or it is stopped after 300 seconds.
+Windows of simple Fedora programs such as `xterm` already open on the Ubuntu desktop, but only in a
+qube that you start [by hand](DEVELOPMENT.md#open-a-window-of-fedora).
 
 [All open issues of 0.1](https://github.com/anyqube/anyqube/issues?q=is%3Aopen+milestone%3A%220.1+Fedora+with+network+and+windows%22)
 

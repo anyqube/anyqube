@@ -7,7 +7,7 @@ PROGRAMS := $(B)/programs
 # A directory that keeps the downloaded packages for the next run. Without it, none is kept.
 PACKAGES ?=
 # The parts of test-runner-fedora. CI spreads them over its jobs.
-FEDORA_TESTS ?= terminal network qrexec xorg windows fedora
+FEDORA_TESTS ?= terminal network qrexec xorg windows fedora xterm
 
 .PHONY: all test test-vm test-memory test-qubesdb test-qrexec test-template test-runner-fedora test-passt test-windows test-runner-windows runner-parts clean
 VCHAN_SRC := $(addprefix vchan-vsock/,init.c io.c ring.c socket.c)
@@ -55,6 +55,7 @@ test-template: $(B)/template_init $(B)/libvchan.so $(B)/libxengnttab.so
 test-runner-fedora:
 	python3 tests/runner/make.py # runs "make" in a terminal
 	tests/qubesdb/build.sh # like test-qubesdb. The qubes must still start with what "make" built
+	$(if $(filter xterm,$(FEDORA_TESTS)),tests/windows/build.sh)
 	for test in $(FEDORA_TESTS); do tests/runner/run.sh $$test || exit 1; done
 	template/fetch.sh # checks that the template is unmodified
 
