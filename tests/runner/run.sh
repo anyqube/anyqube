@@ -6,6 +6,8 @@
 # The runner then also starts qrexec-daemon, so these refuse to run on a Qubes computer.
 # "make test-vm" calls this after tests/vsock/run.sh, which leaves the kernel and drivers.
 # The daemons get private /run and /var/log. See tests/qubesdb/guard.sh.
+# Tests in two checkouts can run at the same time: a private network hides their sockets from
+# each other. guard.sh must look before that, or it would not see those of this computer.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -44,7 +46,7 @@ mkdir -p build/var-tmp
 chmod 1777 build/var-tmp # like the real one: the root of the test is not its owner
 # /mnt: root in the inner namespace may not look into a private home directory.
 # shellcheck disable=SC2016
-"${as_root[@]}" timeout 300 unshare --mount bash -euc '
+"${as_root[@]}" timeout 300 unshare --mount --net bash -euc '
     mount --bind "$1" /mnt
     cd /mnt
     # The kernel accepts only one write. The printf of Ubuntu 26.04 makes one for each line.
