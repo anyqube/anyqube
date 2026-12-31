@@ -28,7 +28,7 @@ jobs:
           - part: commands
             run: make test-runner-fedora FEDORA_TESTS="terminal network qrexec xorg hangs"
           - part: settings
-            run: make test-runner-fedora FEDORA_TESTS="windows fedora"
+            run: make test-runner-fedora FEDORA_TESTS="windows fedora anyqube"
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     env:
@@ -79,7 +79,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: runner-logs-${{ matrix.part }}
-          path: build/runner-logs/*.log
+          path: build/runner-logs/
 
   template:
     needs: part

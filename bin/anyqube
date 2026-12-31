@@ -1,23 +1,31 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Creates, lists and deletes qubes. They are in ~/.local/share/anyqube, not in this checkout."""
+"""Creates, starts, uses and deletes qubes. They are in ~/.local/share/anyqube, not in this
+checkout. start, run and terminal ask for your password, because they need sudo."""
 import argparse
 import fcntl
 import json
 import os
 import pathlib
 import re
+import shlex
 import shutil
 import subprocess
 import sys
 
 TOP = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOP / "runner"))
-import disks  # noqa: E402
-from run import Refused, check_name  # noqa: E402
+try:
+    import disks  # noqa: E402
+    from run import Refused, already_running, check_name, unique  # noqa: E402
+except ImportError as problem:  # such as a link into a folder that this user may not enter
+    sys.exit(f"anyqube: cannot use the programs in {TOP / 'runner'}, which must be a real folder "
+             f"that you can read: {problem}")
 
 QUBES = pathlib.Path.home() / ".local/share/anyqube"
 SETTINGS, PRIVATE = "settings.json", "private.img"
+PROGRAMS, TEMPLATE = TOP / "build/programs", TOP / "build/template"
+SHOWN = pathlib.Path("/run/anyqube-files")  # where runner/enter.sh shows the checkout to root
 
 
 def size(smallest):
@@ -107,13 +115,18 @@ def same_disk(folder, lock):
     return lock is not None and os.path.samestat(now, os.fstat(lock.fileno()))
 
 
-def delete(options):
-    folder = QUBES / check_name(options.name)
-    if folder.is_symlink():
-        raise Refused(f"{folder} is a link; nothing was deleted")
+def existing(name):
+    folder = QUBES / check_name(name)
     if not folder.is_dir():
-        raise Refused(f"there is no qube {options.name}. Check the name with ./bin/anyqube list, "
-                      f"or create it first: ./bin/anyqube create {options.name}")
+        raise Refused(f"there is no qube {name}. Check the name with ./bin/anyqube list, "
+                      f"or create it first: ./bin/anyqube create {name}")
+    return folder
+
+
+def delete(options):
+    if (QUBES / check_name(options.name)).is_symlink():
+        raise Refused(f"{QUBES / options.name} is a link; nothing was deleted")
+    folder = existing(options.name)
     lock = lock_disk(folder)
     try:
         answer = input(f"Delete the qube {options.name} and everything in {folder}?\n"
@@ -137,17 +150,108 @@ def delete(options):
     return 0
 
 
+def check_programs():
+    """The daemons of a qube have users of their own, and must be able to read their programs."""
+    for path in TOP / "build", PROGRAMS, TEMPLATE, TOP / "runner":
+        if path.is_symlink():  # it could lead to a place that these users cannot enter
+            raise Refused(f"{path} is a link, but a qube needs a real folder there")
+    if not all(path.exists() for path in (TEMPLATE / "done", PROGRAMS / "initrd")):
+        raise Refused(f"the programs for a qube are not built yet. Run make in {TOP}")
+    folders = PROGRAMS, TOP / "runner"
+    # Python makes __pycache__ again and again, and does without it.
+    paths = [path for folder in folders for path in (folder, *folder.rglob("*"))
+             if "__pycache__" not in path.parts]
+    for path, wanted in (*((path, 1) for path in (TOP, TOP / "build")),
+                         *((path, 4) for path in paths)):
+        mode = path.stat().st_mode
+        wanted |= mode >> 6 & 1  # what its owner can run or enter
+        if mode & wanted != wanted:
+            raise Refused(
+                f"other users of this computer may not read or enter {path}, but the programs of "
+                f"a qube run as such users. Allow it, then try again: "
+                f"chmod o+x {shlex.join(map(str, (TOP, TOP / 'build')))} && "
+                f"chmod -R o+rX {shlex.join(map(str, folders))}")
+
+
+def full_settings(folder):
+    """What the user chose, and our default for the rest."""
+    path = folder / SETTINGS
+    try:
+        chosen = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique)
+    except (ValueError, RecursionError) as error:
+        raise Refused(f"{path}: {error}") from None
+    if (not isinstance(chosen, dict) or not chosen.keys() <= {"version", "memory", "network"}
+            or not all(isinstance(value, int) for value in chosen.values())):  # also true, false
+        raise Refused(f"{path} may hold only version and memory, as whole numbers, and network, "
+                      "as true or false")
+    template = SHOWN / "checkout/build/template"
+    paths = {"kernel": template / "vmlinuz", "template": template / "root.img",
+             "modules": template / "modules.img", "private": folder / PRIVATE,
+             "initrd": SHOWN / "checkout/build/programs/initrd"}
+    return json.dumps({"memory": 2048, "network": True, **chosen,
+                       **{key: str(value) for key, value in paths.items()}})
+
+
+def as_root(name, settings, *program):
+    """sudo takes the place of this process, so it gets Ctrl-C and the end of the terminal."""
+    check_programs()
+    os.chdir("/")  # the folder of the user may be on a disk that they want to remove
+    # slave: a disk that Ubuntu unmounts later must not stay in use here.
+    os.execvp("sudo", ["sudo", "--", "unshare", "--mount", "--propagation", "slave", "bash",
+                       str(TOP / "runner/enter.sh"), str(TOP), name, settings, *program])
+
+
+def start(options):
+    folder = existing(options.name)
+    now = state(folder)
+    if now == "running":
+        raise Refused(already_running(options.name))
+    if now != "stopped":
+        raise Refused(f"{options.name} cannot start. It is {now}")
+    as_root(options.name, full_settings(folder), "run.py", str(SHOWN / "settings" / options.name))
+
+
+def use(options):
+    """run and terminal."""
+    if state(existing(options.name)) != "running":
+        raise Refused(f"{options.name} is not running. Start it in another terminal: "
+                      f"./bin/anyqube start {options.name}")
+    if options.function is terminal:
+        words = ["--terminal", options.name]
+    else:  # command.py takes one text, for the shell in the qube
+        words = ["--", options.name, shlex.join(options.words)]
+    as_root(options.name, "", "command.py", *words)
+
+
+def run(options):
+    if not options.words:
+        raise Refused("run needs a command")
+    use(options)
+
+
+def terminal(options):
+    use(options)
+
+
 def main():
     parser = argparse.ArgumentParser(prog="./bin/anyqube", description=__doc__)
     commands = parser.add_subparsers(required=True, metavar="COMMAND")
     for name, function, text in (
             ("create", create, "make a new qube with an empty private disk"),
             ("list", show, "show all qubes and whether they run"),
+            ("start", start, "run a qube in this terminal until it shuts down; Ctrl-C stops it"),
+            ("run", run, "run a command in a running qube; the exit code is that of the command, "
+             "125 if it could not start, or that of sudo if sudo refuses"),
+            ("terminal", terminal, "open a terminal in a running qube"),
             ("delete", delete, "delete a qube and its files, after a question")):
         command = commands.add_parser(name, help=text, description=text)
         command.set_defaults(function=function)
         if function is not show:
             command.add_argument("name", metavar="NAME", help="name of the qube")
+        if function is run:
+            command.add_argument("words", metavar="COMMAND", nargs=argparse.REMAINDER,
+                                 help="the command and its arguments, passed on unchanged. "
+                                 "For a pipe or a variable use: sh -c 'TEXT'")
         if function is create:
             command.add_argument("--memory", metavar="SIZE", type=size(512),
                                  help="such as 512M or 4G; 2G if not given")
@@ -162,7 +266,8 @@ def main():
             raise Refused("run this without sudo: the qubes belong to you, not to root")
         return options.function(options)
     except (ValueError, OSError, subprocess.SubprocessError) as error:
-        return f"anyqube: {error}"
+        print(f"anyqube: {error}", file=sys.stderr)
+        return 125 if options.function in (run, terminal) else 1
     except KeyboardInterrupt:
         return 130
 
