@@ -280,10 +280,10 @@ class AnyQube(unittest.TestCase):
         with self.running("work"):
             self.assertIn("already running", self.call("start", "work", works=False, top=top))
         settings = self.qubes / "work/settings.json"
-        deep = '{"memory": ' + "[" * 100000 + "]" * 100000 + "}"
+        deep = '{"memory": ' + "[" * 1000000 + "]" * 1000000 + "}"  # too deep for Python
         for text, reason in (('{"version": 1, "kernel": "/etc/passwd"}', "may hold only"),
                              ("[]", "may hold only"), ('{"memory": [2048]}', "may hold only"),
-                             ("{", "Expecting"), (deep, "recursion"),
+                             ("{", "Expecting"), (deep, "while decoding a JSON"),
                              ('{"version": 1, "version": 1}', "same key twice")):
             settings.write_text(text, encoding="utf-8")
             with self.subTest(text[:50]):
