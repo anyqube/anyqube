@@ -2,6 +2,7 @@
 import json
 import os
 import pathlib
+import signal
 import subprocess
 import sys
 import tempfile
@@ -22,6 +23,26 @@ os.write(control, b'{"return": {}}\\n')
 os.write(1, sys.argv[2].encode("latin-1"))
 os.write(control, sys.argv[3].encode())
 time.sleep(float(sys.argv[4]))
+"""
+# Its disk is full. It pauses again until the runner has let it continue three times.
+FULL = """
+import json, os, sys, time
+control, log, state, shutdown = int(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
+def send(message):
+    os.write(control, json.dumps(message).encode() + b"\\n")
+tries = -1
+for line in os.fdopen(os.dup(control)):
+    command = json.loads(line)["execute"]
+    with open(log, "a") as file:
+        print(command, file=file)
+    tries += command == "cont"
+    send({"return": {"status": state} if command == "query-status" else {}})
+    if command == "cont" and tries < 3:
+        send({"event": "STOP"})
+    elif command == "cont":
+        time.sleep(2)  # so long that the runner notices that it runs
+        send(json.loads(shutdown))
+        break
 """
 SHUTDOWN = json.dumps({"event": "SHUTDOWN", "data": {"reason": "guest-shutdown"}}) + "\n"
 
@@ -77,14 +98,14 @@ class Disks(unittest.TestCase):
             third.write_bytes(good)
             self.open(private=str(third))
 
-    def run_fake(self, console, control, seconds=0.0, signals=()):
+    def run_fake(self, console, control, seconds=0.0, signals=(), program=FAKE):
         """What the runner says and returns for a QEMU that writes this."""
         started = []
 
         def spawn(arguments, fds, **options):
             self.arguments = arguments
             started.append(subprocess.Popen(
-                [sys.executable, "-c", FAKE, str(fds[0]), console, control, str(seconds)],
+                [sys.executable, "-c", program, str(fds[0]), console, control, str(seconds)],
                 pass_fds=fds, **options))
             return started[0]
         said, files = [], self.open()
@@ -127,3 +148,26 @@ class Disks(unittest.TestCase):
         with mock.patch.object(qemu, "STOP_SECONDS", 1):
             self.assertIn("did not stop", self.run_fake("", "", 60, [5, 5.5])[1])
         self.assertIn("second signal", self.run_fake("", "", 60, [5, 7])[1])
+
+    def run_full(self, state, retry=0.1, **options):
+        log = self.folder / "commands"
+        log.unlink(missing_ok=True)
+        with mock.patch.multiple(qemu, STOP_SECONDS=3, RETRY_SECONDS=retry):
+            said, result = self.run_fake(str(log), state, SHUTDOWN, program=FULL, **options)
+        return said, result, log.read_text(encoding="utf-8").split().count("cont")
+
+    def test_full_disk(self):
+        self.addCleanup(signal.alarm, 0)
+        signal.alarm(60)  # without a retry the VM would stay paused for ever
+        paused = "the disk of this computer is full. The qube is paused until there is space"
+        warning = "the qube cannot stop cleanly before there is space"
+        self.assertEqual(self.run_full("io-error"), (
+            [paused, "there is space again. The qube continues"], 0, 4))
+        self.assertEqual(" ".join(self.arguments).count("werror=enospc"), 5)
+        said, result, tries = self.run_full("io-error", 60, signals=[1])
+        self.assertEqual((sorted(said)[1:], tries), ([paused, warning], 1))
+        self.assertIn("did not stop within 3 seconds and was killed", result)
+        # Another reason for a pause: the runner must not let the VM go on.
+        said, result, tries = self.run_full("internal-error", signals=[1])
+        self.assertEqual((len(said), tries), (1, 1))
+        self.assertIn("was killed", result)

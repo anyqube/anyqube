@@ -45,6 +45,7 @@ test-runner-fedora: $(B)/template_init $(B)/libvchan.so
 	HOST_ONLY=1 tests/qrexec/build.sh
 	tests/runner/run.sh terminal
 	tests/runner/run.sh qrexec
+	tests/runner/run.sh full
 	tests/runner/run.sh fedora
 	template/fetch.sh # checks that the template is unmodified
 
