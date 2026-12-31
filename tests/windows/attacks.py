@@ -228,10 +228,14 @@ def writing(screen):
     half = open(os.memfd_create("anyqube-windows", os.MFD_ALLOW_SEALING), "r+b")
     half.truncate(66 << 20)
     fcntl.fcntl(half, fcntl.F_ADD_SEALS, fcntl.F_SEAL_GROW)
+    growing = open(os.memfd_create("anyqube-windows", os.MFD_ALLOW_SEALING), "r+b")
+    growing.truncate(66 << 20)
+    fcntl.fcntl(growing, fcntl.F_ADD_SEALS, fcntl.F_SEAL_SHRINK)
     for what, message, options in (
             ("open for writing", "not open for reading only", {"mode": os.O_RDWR}),
             ("without seals", "size of the window memory can change", {"file": unsealed}),
             ("that can shrink", "size of the window memory can change", {"file": half}),
+            ("that can grow", "size of the window memory can change", {"file": growing}),
             ("of 4094 MiB", "wrong size", {"memory": 4094})):
         qube = screen.qube(**options)
         assert qube.guid.wait(15) == 1 and message in qube.guid_said(), qube.guid_said()
