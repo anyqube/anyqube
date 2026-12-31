@@ -707,7 +707,8 @@ class Screen:
 
     def drawn(self):
         """Lets another tmux draw everything that arrived here, and returns its 24 lines."""
-        self.read()
+        while select.select([self.ours], [], [], 0.5)[0]:  # tmux may still be drawing
+            self.read()
         (RUN / "drawn").unlink(missing_ok=True)
         (RUN / "arrived").write_bytes(self.all)
         tmux = ["tmux", "-f", "/dev/null", "-S", RUN / "judge"]
