@@ -4,7 +4,9 @@ These apply to people and to coding agents.
 
 ## Goal
 
-The goal and the milestones are in [README.md](README.md). Only the maintainer changes them.
+The goal and the milestones are in [README.md](README.md). Only the maintainer changes them,
+and also the parts "What 'as before' means", "Fixed decisions" and "Not now" in
+[docs/design.md](docs/design.md).
 
 ## How to judge an idea
 
