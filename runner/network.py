@@ -82,7 +82,8 @@ class Connection:
             self.watcher = spawn([sys.executable, "-I", WATCHER, str(fds[0])],
                                  fds, stdin=subprocess.PIPE, outlives=True)
         self.ended = self.since = None
-        self.watched = [os.pidfd_open(process.pid) for process in (self.owner, self.passt, self.watcher)]
+        self.watched = [os.pidfd_open(process.pid)
+                        for process in (self.owner, self.passt, self.watcher)]
 
     def wait_for_rule(self, nft, table, user):
         """nft goes on after an error, so look at the rule itself."""

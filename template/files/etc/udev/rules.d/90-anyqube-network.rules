@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The rule of Qubes OS wants a Xen card. Ours starts the same service. Without a card nothing starts.
+SUBSYSTEM=="net", ACTION=="add", DRIVERS=="virtio_net", TAG+="systemd", ENV{SYSTEMD_WANTS}+="qubes-network-uplink@$name.service"
