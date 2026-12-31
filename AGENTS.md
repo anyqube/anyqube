@@ -2,6 +2,20 @@
 
 These apply to people and to coding agents.
 
+## Goal
+
+The goal and the milestones are in [README.md](README.md). Only the maintainer changes them,
+and also the parts "What 'as before' means", "Fixed decisions" and "Not now" in
+[docs/design.md](docs/design.md).
+
+## How to judge an idea
+
+1. Does it bring the next milestone closer?
+2. Does the qube still behave the same?
+3. Can the private disk be harmed? Then no.
+4. Can it be tested without real qube data?
+5. Is there a smaller version that already helps?
+
 ## Commands
 
 - `make test` must pass before every commit.

@@ -1,5 +1,39 @@
 # Design
 
+What we know is in [architecture.md](architecture.md).
+
+## What "as before" means
+
+The qube behaves the same. We replace what is around it, not how it works inside.
+
+A Fedora qube in normal use needs:
+
+- its own files, settings and programs in `/home`
+- its windows on the Ubuntu desktop, with keyboard and mouse
+- an ordinary internet connection
+- video playback, and sound in both directions
+- copy and paste between the qube and the host
+- copying files to and from the qube
+- USB devices handed to the qube
+
+A dedicated NVIDIA GPU, or another PCI device, is optional.
+
+## Fixed decisions
+
+- **No Xen on the host.** Ubuntu with KVM comes first.
+- **The private disk is kept** and never harmed. We always run a copy.
+- **The template may be replaced,** as long as a script can rebuild it at any time.
+- **Open source,** built in small pull requests that the maintainer reviews. Agents may
+  write the code, but only he starts work and merges it.
+
+Only the maintainer uses a real qube, on their own computer and never in CI.
+
+## Not now
+
+- macOS and Windows. Both are wanted later, so say so when a choice rules them out.
+- Running system qubes such as `sys-net`, `sys-usb` or `dom0`.
+- Windows qubes.
+
 ## What is kept and what is replaced
 
 | Part | Treatment |

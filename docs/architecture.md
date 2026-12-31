@@ -2,7 +2,7 @@
 # Architecture
 
 How the parts fit together, and what we know about Qubes OS and about running a qube
-without it. The aim is in [goal.md](goal.md), decisions are in [design.md](design.md).
+without it. The aim is in [README.md](../README.md), decisions are in [design.md](design.md).
 Every fact is marked:
 
 - **tested**: we ran it
