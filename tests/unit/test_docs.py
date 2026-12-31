@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""The links in README.md and DEVELOPMENT.md lead to files and headings that exist."""
+"""The links in our guides and in docs/ lead to files and headings that exist."""
 import pathlib
 import re
 import unittest
@@ -24,13 +24,15 @@ def links(name):
 
 class Links(unittest.TestCase):
     def test_lead_somewhere(self):
-        for name in "README.md", "DEVELOPMENT.md":
+        docs = sorted(f"docs/{path.name}" for path in (ROOT / "docs").glob("*.md"))
+        self.assertIn("docs/design.md", docs)
+        for name in "README.md", "DEVELOPMENT.md", "AGENTS.md", *docs:
             for link in links(name):
                 if link.startswith("https://"):
                     continue  # a test without network cannot check it
                 with self.subTest(file=name, link=link):
                     path, _, anchor = link.partition("#")
-                    target = ROOT / (path or name)
+                    target = (ROOT / name).parent / path if path else ROOT / name
                     self.assertTrue(target.exists())
                     if anchor:
                         self.assertIn(anchor, anchors(target))
