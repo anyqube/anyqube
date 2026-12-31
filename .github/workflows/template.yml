@@ -28,7 +28,7 @@ jobs:
           - part: commands
             run: make test-runner-fedora FEDORA_TESTS="terminal network qrexec xorg"
           - part: settings
-            run: make test-runner-fedora FEDORA_TESTS="windows fedora xterm"
+            run: make test-runner-fedora FEDORA_TESTS="windows fedora anyqube xterm"
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     env:

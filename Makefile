@@ -7,7 +7,7 @@ PROGRAMS := $(B)/programs
 # A directory that keeps the downloaded packages for the next run. Without it, none is kept.
 PACKAGES ?=
 # The parts of test-runner-fedora. CI spreads them over its jobs.
-FEDORA_TESTS ?= terminal network qrexec xorg windows fedora xterm
+FEDORA_TESTS ?= terminal network qrexec xorg windows fedora anyqube xterm
 
 .PHONY: all test test-vm test-memory test-qubesdb test-qrexec test-template test-runner-fedora test-passt test-windows test-runner-windows runner-parts clean
 VCHAN_SRC := $(addprefix vchan-vsock/,init.c io.c ring.c socket.c)
@@ -22,7 +22,7 @@ test: $(B)/unit_hello $(B)/unix_client $(B)/unit_vchan $(B)/vchan_host $(B)/unit
 	$(B)/unit_memory
 	$(B)/unit_xengnttab
 	python3 -m unittest discover -s tests/unit -v
-	for f in tests/vsock/*.sh tests/disks/run.sh tests/memory/run.sh tests/qubesdb/*.sh tests/qrexec/*.sh tests/runner/*.sh tests/runner/network-files/etc/*.sh tests/passt/run.sh tests/windows/*.sh scripts/*.sh template/*.sh template/files/etc/*.sh tests/template/*.sh tests/template/files/etc/*.sh; do bash -n $$f || exit 1; done
+	for f in tests/vsock/*.sh tests/disks/run.sh tests/memory/run.sh tests/qubesdb/*.sh tests/qrexec/*.sh runner/*.sh tests/runner/*.sh tests/runner/network-files/etc/*.sh tests/passt/run.sh tests/windows/*.sh scripts/*.sh template/*.sh template/files/etc/*.sh tests/template/*.sh tests/template/files/etc/*.sh; do bash -n $$f || exit 1; done
 
 runner-parts: $(B)/init $(B)/vchan_host $(B)/libvchan.so
 	tests/vsock/run.sh # it leaves the kernel and the drivers

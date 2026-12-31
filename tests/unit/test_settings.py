@@ -69,7 +69,8 @@ class Settings(unittest.TestCase):
                 self.assertEqual(run.host_keyboard(file), layout)
                 say.assert_not_called()
         for bad in (b"", b"XKBLAYOUT=\n", b'XKBLAYOUT="de', b"XKBLAYOUT=-display\n", b"\xff",
-                    b"XKBLAYOUT=de\nXKBVARIANT=-option\n", b"XKBLAYOUT='de us'\n",
+                    b"XKBLAYOUT=de\nXKBVARIANT=-option\n",
+                    b"XKBLAYOUT=de\nXKBOPTIONS=-display\n", b"XKBLAYOUT='de us'\n",
                     b"XKBLAYOUT='de\nus'\n", b"XKBLAYOUT=de+x\n", b"XKBLAYOUT='*'\n",
                     b"XKBLAYOUT=" + b"d" * 201, None):
             file.unlink() if bad is None else file.write_bytes(bad)
@@ -146,8 +147,9 @@ class Settings(unittest.TestCase):
         for layout in "de", "de+de-x", "us,de+,de-x", "us++ctrl:nocaps", "us,de+us-x":
             with self.subTest(layout):
                 self.assertEqual(keyboard(layout), ("", layout))
-        for layout in "xx", "de+us-x", "us,xx", "us,de+,us-x", "de+de", "xx++ctrl:nocaps":
+        for layout in "xx", "de+us-x", "us,xx", "us,de+,us-x", "de+de", "xx++ctrl:nocaps", \
+                "xx++" + "x" * 196:
             with self.subTest(layout):
                 self.assertEqual(keyboard(layout), (
-                    f"\nANYQUBE-INIT NOTE Fedora does not know the keyboard layout {layout}. "
-                    "It uses the American one.\n", "us"))
+                    "\nANYQUBE-INIT NOTE The qube uses the American keyboard layout. "
+                    f"Fedora does not know this one: {layout}\n", "us"))

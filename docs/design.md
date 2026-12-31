@@ -151,9 +151,32 @@ never on the original: `e2label COPY.img anyqube-private`.
   kernel, the initrd and the template. So new defaults reach old qubes, and a moved checkout breaks
   nothing. `runner/run.py` itself has no such defaults: it cannot read this file as it is.
 
-The lock on the private disk shows whether a qube runs. `list` takes a shared lock for a moment, so a
-start in just that moment is refused. `delete` holds the lock of the runner from before its question
-until the files are gone, and `list` calls the qube running for that time.
+The lock on the private disk shows whether a qube runs. `list`, `start`, `run` and `terminal` take a
+shared lock for a moment, so a start in just that moment is refused. `delete` holds the lock of the
+runner from before its question until the files are gone, and `list` calls the qube running for that time.
+
+## How ./bin/anyqube uses sudo
+
+`start`, `run` and `terminal` check what they can as the user. Then `sudo` takes the place of the
+process, so Ctrl-C and the end of the terminal reach the runner through it.
+
+- **`runner/enter.sh` is the first program of ours that runs as root.** It gets the path of the checkout, the name
+  and the settings as arguments, and starts `run.py` or `command.py`. Both check what they get again.
+- **It has a mount namespace of its own**, where it shows the checkout read-only in `/run/anyqube-files`.
+  There the users of the daemons can read their programs, and the rights of the home folder stay as
+  they are. Root cannot leave a file in the checkout. The full settings file is there too, only for
+  root. All of it is gone when the program ends, and an empty folder stays.
+- **It starts in `/`**, because the folder of the user may be on a USB disk.
+- **When Ubuntu unmounts a disk, it is unmounted there too** (`--propagation slave`). Otherwise a USB
+  disk would stay in use until the qube stops.
+- **Other users must be able to read `runner/` and `build/programs`.** With a strict umask they
+  cannot. `./bin/anyqube` then shows the command that allows it, and does not run it.
+
+Known limits:
+
+- Root runs programs from a checkout that the user can change. So a program that can write there
+  can become root at the next start. The same holds for `sudo runner/run.py`.
+- While a qube starts, `run` can say only that it is not running, without the way on.
 
 ## vsock addresses
 

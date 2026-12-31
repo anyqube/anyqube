@@ -32,8 +32,9 @@ known() {
 layout=$(timeout 15 qubesdb-read /keyboard-layout 2> /dev/null) # only with windows
 if [ -n "$layout" ] && ! known "$layout"; then
     dmesg --console-off
-    printf '\n%s\n' "ANYQUBE-INIT NOTE Fedora does not know the keyboard layout $layout. It uses \
-the American one." > /dev/console
+    # The host shows 200 characters, and a layout can be that long.
+    printf '\n%s\n' "ANYQUBE-INIT NOTE The qube uses the American keyboard layout. Fedora does \
+not know this one: $layout" > /dev/console
     dmesg --console-on
     qubesdb-write /keyboard-layout us
 fi

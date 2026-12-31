@@ -36,8 +36,9 @@ such windows on your own desktop.
 `make test-runner-windows` needs what `make test-vm` and `make test-windows` need, except `gdb`.
 
 `make test-runner-fedora` starts the template with the runner. It needs what `make test-vm` and
-`make test-template` need, and `passt`, `nftables` and `iproute2`. Its part `xterm` also needs what
-`make test-windows` needs. Two checkouts can run it, or `make test-vm`, at the same time.
+`make test-template` need, and `passt`, `nftables`, `iproute2` and `tmux`. Its part `anyqube` uses
+`./bin/anyqube` with the real `sudo`, which must not ask for a password there. Its part `xterm` also
+needs what `make test-windows` needs. Two checkouts can run it, or `make test-vm`, at the same time.
 
 `make test-template` needs `qemu-system-x86`, `gcc`, `cpio`, `rpm`, `kmod`, `e2fsprogs` and
 network access. It is slow without KVM. It deletes `build/template`, downloads the packages
@@ -54,7 +55,9 @@ in that directory. `make test-runner-fedora` also keeps there what it downloads.
 
 ## Build what a VM needs
 
-The checkout must be in a directory that everyone can enter. A home directory on Ubuntu is not.
+For `./bin/anyqube`, `make` is enough, and the checkout can be in your home folder. This section and
+the next are for calling `runner/run.py` by hand. Only then must the checkout be in a directory that
+everyone can enter. A home directory on Ubuntu is not.
 
 Do this in a new checkout before the steps of the next section. It needs the packages that
 `make test-vm`, `make test-windows` and `make test-template` need, and downloads the official

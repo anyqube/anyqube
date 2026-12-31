@@ -12,7 +12,8 @@ import check_guid
 # Where the American keyboard has y, z and '. The German one has z, y and ä there.
 KEYS, ENTER = (29, 52, 48), 36
 READ = "read -r x; echo \"$x\" > typed; exec sleep 1000"
-UNKNOWN = "Fedora does not know the keyboard layout klingon+qwertz. It uses the American one."
+UNKNOWN = ("The qube uses the American keyboard layout. "
+           "Fedora does not know this one: klingon+qwertz")
 
 
 def run(base):
