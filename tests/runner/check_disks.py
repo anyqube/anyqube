@@ -1024,7 +1024,8 @@ os.setuid(65534)
 fcntl.flock(os.open("/dev/dax0.0", os.O_RDWR), fcntl.LOCK_EX | fcntl.LOCK_NB)"""
 
 
-LOAD = """grep -rlF libxengnttab.so.1 /usr --exclude-dir=modules | while read -r file; do
+LOAD = """find / -xdev -type f -exec grep -lE "libxen(gnttab|ctrl|vchan)[.]so" {} + |
+while read -r file; do
     echo "$file"
     ldd -r "$file" 2>&1 | grep -E "VERS_|xengn.*(undefined|not found)|undefined.*xengn" | sort -u
 done
@@ -1033,14 +1034,21 @@ for name in x86_64 i386; do qemu-system-$name --version 2>&1 | head -n 1; done
 
 
 def check_programs(name):
-    """Every file of the template that names Xen's library finds all it needs in ours."""
+    """Every file of the template that names Xen's library, or one of the two that need it, finds
+    all it needs in ours."""
     code, output, error = command(name, LOAD, "--root")
     lines = output.decode().splitlines()
-    bad = [line for line in lines if not re.fullmatch(r"/usr/\S+|QEMU emulator version .*", line)]
+    bad = [line for line in lines if not re.fullmatch(r"/\S+|QEMU emulator version .*", line)]
     print("\n".join(lines))
     check(f"{name}: programs that need Xen's library load: {bad} {code} {error}", not bad
           and sum(line.startswith("QEMU emulator") for line in lines) == 3
           and any(line.endswith("/dummyqbs_drv.so") for line in lines))
+
+
+LIBRARY = """import ctypes
+start = ctypes.CDLL("libxengnttab.so.1").xengntshr_open
+start.restype = ctypes.c_void_p
+print(start(None, 0))"""
 
 
 def xorg():
@@ -1068,6 +1076,17 @@ def xorg():
           found[0][0] == 0 and b"PermissionError" in found[1][2])
     found = root("a", "systemctl show -P Result qubes-gui-agent")
     check(f"the Qubes agent is skipped: {found}", found == "exec-condition")
+    for change, skipped in (("write /qubes-gui-enabled True", False),
+                            ("rm /qubes-gui-enabled", True)):
+        found = root("b", f"qubesdb-{change} && systemctl stop qubes-gui-agent; systemctl start "
+                     "qubes-gui-agent; systemctl show -P Result qubes-gui-agent")
+        check(f"  after {change}: {found}", (found.split()[-1] == "exec-condition") == skipped)
+    for wrong, path, reason in (
+            ("an ordinary file", "/dev/dax0.0", b"is not a device"),
+            ("a wrong size", "/sys/bus/dax/devices/dax0.0/size", b"is smaller than")):
+        found = command("a", f"echo {1 << 30} > /tmp/wrong; mount --bind /tmp/wrong {path}; "
+                        f"python3 -c '{LIBRARY}'; umount {path}", "--root")
+        check(f"{wrong} is refused: {found}", found[1] == b"None\n" and reason in found[2])
 
     for name in "ab":
         root(name, "systemctl start anyqube-xorg")

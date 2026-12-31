@@ -11,11 +11,13 @@
 #include <string.h>
 #include <sys/file.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #ifndef DEVICE // the unit test has files in their place
 #define DEVICE "/dev/dax0.0"
 #define DEVICE_SIZE "/sys/bus/dax/devices/dax0.0/size"
+#define IS_DEVICE S_ISCHR
 #endif
 enum { PAGE = 4096 };
 
@@ -38,6 +40,7 @@ static void *fail(const char *what, int error)
 void *xengntshr_open(void *logger, unsigned flags)
 {
     unsigned long long size = 0;
+    struct stat info;
     uint8_t *taken;
     void *base;
     FILE *file;
@@ -55,6 +58,10 @@ void *xengntshr_open(void *logger, unsigned flags)
         return fail(DEVICE_SIZE, EINVAL);
     if ((fd = open(DEVICE, O_RDWR | O_CLOEXEC)) < 0)
         return fail(DEVICE, errno);
+    if (fstat(fd, &info) || !IS_DEVICE(info.st_mode)) {
+        close(fd);
+        return fail(DEVICE " is not a device", ENODEV);
+    }
     if (flock(fd, LOCK_EX | LOCK_NB)) { // held until this process ends
         error = errno == EWOULDBLOCK ? EBUSY : errno;
         close(fd);
@@ -67,6 +74,14 @@ void *xengntshr_open(void *logger, unsigned flags)
         free(taken);
         close(fd);
         return fail(DEVICE, error);
+    }
+    // Tries the last page. Without this, using it could kill the X server with a bus error.
+    if (madvise((uint8_t *)base + size - PAGE, PAGE, MADV_POPULATE_WRITE)) {
+        error = errno;
+        munmap(base, size);
+        free(taken);
+        close(fd);
+        return fail(DEVICE " is smaller than " DEVICE_SIZE " says", error);
     }
     pool = (struct pool){ .base = base, .taken = taken, .pages = size / PAGE };
     return &pool;
@@ -137,7 +152,7 @@ int xengntshr_unshare(void *handle, void *start, uint32_t count)
     return 0;
 }
 
-// Programs that use Xen's libxenctrl do not start without these. None of them can work here.
+// QEMU and programs that use Xen's libxenctrl do not start without these. None of them can work here.
 #define MISSING(type, name, result) \
     type name(void); \
     type name(void) { errno = ENOSYS; return result; }
@@ -150,3 +165,4 @@ MISSING(void *, xengnttab_map_grant_refs, NULL)
 MISSING(void *, xengnttab_map_domain_grant_refs, NULL)
 MISSING(void *, xengnttab_map_grant_ref_notify, NULL)
 MISSING(int, xengnttab_unmap, -1)
+MISSING(int, xengnttab_grant_copy, -1)

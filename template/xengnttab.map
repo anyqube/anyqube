@@ -1,2 +1,3 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 VERS_1.0 { global: xengntshr_*; xengnttab_*; local: *; };
+VERS_1.1 { global: xengnttab_grant_copy; } VERS_1.0;

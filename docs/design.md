@@ -32,7 +32,6 @@ The template asks for a relabel, which would replace the normal boot, so the ker
 | --- | --- |
 | `qubes-db` | Fails: there is no daemon on the host |
 | `qubes-qrexec-agent` | Fails: this VM has no vsock device |
-| `qubes-gui-agent` | Fails: it reads settings from QubesDB |
 | `qubes-sync-time` | Fails: it asks another qube through the qrexec agent |
 | `qubes-sysinit`, `qubes-relabel-root`, `qubes-relabel-rw` | Not started: they need `qubes-db` |
 
@@ -142,10 +141,10 @@ The runner writes these before the VM runs. The settings file cannot change them
 | `/qubes-vm-type` | `AppVM` |
 | `/qubes-vm-persistence` | `rw-only`. With `full`, Fedora would relabel itself and power off |
 | `/qubes-service/meminfo-writer` | `0`, because it needs Xen |
-| `/qubes-gui-enabled` | `False`, so the Qubes GUI agent does not start. The version in the template needs our `30_anyqube.conf` for that |
+| `/qubes-gui-enabled` | `False`: nothing on the host works with the Qubes GUI agent yet. Our `30_anyqube.conf` starts it only with `True` |
 | `/qubes-random-seed` | New at each start |
 
-**Without all of them Fedora does not start.** `anyqube-settings.service` checks them, the zone
+**Without them Fedora does not start**, except without `/qubes-gui-enabled`. `anyqube-settings.service` checks the others, the zone
 and `qubes-sysinit` before the private disk is mounted. It stops the VM and gives the reason,
 and also stops it if the check itself cannot run. It does not use `FailureAction` on `qubes-db`:
 that program also ends when the host's daemon has been gone for about 10 seconds, and Fedora

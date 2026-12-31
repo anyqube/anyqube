@@ -2,6 +2,7 @@
 // Tests template/xengnttab.c with a normal file in place of /dev/dax0.0.
 #define DEVICE "device"
 #define DEVICE_SIZE "size"
+#define IS_DEVICE S_ISREG
 #include "../../template/xengnttab.c"
 #include <sys/wait.h>
 
@@ -59,6 +60,11 @@ int main(void)
     refused(EINVAL, "no window memory: size:");
     write_file("size", "65536\n", 0);
     refused(ENOENT, "no window memory: device: No such file");
+    CHECK(!mkfifo("device", 0600));
+    refused(ENODEV, "no window memory: device is not a device");
+    CHECK(!unlink("device"));
+    write_file("device", "old", (PAGES - 1) * PAGE);
+    refused(EFAULT, "no window memory: device is smaller than size says");
     write_file("device", "old", PAGES * PAGE);
     CHECK((pages = xengntshr_open(NULL, 0)));
     CHECK(xengntshr_open(NULL, 0) == pages); // the X server resets
