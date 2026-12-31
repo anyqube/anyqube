@@ -46,3 +46,16 @@ index 9816d20..48f6095 100644
      memset(g->extra_props, 0, MAX_EXTRA_PROPS * sizeof(struct extra_prop));
      memset(g->screensaver_names, 0, MAX_SCREENSAVER_NAMES * sizeof(char*));
  
+diff --git a/gui-daemon/xside.h b/gui-daemon/xside.h
+index 2058e21..585b5a4 100644
+--- a/gui-daemon/xside.h
++++ b/gui-daemon/xside.h
+@@ -52,7 +52,7 @@
+ #define QUBES_SERVICE_EVAL_GUI "policy.EvalGUI"
+ 
+ /* default width of forced colorful border */
+-#define BORDER_WIDTH 2
++#define BORDER_WIDTH 4 /* Anyqube: 2 is hard to see */
+ #define WINDOWS_START (2 << 20) /* Anyqube: the header comes first, see window_memory.py */
+ 
+ #define MAX_WINDOWS 500 /* Anyqube: of one qube */
