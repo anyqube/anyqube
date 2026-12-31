@@ -367,8 +367,16 @@ that plays the qube. The runner does not start it yet. Our changes are in `patch
   ends if one is outside the memory. It never reads the header.
 - **`qubes-guid` answers a new picture only when the X server no longer reads the old one**, so the
   qube can use those pages again.
-- **Every window has a border in the colour of the qube. It covers the outer 2 pixels of the
-  picture.** On Qubes OS the window manager draws it around normal windows; Ubuntu's cannot.
+- **Every window and menu has a border in the colour of the qube, 4 pixels wide.** On Qubes OS the
+  window manager draws it around normal windows; Ubuntu's cannot. With the 2 pixels of Qubes OS, a
+  hostile qube could draw a thick false border in another colour just inside the real one, and
+  people would see the false colour. It can still draw one, but the real one is easier to see now.
+- **The border costs 4 pixels at each edge of the picture**, because it covers them. A window of 8
+  pixels or less in width or height shows only border.
+- **The title bar does not have the colour of the qube** (decision of the maintainer, 31 December
+  2026). GNOME draws the title bars and knows no colour for a single window. It would need an
+  extension for GNOME, and we do not want to write code for GNOME. Menus have no title bar, so
+  they need the border anyway.
 - **The title of every window starts with the name of the qube**, also before the qube sends one.
 - **A qube can have 500 windows.** `qubes-guid` ends when it opens one more.
 - **`qubes-guid` ends when the qube has gone.** The one of Qubes OS starts itself again, but it

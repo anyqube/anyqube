@@ -113,6 +113,7 @@ def draw(screen, window, width, height):
                 picture = window.picture[y * window.width * 4:(y + 1) * window.width * 4]
             line = (picture + WHITE * width)[:width * 4]
             line = border * BORDER + line[BORDER * 4:(width - BORDER) * 4] + border * BORDER
+            line = line[:width * 4]  # a window can be narrower than its two borders
         else:
             line = border * width
         at = ((window.y + y) * WIDTH + window.x) * 4
@@ -184,6 +185,20 @@ def pictures(screen):
     qube.stop()
 
 
+def small_windows(screen):
+    """Windows too small for the border show only border. The last size has one pixel of picture."""
+    sizes = (1, 1), (6, 6), (8, 8), (8, 100), (100, 8), (9, 9)
+    qube = screen.qube().connect()
+    for row, menu in enumerate((False, True)):
+        for at, (width, height) in enumerate(sizes):
+            qube.open(50 + at * 150, 50 + row * 150, width, height, menu=menu,
+                      picture=b"\xff\xff\xff\0" * (width * height))
+    screen.check(qube, "windows and menus too small for the border show only border")
+    qube.stop()
+    qube.windows.clear()
+    screen.check(qube, None)
+
+
 def without_cookie(screen):
     qube = Qube(DISPLAY, GUID, "/nonexistent")
     assert qube.guid.wait(15) != 0 and "XOpenDisplay" in qube.guid_said(), qube.guid_said()
@@ -202,6 +217,7 @@ def main():
     try:
         without_cookie(screen)
         pictures(screen)
+        small_windows(screen)
         assert screen.server.poll() is None
         screen.display.sync()
         ok("the X server still runs")

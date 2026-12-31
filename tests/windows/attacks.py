@@ -8,7 +8,8 @@ import subprocess
 import threading
 
 from check import GUID, XSERVER, Screen, ok, prepare
-from qube import CONFIGURE, CREATE, DESTROY, MAP, PICTURE, TITLE, UPDATE, Gone, window_memory
+from qube import (BORDER, CONFIGURE, CREATE, DESTROY, MAP, PICTURE, TITLE, UPDATE, Gone,
+                  window_memory)
 
 PAGES = 64 * 256  # of the window memory
 UNMAP, OLD_PICTURE, DOCK, HINTS, FLAGS, CLASS, CURSOR = 133, 135, 143, 144, 145, 146, 148
@@ -110,6 +111,26 @@ def messages(screen):
             "an unknown mouse pointer": raw(CURSOR, struct.pack("<I", 9999)),
     }.items():
         attack(screen, what, action)
+
+
+def false_border(screen):
+    """The qube paints a false colour over its whole picture, and reports a change at each edge."""
+    qube = screen.qube().connect()
+    width, height, size = 200, 150, 2 * BORDER
+    for menu in False, True:
+        window = qube.open(20 + 300 * menu, 20, width, height, menu=menu)
+        screen.check(qube, None)
+        for x, y, w, h in ((size, 0, width - 2 * size, size),  # each touches only one edge
+                           (size, height - size, width - 2 * size, size),
+                           (0, size, size, height - 2 * size),
+                           (width - size, size, size, height - 2 * size),
+                           (0, 0, width, height)):
+            qube.change(window, x, y, w, h, struct.pack("<I", 0x00cc00) * (w * h))
+            screen.check(qube, None)
+    qube.stop()
+    qube.windows.clear()
+    screen.check(qube, None)
+    ok("a false border in another colour does not cover the real one")
 
 
 def half_message(screen):
@@ -252,7 +273,7 @@ def writing(screen):
 def main():
     screen = prepare()
     try:
-        for test in messages, half_message, changing_memory, many_windows, writing:
+        for test in messages, false_border, half_message, changing_memory, many_windows, writing:
             test(screen)
         assert screen.server.poll() is None
         ok("the X server still runs")
