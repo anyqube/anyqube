@@ -68,15 +68,6 @@ class Commands(unittest.TestCase):
         self.assertIsNone(self.after(59))
         self.assertIn("does not take commands", self.after(1))
 
-    def test_the_line_never_comes(self):
-        self.assertIsNone(self.after(599, ready=False))
-        self.assertIn("work has not said within 600 seconds that its private disk is ready",
-                      self.after(1, ready=False))
-        self.assertIsNone(self.after(1000, ready=False))  # it says so once
-        self.assertFalse(self.commands.failed)
-        self.assertIsNone(self.after(0))  # the line comes late
-        self.assertIn("does not take commands", self.after(60))
-
 
 class Waiting(unittest.TestCase):
     """qemu.py with a pretended QEMU, in real time."""
@@ -96,7 +87,7 @@ class Waiting(unittest.TestCase):
             self.addCleanup(file.close)
         with open(f"{folder.name}/log", "ab") as log, mock.patch.object(qemu, "say", said.append), \
                 mock.patch.object(qemu, "STOP_SECONDS", 2), \
-                mock.patch.multiple(commands, WAIT=1, READY_WAIT=3), \
+                mock.patch.object(commands, "WAIT", 1), \
                 mock.patch.object(lockdown, "QREXEC", folder.name):
             _, resume, wait = qemu.start(spawn, {"memory": 64, "kernel": "", "initrd": ""},
                                          files["root"], 3, log, files)

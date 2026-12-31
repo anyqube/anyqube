@@ -1251,9 +1251,6 @@ def xorg():
 
 
 DISKS.mkdir()
-LOGS.mkdir(exist_ok=True)
-for old in LOGS.glob(f"{sys.argv[1]}-*"):
-    old.unlink()
 temporary = set(os.listdir("/var/tmp"))
 {"disks": tiny, "fedora": fedora, "full": full, "qrexec": qrexec,
  "hangs": lambda: with_commands.run(sys.modules[__name__]),

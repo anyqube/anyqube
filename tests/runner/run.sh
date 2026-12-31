@@ -54,7 +54,10 @@ status=0
 # The test gets its own /var/tmp, so that it finds every file left there, and only its own.
 rm -rf build/var-tmp
 mkdir -p build/var-tmp
-chmod 1777 build/var-tmp # like the real one: the root of the test is not its owner
+# The logs of a test that fails, for CI.
+mkdir -p build/runner-logs
+rm -f "build/runner-logs/$mode-"*
+chmod 1777 build/var-tmp build/runner-logs # like the real one: the root of the test is not its owner
 # /mnt: root in the inner namespace may not look into a private home directory.
 # shellcheck disable=SC2016
 "${as_root[@]}" timeout 300 unshare --mount --net bash -euc '
