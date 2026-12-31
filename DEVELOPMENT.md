@@ -43,6 +43,30 @@ once and unpacks them twice.
 in that directory. `make test-runner-fedora` also keeps there what it downloads.
 `FEDORA_TESTS="windows fedora"` runs only these parts of it.
 
+## Build what a VM needs
+
+Do this in a new checkout before the steps of the next section. It needs the packages that
+`make test-vm` and `make test-template` need, and downloads the official template (650 MB) and more.
+
+```
+make build/libvchan.so build/libxengnttab.so
+template/fetch.sh
+SYSTEMD=1 tests/qubesdb/build.sh
+HOST_ONLY=1 tests/qrexec/build.sh
+```
+
+Nothing is installed, so give `sudo` the paths of the programs and their libraries. In the
+directory of the checkout:
+
+```
+programs=$PWD/build/qubesdb/src/daemon:$PWD/build/qubesdb/src/client:$PWD/build/qrexec/src/daemon
+libraries=$PWD/build:$PWD/build/qubesdb/src/client:$PWD/build/qrexec/src/libqrexec
+sudo env PATH="$programs:$PATH" LD_LIBRARY_PATH="$libraries" runner/run.py FILE
+```
+
+`runner/command.py` needs the same two settings. The checkout must be in a directory that everyone
+can enter. A home directory on Ubuntu is not.
+
 ## Run a VM
 
 `sudo runner/run.py FILE` runs one VM until it shuts down. FILE is named after the qube and
