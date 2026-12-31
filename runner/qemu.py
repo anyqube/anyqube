@@ -95,7 +95,7 @@ class Console:
     def __init__(self, pipe, log, name):
         self.pipe, self.log, self.name = pipe, log, name
         self.line, self.failed, self.ready = b"", False, False
-        self.started = False  # set from outside when the qube takes commands
+        self.started = False  # set from outside when the start is over
         self.rows, self.full, self.next = 0, set(), 0
         os.set_blocking(pipe, False)
 
@@ -327,10 +327,11 @@ def start(spawn, settings, vhost, cid, console, files=None, windows=None, card=N
                 if start.failed and not why:
                     why = "it does not take commands"
                 ready_at = start.ready_at
-                if start.answered and not copy.started:
-                    copy.started = True
-                    if not (why or signals):
-                        say(f"{start.name} is ready and takes commands")
+                stops = why or signals
+                if start.answered and not copy.started and not stops:
+                    say(f"{start.name} is ready and takes commands")
+                # Unmounting can fail during a stop. That is no error of the start.
+                copy.started |= bool(start.answered or ready_at is not None and stops)
             if desktop and ready_at is not None:
                 desktop.start_clock()
             if signals is None or not (why or signals):

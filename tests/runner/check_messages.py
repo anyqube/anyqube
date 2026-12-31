@@ -46,7 +46,7 @@ def run(base):
     def variables(qube):
         """Those of a command and of the programs of the user, without what each start changes."""
         text = base.command(qube.name, "env; systemctl --user show-environment")[1].decode()
-        return sorted(line for line in text.splitlines() if "SESSION_ID=" not in line)
+        return sorted(line for line in text.splitlines() if not re.search("SESSION_ID=|^QREXEC_AGENT_PID=", line))
 
     def label():
         return subprocess.run(["debugfs", "-R", f"ea_get {FILE} security.selinux", third],

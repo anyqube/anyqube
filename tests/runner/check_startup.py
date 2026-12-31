@@ -83,6 +83,7 @@ def run(base):  # pylint: disable=too-many-locals
            "within 60 seconds. The qube is being stopped. Start it again.\n")
     check("  and it was stopped cleanly", "stopped cleanly because it does not take commands"
           in a.said() and not base.needs_recovery(first))
+    check("  and shows no failure of the stop", "FAILED" not in a.said())
     check("  and the console has the journal of Fedora", "qubes-qrexec-agent.service: start "
           "operation timed out" in a.log.read_text(errors="replace"))
 

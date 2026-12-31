@@ -356,7 +356,8 @@ Known limits:
 - **While a qube starts, the runner shows why that takes long**: the progress of the disk check every
   10 seconds, repairs and refusals, and steps of Fedora that fail or take over about 25 seconds, at
   most one slow step every 10 seconds. The disk check and the repairs end when the private disk is ready, Fedora's
-  steps when the qube takes commands. Then the runner says that it is ready. Refusals always show.
+  steps when the qube takes commands or stops. When it takes commands, the runner says that it is ready. Refusals
+  always show.
 - **The qube can write all of this itself**, and it reaches the terminal of the owner. So only these
   lines pass, as printable ASCII, cut to 200 characters. Each row starts with the name of the qube
   and `|`, also where a long line is split: a row that the terminal begins by itself could look
