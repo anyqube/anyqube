@@ -32,6 +32,7 @@ import uuid
 
 import disks
 import guid
+import held_lines
 import lockdown
 import network
 import qemu
@@ -152,7 +153,7 @@ def qube_settings(name, zone, keyboard=None):
     windows = {"/default-user": "user", "/qubes-gui-domain-xid": "0", "/keyboard-layout": keyboard}
     return {"/name": name, "/qubes-timezone": zone, "/qubes-vm-type": "AppVM",
             "/qubes-vm-persistence": "rw-only", "/qubes-vm-updateable": "False",
-            "/qubes-service/meminfo-writer": "0",
+            "/qubes-service/meminfo-writer": "0", "/qubes-service/qubes-update-check": "0",
             "/qubes-gui-enabled": str(bool(keyboard)), **(windows if keyboard else {}),
             "/qubes-random-seed": base64.b64encode(os.urandom(64)).decode()}
 
@@ -237,7 +238,7 @@ def find_qubesdb():
     return program
 
 
-def start_qubesdb(spawn, program, name, cid):
+def start_qubesdb(spawn, program, name, cid, errors=None):
     """Start the daemon. With NOTIFY_SOCKET it stays our child and says when it is ready."""
     files = f"{lockdown.SOCKETS}/qubesdb.{name}"
     path = f"{files}.notify"
@@ -251,7 +252,7 @@ def start_qubesdb(spawn, program, name, cid):
         notify.settimeout(10)
         # By default every daemon could write to the settings of every other.
         daemon = spawn([program, "--rw-socket-perms=600", str(cid), name], daemon_of=cid,
-                       env={**os.environ, "NOTIFY_SOCKET": path})
+                       env={**os.environ, "NOTIFY_SOCKET": path}, stderr=errors)
         if notify.recv(100) != b"READY=1":
             raise Refused("QubesDB did not start")
     os.unlink(path)
@@ -263,13 +264,14 @@ def qrexec_environment():
     return {key: os.environ[key] for key in ("PATH", "LD_LIBRARY_PATH") if key in os.environ}
 
 
-def start_qrexec(spawn, program, name, cid):
+def start_qrexec(spawn, program, name, cid, errors=None):
     """Without a rule file, qrexec_policy.py refuses every call of the qube. The daemon and
-    that program report on our error output."""
+    that program report to errors, by default our own error output."""
     policy = pathlib.Path(__file__).resolve().with_name("qrexec_policy.py")
     return spawn([program, "--direct", f"--socket-dir={lockdown.prepare_qrexec(name, cid)}",
                   f"--policy-program={policy}", f"--uuid={uuid.uuid4()}", str(cid), name, "user"],
-                 qrexec_of=cid,  # by default it gives up when Fedora needs over a minute
+                 qrexec_of=cid, stderr=errors,
+                 # By default it gives up when Fedora needs over a minute.
                  env={**qrexec_environment(), "QREXEC_STARTUP_NOWAIT": "1",
                       # The default starts with a directory in /run/qubes. This user cannot
                       # enter that, and then no service starts. QubesDB daemons can write there.
@@ -280,6 +282,7 @@ def start_qrexec(spawn, program, name, cid):
 def run(name, settings, console):
     children, files, windows, signals = [], None, None, None
     cards, connection, desktop, start = (None, None), None, None, None
+    result, clean = None, True
     program, zone = find_qubesdb(), host_zone()
     screen = guid.find() if settings.get("windows") else None
     keyboard = host_keyboard() if settings.get("windows") else None
@@ -293,7 +296,9 @@ def run(name, settings, console):
     sockets = open(f"{STATE}/.sockets", "w")
     fcntl.flock(sockets, fcntl.LOCK_SH)
     lockdown.prepare_sockets()
+    outputs = [held_lines.HeldLines(held_lines.QUBESDB), held_lines.HeldLines(held_lines.QREXEC)]
     try:
+        held_lines.read_at_once(outputs)
         # It stays open, so the CID is ours until the daemon has ended.
         vhost, cid = claim_cid(guid.LAST_CID) if settings.get("windows") else claim_cid()
         if settings.get("network"):
@@ -307,8 +312,8 @@ def run(name, settings, console):
                                            lockdown.identity(cid)["group"])
         _, resume, wait = qemu.start(
             functools.partial(spawn, lock_down=cid), settings, vhost, cid, console, files,
-            windows, cards[0], name)
-        daemons = {"QubesDB": start_qubesdb(spawn, program, name, cid)}
+            windows, cards[0], name, outputs)
+        daemons = {"QubesDB": start_qubesdb(spawn, program, name, cid, outputs[0].end)}
         if spawn(["qubesdb-cmd", "-c", "write", "-d", name,
                   *itertools.chain(*qube_settings(name, zone, keyboard).items()),
                   *(itertools.chain(*network.SETTINGS.items()) if cards[0] else ())]).wait(10):
@@ -320,7 +325,7 @@ def run(name, settings, console):
         if windows:
             desktop = guid.Windows(spawn, screen, name, settings["label"], cid, windows, console)
         if files:
-            daemons["qrexec-daemon"] = start_qrexec(spawn, qrexec, name, cid)
+            daemons["qrexec-daemon"] = start_qrexec(spawn, qrexec, name, cid, outputs[1].end)
             # From here on the VM has something to lose.
             signals, start = [], startup.Startup(name)
 
@@ -331,12 +336,14 @@ def run(name, settings, console):
             for number in STOP_SIGNALS:
                 signal.signal(number, asked)
         resume()
+        held_lines.stop_reading_at_once()
         qemu.say(f"{name} is running with CID {cid}", 1)
         result = wait(daemons, signals, connection, desktop, start)
         if desktop and desktop.told and not desktop.connected:
             return f"{result}. {guid.advice(name, settings)}"
         return result
     finally:
+        held_lines.stop_reading_at_once()
         for number in STOP_SIGNALS:
             signal.signal(number, signal.SIG_IGN)
         # The VM first, and the firewall rule after passt.
@@ -350,10 +357,14 @@ def run(name, settings, console):
         if files:
             lockdown.remove_qrexec(name)
             try:
-                if disks.needs_recovery(files["private"]):
+                clean = not disks.needs_recovery(files["private"])
+                if not clean:
                     qemu.say("the private disk was not stopped cleanly")
             except (OSError, IndexError) as error:  # this must not hide how the qube ended
+                clean = False
                 qemu.say(f"the private disk can no longer be read: {error}")
+        for output in outputs:
+            output.finish(failed=result != 0 or not clean)
         with sockets, contextlib.suppress(OSError):  # another runner still needs it
             fcntl.flock(sockets, fcntl.LOCK_EX | fcntl.LOCK_NB)
             lockdown.remove_sockets()

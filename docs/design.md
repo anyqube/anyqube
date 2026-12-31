@@ -245,6 +245,7 @@ The runner writes these before the VM runs. The settings file cannot change them
 | `/qubes-vm-persistence` | `rw-only`. With `full`, Fedora would relabel itself and power off |
 | `/qubes-vm-updateable` | `False`, as Qubes OS sets it for a qube with a template. Without it, `dnf` shows an error |
 | `/qubes-service/meminfo-writer` | `0`, because it needs Xen |
+| `/qubes-service/qubes-update-check` | `0`. Fedora would look for updates 5 minutes after the start and tell dom0, which does not exist here |
 | `/qubes-gui-enabled` | `True` with `"windows": true`, else `False`. Our `30_anyqube.conf` starts the window program of Fedora only with `True` |
 | `/default-user` | `user`, only with windows |
 | `/qubes-gui-domain-xid` | `0`, only with windows: the window program takes its host from this |
@@ -279,9 +280,9 @@ free, a second daemon starts, and the qube moves to it when the first one stops.
 - **Calls between two qubes are not supported.** vsock connects a qube only with the host.
   An empty target and `@default` are refused too.
 - **We ship no rules, so every call is refused.** The runner gives `qrexec-daemon` no rule file
-  and passes on no variable that could name one. Fedora would ask another
-  qube for the time after the start and every 6 hours. `template/kernel-options` switches off that
-  timer, `qubes-sync-time.timer`.
+  and passes on no variable that could name one. Fedora would ask for the time
+  10 seconds after the start and every 6 hours. `template/kernel-options` switches off the timer for that,
+  `qubes-sync-time.timer`, so nobody asks. The clock of the qube comes from the computer.
 - **The runner starts one `qrexec-daemon` for each qube with disks**, as the user
   0x70020000 + CID without extra rights. A service that a qube may call would run as this user.
 - **Its socket is in `/run/anyqube-qrexec/NAME`, which only this user can enter.** qrexec opens
@@ -402,11 +403,18 @@ Known limits:
   the VM. So one thread only writes, and up to 1000 messages wait for it. They appear after Ctrl-Q.
   If there are more, the oldest are lost. At the end the runner waits 5 seconds for the terminal,
   then the last messages can be lost; its exit code still tells how the qube ended. Before the VM
-  starts there is nothing to watch, and the runner does wait. Known limit: `qrexec-daemon` writes to the
-  same terminal by itself. After Ctrl-S it can wait there, and then commands wait too.
-- **One failure is hidden: `qubes-sync-time.service`**, by the description that only our
-  `30_anyqube.conf` gives it. It fails at every start, because the
-  qube may not ask the host for the time.
+  starts there is nothing to watch, and the runner does wait. The lines of `qrexec-daemon`
+  and QubesDB take the same way, but the runner reads no more of them while over 500 messages wait. Known
+  limit: such a daemon can then wait, and commands wait too.
+- **Four lines are held back** (`runner/held_lines.py`): "vchan closed", "reconnecting" and "terminating" of
+  QubesDB, and "qrexec-agent has disconnected" of qrexec. Both also write them when all is well, because the
+  qube ends first. They are shown if the qube ends with an error, its start fails or its private disk was
+  not stopped cleanly. If one program writes more than 20, all are shown at once, and no more are held.
+  Only a whole line counts, and every other line is shown at once. A qube cannot write such a line itself:
+  its console takes another way, and `qrexec_policy.py` removes spaces and line ends from the names it
+  sends. It can only cause the real ones, by closing its connections. Known limits: if a program of the qube
+  does that while the qube runs on and later ends well, nobody sees it, and if the runner itself is killed,
+  the held lines are lost.
 - **The text of the qube decides little.** A refusal can turn success into an error, and nothing else
   depends on this text. The runner itself reads from the disk whether it was stopped cleanly.
 - **With `"windows": true` a qube shares memory with the host, for the pictures of its windows.**

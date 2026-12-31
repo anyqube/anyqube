@@ -5,7 +5,6 @@ import signal
 import subprocess
 
 import check_startup
-import qemu  # check_disks.py makes it known
 
 CHECK = 25  # seconds
 # The relabeling is the real one of Qubes OS. It is too fast for this test, so it waits first.
@@ -68,9 +67,19 @@ def run(base):
     ready(a)
     check(f"a normal start shows only a few lines: {rows(a)}", len(rows(a)) <= 3)
     before, new = rows(a), variables(a)
+    # Both would ask the host, 10 seconds and 5 minutes after the start.
+    for timer in "qubes-sync-time.timer", "qubes-update-check.timer":
+        found = base.command("a", f"systemctl is-active {timer}")[1]
+        check(f"  {timer} is off: {found}", found == b"inactive\n")
+    base.wait_for(lambda: float(base.command("a", "cut -d ' ' -f 1 /proc/uptime")[1]) > 15, 20)
+    found = base.command("a", "systemctl list-units --state=failed --plain --no-legend")[:2]
+    check(f"  no unit has failed: {found}", found == (0, b""))
     a.runner.send_signal(signal.SIGTERM)
     a.ends("SIGTERM", 0, "stopping")
     check("  and none after it was ready", rows(a) == before)
+    found = [line for line in a.said().splitlines() if line not in before]
+    check(f"  and nothing else but the start and the stop: {found}", len(found) == 2
+          and found[0] == "a is ready and takes commands" and found[1].startswith("stopping the VM"))
 
     old = base.RUN / "old.py"  # a runner without the options for the messages
     old.write_text("#!/usr/bin/env python3\nimport runpy, sys\nsys.path.insert(0, '/mnt/runner')\n"
@@ -96,10 +105,9 @@ def run(base):
         int(new) - int(old) >= 9 for old, new in zip(found, found[1:])))
     sent = c.log.read_text(errors="replace").count("A start job is running for Relabel")
     check(f"  though Fedora says it {sent} times", sent > 5 * len(found))
-    for qube in b, c:  # a runs without the options
-        check(f"{qube.name}: the known failure of the clock is in the log, but not shown", base.wait_for(
-            lambda qube=qube: qemu.KNOWN in qube.log.read_text(errors="replace"), 10)
-            and "ClockVM" not in qube.said())
+    for qube in b, c:
+        check(f"{qube.name}: nobody asks for the time", "ClockVM" not in qube.log.read_text(
+            errors="replace") and "refused" not in qube.said())
     for qube in a, b, c:
         qube.runner.send_signal(signal.SIGTERM)
     for qube in a, b, c:
