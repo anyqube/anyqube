@@ -226,6 +226,10 @@ class Waiting(unittest.TestCase):
             start.began -= 65
         said = self.run_fake("", False, [(0, "Ctrl-C"), (1, old), (2.5, "Ctrl-C")])[0]
         self.assertEqual(said, [STOPPING + KILLS, f"work is still starting, for 1 minute. {KILLS}"])
+        said = self.run_fake("", False, [(1, old), (2.5, "Ctrl-C"), (4, "Ctrl-C")],
+                             {"passt": self.dead})[0]  # only a helper asked for the stop
+        self.assertEqual(said[1:3],
+                         [STOPPING + ASKS, f"work is still starting, for 1 minute. {ASKS}"])
 
     def test_hangs_also_while_it_stops(self):
         said, result = self.run_fake(READY, False)

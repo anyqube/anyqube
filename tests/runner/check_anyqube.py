@@ -62,10 +62,12 @@ def run(t):  # pylint: disable=too-many-statements,too-many-locals
     def start(name, **options):
         screen, client = window("start", name, **options)
         screen.shows(f"start {name}", f"{name} is running with CID".encode(), 30)
-        runs = t.wait_for(
-            lambda: client.poll() is not None or anyqube("run", name, "true")[0] == 0, 150)
-        screen.read()
-        (t.RUN / f"{name}.err").write_bytes(screen.all)  # check() keeps it if a test fails
+        try:
+            runs = t.wait_for(
+                lambda: client.poll() is not None or anyqube("run", name, "true")[0] == 0, 150)
+        finally:  # also if a command never returns
+            screen.read()
+            (t.RUN / f"{name}.err").write_bytes(screen.all)  # check() keeps it if a test fails
         t.check(f"  and Fedora in {name} runs commands", runs and client.poll() is None)
         t.check("  and its disk was clean", b"not stopped cleanly" not in screen.all)
         return screen, client

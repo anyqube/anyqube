@@ -1,5 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
+import contextlib
+import io
 import pathlib
+import subprocess
 import sys
 import tempfile
 import threading
@@ -47,3 +50,18 @@ class Reports(unittest.TestCase):
             self.log.write_text(f"\nANYQUBE-WORK {text}", encoding="utf-8")
             with self.subTest(text):
                 self.assertEqual(bool(reports.work(self.log)), found)
+
+    def test_a_test_that_breaks_goes_through_check(self):
+        """check() keeps the logs. A command that never returns ends as an error of Python."""
+        def hangs():
+            subprocess.run(["sleep", "60"], timeout=0.1, check=False)
+        found, output = [], io.StringIO()
+        with contextlib.redirect_stderr(output):
+            reports.run(hangs, lambda what, ok: found.append((what, ok)))
+        self.assertEqual([ok for _, ok in found], [False])
+        self.assertIn("TimeoutExpired", found[0][0])
+        self.assertIn("in hangs", output.getvalue())  # and says where
+        reports.run(lambda: None, lambda *_: self.fail("a good test is no error"))
+        self.assertRaises(SystemExit, reports.run, sys.exit, None)  # what check() itself does
+        source = pathlib.Path(reports.__file__).with_name("check_disks.py").read_text("utf-8")
+        self.assertIn("\nreports.run(tests[sys.argv[1]], check)\n", source)

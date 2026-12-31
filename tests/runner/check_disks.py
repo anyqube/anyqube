@@ -1278,12 +1278,14 @@ def xorg():
 
 DISKS.mkdir()
 temporary = set(os.listdir("/var/tmp"))
-{"disks": tiny, "fedora": fedora, "full": full, "qrexec": qrexec,
- "hangs": lambda: with_startup.run(sys.modules[__name__]),
- "guid": lambda: with_guid.run(sys.modules[__name__]),
- "network": lambda: with_network.run(sys.modules[__name__]),
- "anyqube": lambda: with_anyqube.run(sys.modules[__name__]),
- "terminal": terminal, "windows": windows, "xorg": xorg}[sys.argv[1]]()
+tests = {
+    "disks": tiny, "fedora": fedora, "full": full, "qrexec": qrexec,
+    "hangs": lambda: with_startup.run(sys.modules[__name__]),
+    "guid": lambda: with_guid.run(sys.modules[__name__]),
+    "network": lambda: with_network.run(sys.modules[__name__]),
+    "anyqube": lambda: with_anyqube.run(sys.modules[__name__]),
+    "terminal": terminal, "windows": windows, "xorg": xorg}
+reports.run(tests[sys.argv[1]], check)
 left = processes(), set(os.listdir("/var/tmp")) - temporary
 check(f"nothing is left: {left}", not any(left))
 print("PASS")
