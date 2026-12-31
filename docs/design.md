@@ -373,6 +373,8 @@ Known limits:
   gives it a cookie of its own.
 - 500 very large windows could use up the memory of the computer: Xwayland probably keeps a copy of
   each. This is not tested.
+- Some wrong values, such as a negative window size, make `qubes-guid` ask what to do with `zenity`.
+  Until the user answers, the windows of that qube freeze. Without `zenity` it ignores them.
 - When a qube stops in the middle of a message, `qubes-guid` waits and its windows freeze.
 
 ## Test levels

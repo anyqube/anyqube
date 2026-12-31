@@ -53,6 +53,7 @@ test-runner-fedora: $(B)/template_init $(B)/libvchan.so
 test-windows: $(B)/libvchan.so $(B)/standin.so
 	tests/windows/build.sh
 	tests/windows/run.sh
+	tests/windows/run.sh attacks
 
 test-passt:
 	tests/passt/run.sh
