@@ -1024,6 +1024,25 @@ os.setuid(65534)
 fcntl.flock(os.open("/dev/dax0.0", os.O_RDWR), fcntl.LOCK_EX | fcntl.LOCK_NB)"""
 
 
+LOAD = """grep -rlF libxengnttab.so.1 /usr --exclude-dir=modules | while read -r file; do
+    echo "$file"
+    ldd -r "$file" 2>&1 | grep -E "VERS_|xengn.*(undefined|not found)|undefined.*xengn" | sort -u
+done
+for name in x86_64 i386; do qemu-system-$name --version 2>&1 | head -n 1; done
+/usr/bin/qemu-kvm --version 2>&1 | head -n 1"""
+
+
+def check_programs(name):
+    """Every file of the template that names Xen's library finds all it needs in ours."""
+    code, output, error = command(name, LOAD, "--root")
+    lines = output.decode().splitlines()
+    bad = [line for line in lines if not re.fullmatch(r"/usr/\S+|QEMU emulator version .*", line)]
+    print("\n".join(lines))
+    check(f"{name}: programs that need Xen's library load: {bad} {code} {error}", not bad
+          and sum(line.startswith("QEMU emulator") for line in lines) == 3
+          and any(line.endswith("/dummyqbs_drv.so") for line in lines))
+
+
 def xorg():
     use_template()
     FIX["initrd"] = str(initrd("xorg", lambda etc: shutil.copytree(
@@ -1033,6 +1052,7 @@ def xorg():
     link = window_file(a)
     check("Fedora runs commands with and without window memory", wait_for(
         lambda: command("a", "true")[0] == command("b", "true")[0] == 0, 150))
+    check_programs("b")
 
     def root(name, text):
         code, output, error = command(name, text, "--root")
