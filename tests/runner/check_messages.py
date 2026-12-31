@@ -53,8 +53,11 @@ def run(base):
                               capture_output=True, text=True, check=True).stdout
 
     first, second, third = (base.new_private(name, "256M") for name in "abc")
+    # Like a disk that was in use: on one without usrlocal, qubes-mount-dirs.service already writes
+    # the labels, and qubes-relabel-rw.service has nothing to do.
     subprocess.run(["debugfs", "-w", "-f", "-", third], check=True, capture_output=True,
-                   input=b"mkdir home\ncd home\nmkdir user\ncd user\nwrite AGENTS.md no-label\n")
+                   input=b"mkdir usrlocal\nmkdir home\ncd home\nmkdir user\n"
+                   b"sif user uid 1000\nsif user gid 1000\ncd user\nwrite AGENTS.md no-label\n")
     check(f"a file has no label: {label()!r}", "_t" not in label())
     a = Qube("a", private=first)
     b = Qube("b", private=second, initrd=base.initrd(
