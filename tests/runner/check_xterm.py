@@ -56,6 +56,17 @@ def run(base):
                 return found
         return None
 
+    def placed(name, x):
+        """Moves the window there. No window manager does it here, and a window can come at 0, 0
+        whatever its program asked for, and cover the other. xterm starts with 1 pixel: a move
+        before it has its size would make qubes-guid keep the old one."""
+        if not (found := window(name)) or (place := found.get_geometry()).width < 100:
+            return False
+        if (place.x, place.y) == (x, 20):
+            return True
+        found.configure(x=x, y=20)
+        return False
+
     def drawn(name, border):
         """Whether the window has this border, 4 pixels wide, and xterm in it."""
         if not (found := window(name)):
@@ -70,8 +81,9 @@ def run(base):
         return edge == {border} and inside.count(0xffffff) > len(inside) // 2
 
     clients = [subprocess.Popen(["runner/command.py", name,
-                                 f"xterm -T hello -geometry 70x20+{x}+20 -e '{READ}'"])
-               for name, x in (("a", 10), ("b", 510))]
+                                 f"xterm -T hello -geometry 70x20 -e '{READ}'"])
+               for name in "ab"]
+    check("both windows open", wait_for(lambda: all([placed("a", 10), placed("b", 510)]), 60))
     for name, border in ("a", 0xcc0000), ("b", 0x3465a4):
         check(f"{name}: xterm has the border and the name of its qube", wait_for(
             lambda name=name, border=border: drawn(name, border), 60))
