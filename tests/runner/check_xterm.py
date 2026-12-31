@@ -96,7 +96,7 @@ def run(base):
         wait_for(lambda name=name: command(name, "test -s typed")[0] == 0, 20)
         found = command(name, "cat typed")[1].decode(errors="replace")
         check(f"{name}: the keys type {found!r}", found == wanted)
-    check("b: the owner sees why its keyboard is American", f"the VM says: {UNKNOWN}" in b.said())
+    check("b: the owner sees why its keyboard is American", f"b | {UNKNOWN}" in b.said())
     check("a: and a layout that Fedora knows is no news", "keyboard" not in a.said())
 
     # Fedora would ask at the start of its session, and again every 5 seconds.

@@ -4,3 +4,8 @@
 systemd.unit=multi-user.target
 # It would grow the root file system on a Xen disk that does not exist here.
 systemd.mask=qubes-rootfs-resize.service
+# Fedora tells the console which steps are slow or fail, one per line and without colours. The
+# runner reads the names of the units.
+systemd.show_status=auto
+systemd.status_unit_format=combined
+TERM=dumb

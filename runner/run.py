@@ -306,7 +306,7 @@ def run(name, settings, console):
                                            lockdown.identity(cid)["group"])
         _, resume, wait = qemu.start(
             functools.partial(spawn, lock_down=cid), settings, vhost, cid, console, files,
-            windows, cards[0])
+            windows, cards[0], name)
         daemons = {"QubesDB": start_qubesdb(spawn, program, name, cid)}
         if spawn(["qubesdb-cmd", "-c", "write", "-d", name,
                   *itertools.chain(*qube_settings(name, zone, keyboard).items()),

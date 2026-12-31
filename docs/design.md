@@ -353,9 +353,21 @@ Known limits:
   start of a stop. QEMU pauses it again at once while there is still no space. The runner says when
   the qube runs again. This holds for the private disk, and for the layer and the swap disk in
   `/var/tmp`. A pause for any other reason is not ended.
-- **The runner shows the repairs and refusals that the VM reports**, marked as said by the VM.
-  The VM can write such lines itself, so only printable ASCII, 200 characters per line and
-  100 repair lines are shown. A refusal can turn success into an error, and nothing else
+- **While a qube starts, the runner shows why that takes long**: the progress of the disk check every
+  10 seconds, repairs and refusals, and steps of Fedora that fail or take over about 25 seconds, at
+  most one slow step every 10 seconds. The disk check and the repairs end when the private disk is ready, Fedora's
+  steps when the qube takes commands. Then the runner says that it is ready. Refusals always show.
+- **The qube can write all of this itself**, and it reaches the terminal of the owner. So only these
+  lines pass, as printable ASCII, cut to 200 characters. Each row starts with the name of the qube
+  and `|`, also where a long line is split: a row that the terminal begins by itself could look
+  like a message of the runner. At most 500 rows are shown per start. Progress stops at 300, repairs
+  at 400 and failed steps at 470, so that errors have room left. Known limits: a terminal that is
+  made narrower later splits old rows again, and one of under 44 columns can be too narrow for a long
+  name. After Ctrl-S these rows are lost, so that they never stop the runner. Its own messages still
+  can, until Ctrl-Q.
+- **One failure is hidden: `qubes-sync-time.service`**, by its exact unit. It fails at every start, because the
+  qube may not ask the host for the time.
+- **The text of the qube decides little.** A refusal can turn success into an error, and nothing else
   depends on this text. The runner itself reads from the disk whether it was stopped cleanly.
 - **With `"windows": true` a qube shares memory with the host, for the pictures of its windows.**
   `window_memory` is its size in MiB: even, from 64 to 4092, and 512 if it

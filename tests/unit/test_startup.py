@@ -6,6 +6,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import termios
 import threading
 import time
 import unittest
@@ -261,6 +262,103 @@ class Waiting(unittest.TestCase):
         self.assertGreater(self.seconds, 4.9)  # 2 seconds from ready on
         events = [(0, "SIGHUP"), (1.5, "ready"), (2.5, "SIGTERM")]
         self.assertIn("second signal", self.run_fake("", False, events)[1])
+
+    def test_says_when_it_takes_commands(self):
+        """Failed and slow steps show up to then, the rest up to READY."""
+        text = (f"[FAILED] Failed to start x.service - X.{READY}ANYQUBE-INIT NOTE late\n"
+                "[FAILED] Failed to start y.service - Y.\r\n")
+        said = self.run_fake(text, True, [(0.7, "ready"), (2, "SIGTERM")])[0]
+        self.assertEqual(said[:3], ["the VM | [FAILED] Failed to start x.service - X.",
+                                    "the VM | [FAILED] Failed to start y.service - Y.",
+                                    "work is ready and takes commands"])
+        said = self.run_fake("", True, [(0, "SIGTERM"), (0.5, "ready")])[0]
+        self.assertNotIn("is ready", " ".join(said))  # it stops
+
+
+class Messages(unittest.TestCase):
+    """What the runner shows of the console, and how."""
+    def setUp(self):
+        self.said, self.now, self.width = [], 1000, None
+        for name, value in (("say", self.said.append), ("columns", lambda: self.width)):
+            self.patch(qemu, name, value)
+        self.patch(qemu.time, "monotonic", lambda: self.now)
+        read, write = os.pipe()
+        self.addCleanup(os.close, read)
+        self.addCleanup(os.close, write)
+        self.console = qemu.Console(read, None, "work")
+
+    def patch(self, *arguments):
+        patch = mock.patch.object(*arguments)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def show(self, *lines):
+        """What the runner says about these lines, without the name."""
+        self.said.clear()
+        for line in lines:
+            self.console.show(line.encode("latin-1"))
+        self.assertTrue(all(row.startswith("work | ") for row in self.said))
+        return [row.removeprefix("work | ") for row in self.said]
+
+    def test_slow_steps_every_10_seconds(self):
+        slow = "[ ***  ] {}A start job is running for {}Relabel /rw and /home (32s / no limit)\r"
+        self.assertEqual(self.show(slow.format("", "qubes-relabel-rw.service - "),
+                                   slow.format("", "")),
+                         ["waiting for Relabel /rw and /home (32s / no limit)"])
+        self.now += 9.9
+        self.assertEqual(self.show(slow.format("", "")), [])
+        self.now += 0.1
+        self.assertEqual(len(self.show(slow.format("(1 of 2) ", ""))), 1)
+
+    def test_only_some_lines_of_fedora(self):
+        self.assertEqual(self.show("work login: ", "[  OK  ] Started x.", qemu.KNOWN + "\r",
+                                   "x [FAILED] y"), [])
+        other = qemu.KNOWN.replace("qubes-sync-time", "other")
+        self.assertEqual(self.show(other), [other])  # the same description, another unit
+        self.console.started = True
+        self.now += 100
+        self.assertEqual(self.show(other, "[ *** ] A start job is running for x (1s / 2s)"), [])
+        self.assertEqual(self.show("ANYQUBE-INIT FAIL x"), ["x"])
+
+    def test_control_characters(self):
+        every = "".join(map(chr, range(256)))
+        for before in "ANYQUBE-INIT NOTE ", "ANYQUBE-INIT FAIL ", "[FAILED] ":
+            with self.subTest(before):
+                self.assertEqual("".join(self.show(before + every)).removeprefix("[FAILED] "),
+                                 every[32:127])
+
+    def test_long_lines_cannot_look_like_the_runner(self):
+        self.width = 40
+        rows = self.show("ANYQUBE-INIT NOTE " + "x" * 33 + "work is ready and takes commands" * 9)
+        self.assertEqual(rows[1], "work is ready and takes commandsw")
+        self.assertEqual((max(map(len, self.said)), len("".join(rows))), (40, 200))
+        self.assertEqual(self.console.rows, len(rows))
+
+    def test_the_limit_leaves_room_for_errors(self):
+        shown = []
+        for before, limit in (("ANYQUBE-INIT PROGRESS ", 300), ("ANYQUBE-INIT NOTE ", 400),
+                              ("[FAILED] ", 470), ("ANYQUBE-INIT FAIL ", 500)):
+            rows = self.show(*[before + "x"] * 1000)
+            self.assertEqual((rows[-1], rows.count(rows[-1])), ("more, which is not shown", 1))
+            self.assertIn("x", rows[0])
+            shown += rows
+            self.assertEqual(len(shown), limit)
+
+    def test_a_stopped_terminal_does_not_stop_the_runner(self):
+        ours, terminal = os.openpty()
+        self.addCleanup(os.close, ours)
+        saved = os.dup(2)
+        try:
+            os.dup2(terminal, 2)
+            os.close(terminal)
+            termios.tcflow(2, termios.TCOOFF)  # like Ctrl-S
+            stopped = self.show("ANYQUBE-INIT NOTE x")
+            termios.tcflow(2, termios.TCOON)
+            goes_on = self.show("ANYQUBE-INIT NOTE x")
+        finally:
+            os.dup2(saved, 2)
+            os.close(saved)
+        self.assertEqual((stopped, goes_on), ([], ["x"]))
 
 
 if __name__ == "__main__":
