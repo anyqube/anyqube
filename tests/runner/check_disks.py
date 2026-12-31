@@ -869,7 +869,9 @@ def scroll():
         screen.type(key)
         check(f"{key} leads back", at(""))
     for key in keys:  # tmux works through them in this order, so each comes while scrolled back
-        screen.type(UP + key)
+        for data in UP, key:
+            screen.type(data)
+            time.sleep(0.01)  # tmux takes keys within 1 ms for a paste, and skips its own keys
         screen.read()
     wait_for(lambda: typed.stat().st_size == len(expected), 20)
     check(f"each of {len(keys)} keys leads back and arrives: {typed.read_bytes()}",
