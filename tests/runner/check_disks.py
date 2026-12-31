@@ -817,6 +817,12 @@ def scroll():
     def at(expected):
         return wait_for(lambda: position("alone") == expected, 10)
 
+    def slowly(*events):
+        for event in events:
+            screen.type(event)
+            time.sleep(0.01)  # tmux takes keys within 1 ms for a paste, and skips its own keys
+            screen.read()
+
     def back():
         screen.type(UP)
         check(f"the wheel scrolls back: {position('alone')}", at("3"))
@@ -869,10 +875,7 @@ def scroll():
         screen.type(key)
         check(f"{key} leads back", at(""))
     for key in keys:  # tmux works through them in this order, so each comes while scrolled back
-        for data in UP, key:
-            screen.type(data)
-            time.sleep(0.01)  # tmux takes keys within 1 ms for a paste, and skips its own keys
-        screen.read()
+        slowly(UP, key)
     wait_for(lambda: typed.stat().st_size == len(expected), 20)
     check(f"each of {len(keys)} keys leads back and arrives: {typed.read_bytes()}",
           typed.read_bytes() == expected and at(""))
@@ -912,7 +915,8 @@ def scroll():
     time.sleep(1)
     screen.type(UP + b"\r")
     screen.shows("a program that asks for the mouse gets the wheel", b"^[[<64;5;7M")
-    screen.type(b"\x03")
+    screen.type(b"\x04")
+    screen.shows("  and it ends", b"$ ")
 
     screen.type(f"cat {lines}; stty raw -echo; echo ready $((5+5)).; cat >/dev/null\r".encode())
     screen.shows("a program ignores all keys", b"ready 10.")
@@ -925,15 +929,13 @@ def scroll():
               for more, moved, end in ((changed, 0, b"M"), (changed + 32, 4, b"M"),
                                        (changed, 4, b"m")) * 2]
     normal = screen.drawn()
-    for event in [*others, b":", b"/", b"?", *clicks]:
-        screen.type(event)
+    slowly(*others, b":", b"/", b"?", *clicks)
     time.sleep(1)
     now = screen.drawn()
     check(f"no key and no click opens anything: {now}", now == normal and position("alone") == "")
     back()
     before = screen.drawn()
-    for event in [b"\x02", b"\x01", *others[3:], *clicks]:
-        screen.type(event)
+    slowly(b"\x02", b"\x01", *others[3:], *clicks)
     time.sleep(1)
     now = screen.drawn()
     check(f"  also while scrolled back: {now}", now == before and position("alone") == "3")
