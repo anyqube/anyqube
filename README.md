@@ -42,6 +42,22 @@ see [Security](#security).
 **Anyqube is at an early stage, and for test data only.** Do not use it yet for a real qube, private
 data or harmful software.
 
+## Make qubes
+
+```
+make                          # builds what a Fedora qube needs, and downloads the template once
+./bin/anyqube create work     # a new qube with an empty private disk
+./bin/anyqube list            # all qubes, and whether they run
+./bin/anyqube delete work     # asks first, then deletes the qube and its files
+```
+
+`make` needs the packages that [DEVELOPMENT.md](DEVELOPMENT.md) names for `make test-runner-fedora`.
+The download is about 860 MB. Do not use `sudo` here. This command cannot start a qube yet.
+
+A new qube has 2 GB of memory, the internet, and a private disk of up to 10 GB that takes only the
+space it uses. `create --memory 4G --disk 20G --no-network work` changes that. The qubes are in
+`~/.local/share/anyqube`, which only you can open. Deleting or moving this checkout does not harm them.
+
 ## What does not work yet
 
 Still to do for version 0.1, a Fedora qube with network and windows:
@@ -51,9 +67,7 @@ Still to do for version 0.1, a Fedora qube with network and windows:
   [#112](https://github.com/anyqube/anyqube/issues/112))
 - [ ] Test a real Fedora program in its window
   ([#113](https://github.com/anyqube/anyqube/issues/113))
-- [ ] Create, list and delete qubes with one command
-  ([#116](https://github.com/anyqube/anyqube/issues/116))
-- [ ] Start and use a qube with the same command
+- [ ] Start and use a qube with `./bin/anyqube`
   ([#117](https://github.com/anyqube/anyqube/issues/117))
 - [ ] A guide from a fresh Ubuntu to a Fedora window
   ([#118](https://github.com/anyqube/anyqube/issues/118))

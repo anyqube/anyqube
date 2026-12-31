@@ -27,8 +27,12 @@ root=build/runner-initramfs
 qdb=build/qubesdb/src
 qrexec=build/qrexec/src
 export LD_LIBRARY_PATH=$PWD/build:$PWD/$qdb/client
+# Fedora runs with what "make" built, the tiny VM with what the test built.
+path=/mnt/build/programs libraries=/mnt/build/programs
 
 if [ -z "$mode" ] || [ "$mode" = disks ] || [ "$mode" = full ]; then
+    path=/mnt/$qdb/daemon:/mnt/$qdb/client:/mnt/$qrexec/daemon
+    libraries=/mnt/build:/mnt/$qdb/client:/mnt/$qrexec/libqrexec
     rm -rf "$root"
     mkdir -p "$root"/{bin,dev,lib64,run/qubes,var/log/qubes}
     ln -s lib64 "$root/lib"
@@ -72,8 +76,8 @@ chmod 1777 build/var-tmp # like the real one: the root of the test is not its ow
     exec unshare --user \
         bash -c "until grep -q . /proc/self/uid_map; do sleep 0.01; done; exec \"\$@\"" - \
         unshare --mount --net --pid --fork --kill-child --mount-proc \
-        env PATH="/mnt/$2/daemon:/mnt/$2/client:/mnt/$7/daemon:$3" \
-            LD_LIBRARY_PATH="/mnt/build:/mnt/$2/client:/mnt/$7/libqrexec" bash -euc "
+        env PATH="$2:$3" \
+            LD_LIBRARY_PATH="$7" bash -euc "
         for dir in /run /var/log; do
             mount -t tmpfs tmpfs \$dir
             mkdir \$dir/qubes
@@ -81,7 +85,7 @@ chmod 1777 build/var-tmp # like the real one: the root of the test is not its ow
         done
         mount --bind /mnt/build/var-tmp /var/tmp
         tests/qubesdb/guard.sh
-        exec python3 -u tests/runner/$6"' - "$PWD" "$qdb" "$PATH" "$vms" "$kvm" "$tests" "$qrexec" 2>&1 |
+        exec python3 -u tests/runner/$6"' - "$PWD" "$path" "$PATH" "$vms" "$kvm" "$tests" "$libraries" 2>&1 |
     tee "build/runner${mode:+-$mode}.log" || status=$?
 after=$(own_sockets)
 printf 'QubesDB sockets of this computer before:\n%s\nand after:\n%s\n' \

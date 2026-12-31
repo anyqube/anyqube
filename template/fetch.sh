@@ -60,6 +60,9 @@ get() { # NAME URL SHA256 KEYFILE; downloads if needed, and always checks
         template/verify.sh "$packages/$1.rpm" "$3" "$4"
         return
     fi
+    [ -n "${told:-}" ] || echo "The template and its kernel are a download of about 860 MB," \
+        "less what is already here. Unpacked they take about 3 GB in $out."
+    told=1
     echo "downloading $2"
     # Under another name until it is checked, so that the next run fetches a broken one again.
     curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
@@ -90,13 +93,14 @@ get template "$template_url" "$template_sum" template/keys/qubes-4.3.asc
 
 unpack kernel "./lib/modules/$kver/[mv]*" # vmlinuz, and two lists that depmod needs
 mv "$new/kernel/lib/modules/$kver/vmlinuz" "$new/vmlinuz"
+# rm -rf below: some files are read-only, and in a terminal rm -r would ask about each of them.
 trees=("$new/kernel")
 for name in "${modules[@]}"; do
     unpack "$name" './[el]*' # /etc and /lib
     trees+=("$new/$name")
 done
 template/modules.sh "$new/modules.img" "$from" "$kver" "${trees[@]}"
-rm -r "${trees[@]}"
+rm -rf "${trees[@]}"
 
 # Only the files named in unpacked.sha256. A link becomes a copy of its file.
 trees=()
@@ -111,7 +115,7 @@ sed -n 's|.*  network/||p' "$sums" | while read -r file; do
     cp -L "$new/all/$file" "$new/network/$file"
     chmod u=rwX,go=rX "$new/network/$file" # the test of the runner reads them as another user
 done
-rm -r "${trees[@]}" "$new/all"
+rm -rf "${trees[@]}" "$new/all"
 
 unpack template '*/root.img.part.*'
 # The image is 20 GB with about 2.5 GB of data. --sparse keeps the holes.
@@ -121,7 +125,7 @@ cat "$new"/template/var/lib/qubes/vm-templates/fedora-44-minimal/root.img.part.*
 chmod 444 "$new/root.img"
 unpacked_ok "$new"
 
-rm -r "$new/template"
+rm -rf "$new/template"
 chmod 755 "$new"
 mv "$new" "$out"
 trap - EXIT

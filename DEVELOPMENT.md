@@ -39,11 +39,18 @@ such windows on your own desktop.
 network access. It is slow without KVM. It deletes `build/template`, downloads the packages
 once and unpacks them twice.
 
+`build/programs` holds what `make` built for your qubes. No test puts its own programs there, but
+`make test-runner-fedora` runs `make`, which builds them if they are missing or old. The tests share
+the template with your qubes: `make test-template` deletes and downloads it, and after `make clean` the next
+`make` downloads it again.
+
 `PACKAGES=build/packages` after `make test-template` or `make test-runner-fedora` uses the packages
 in that directory. `make test-runner-fedora` also keeps there what it downloads.
 `FEDORA_TESTS="windows fedora"` runs only these parts of it.
 
 ## Build what a VM needs
+
+The checkout must be in a directory that everyone can enter. A home directory on Ubuntu is not.
 
 Do this in a new checkout before the steps of the next section. It needs the packages that
 `make test-vm` and `make test-template` need, and downloads the official template (650 MB) and more.
@@ -64,8 +71,7 @@ libraries=$PWD/build:$PWD/build/qubesdb/src/client:$PWD/build/qrexec/src/libqrex
 sudo env PATH="$programs:$PATH" LD_LIBRARY_PATH="$libraries" runner/run.py FILE
 ```
 
-`runner/command.py` needs the same two settings. The checkout must be in a directory that everyone
-can enter. A home directory on Ubuntu is not.
+`runner/command.py` needs the same two settings.
 
 ## Run a VM
 

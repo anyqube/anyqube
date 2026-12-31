@@ -141,6 +141,20 @@ Only `template/new-private.sh`, on the host, makes a private disk. It never repl
 A copy of an older private disk needs the label once. Set it on the copy, a regular file, and
 never on the original: `e2label COPY.img anyqube-private`.
 
+## The folder of a qube
+
+`./bin/anyqube create NAME` makes `~/.local/share/anyqube/NAME`, which only the user can open.
+
+- `private.img` is the private disk. Its size is fixed when it is made.
+- `settings.json` holds a format version and only what the user chose. A missing setting means our
+  default, which is added at every start: 2048 MiB of `memory`, `network` on, and the paths of the
+  kernel, the initrd and the template. So new defaults reach old qubes, and a moved checkout breaks
+  nothing. `runner/run.py` itself has no such defaults: it cannot read this file as it is.
+
+The lock on the private disk shows whether a qube runs. `list` takes a shared lock for a moment, so a
+start in just that moment is refused. `delete` holds the lock of the runner from before its question
+until the files are gone, and `list` calls the qube running for that time.
+
 ## vsock addresses
 
 The host is always CID 2. Each qube has its own CID, from 3 up to 65535.
