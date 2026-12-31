@@ -33,7 +33,7 @@ QubesDB from `build/` by hand on a Qubes computer: it would replace the real soc
 the PAM headers and Python's `psutil`.
 
 `make test-runner-fedora` starts the template with the runner. It needs what `make test-vm` and
-`make test-template` need. Two checkouts can run it, or `make test-vm`, at the same time.
+`make test-template` need, and `passt`, `nftables` and `iproute2`. Two checkouts can run it, or `make test-vm`, at the same time.
 
 `make test-template` needs `qemu-system-x86`, `gcc`, `cpio`, `rpm`, `kmod`, `e2fsprogs` and
 network access. It is slow without KVM. It deletes `build/template`, downloads the packages
