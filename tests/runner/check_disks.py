@@ -312,9 +312,8 @@ def pretend_windows():
     folder = RUN / "pretended"
     folder.mkdir()
     (folder / "qubes-guid").write_text("""#!/bin/bash
-while [ "$1" != -d ]; do shift; done
 exec {ANYQUBE_WINDOWS}>&-  # the real one also closes it when the X server has it
-touch "/run/qubes/guid-running.$2"
+touch /run/qubes/appviewer.lock
 exec sleep infinity
 """, encoding="utf-8")
     (folder / "qubes-guid").chmod(0o755)

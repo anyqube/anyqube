@@ -106,7 +106,8 @@ also needs a `label`, the colour of the border of its windows: `red`, `orange`, 
 `PATH` and the variables `DISPLAY` and `XAUTHORITY` of your desktop; `sudo` passes them on. Otherwise
 the qube does not start. The runner says why, and how to start it without windows. `qubes-guid`, its
 libraries and `runner/guid.conf` must be readable for everyone too. The runner stops a qube whose
-windows do not work within 300 seconds. Fedora has none before
+windows do not work within 300 seconds. If `qubes-guid` ends after they have worked, the qube runs on
+without windows, and the runner says so; a new start of the qube brings them back. Fedora has none before
 [issue 112](https://github.com/anyqube/anyqube/issues/112).
 
 `"network": true` gives a qube the internet over IPv4, and nothing else: not this computer, not the

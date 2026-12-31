@@ -64,20 +64,21 @@ class Guid(unittest.TestCase):
 
     def windows(self):
         """A program in place of qubes-guid. Returns it and what spawn got."""
-        spawn = mock.Mock(return_value=subprocess.Popen(["sleep", "60"]))
-        self.addCleanup(spawn.return_value.wait)
-        self.addCleanup(spawn.return_value.kill)
+        process = subprocess.Popen(["sleep", "60"])
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        spawn = mock.Mock(side_effect=[subprocess.Popen(["true"]), process])
         with window_memory.create(64, os.getgid()) as memory:
             found = guid.Windows(spawn, ("qubes-guid", ":1", b"c"), "a", "blue", 5, memory, None)
         return found, spawn.call_args
 
     def test_news(self):
-        for connected, text in (False, "do not work: .* screen :1 and ended"), (True, "are gone"):
+        for connected, text in (False, "do not work: .* screen :1 ended with code -9"), (True, "are gone"):
             windows, call = self.windows()
             self.assertIn("0x3465a4", call.args[0])
             self.assertEqual((call.kwargs["guid_of"], call.kwargs["cookie"]), (5, b"c"))
-            with mock.patch("os.path.lexists", return_value=connected):
-                self.assertIsNone(windows.news())
+            windows.connected = connected
+            self.assertIsNone(windows.news())
             windows.process.kill()
             windows.process.wait()
             self.assertIsNone(windows.news())  # perhaps the VM ends too

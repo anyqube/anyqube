@@ -20,7 +20,7 @@ DISPLAY, WIDTH, HEIGHT = ":7", 1000, 500
 PICTURE, GREY = 0x20a060, 0x808080
 KEY, COPY, PASTE = "guid sent 124\r\n", "guid sent 139\r\n", "guid sent 140\r\n"
 GONE = "its windows are gone, and unsaved work in them may be lost. A new start"
-ADVICE = "set \"windows\": false in its settings. \"sudo runner/command.py --terminal "
+ADVICE = "set \"windows\": false in its settings", "\"sudo runner/command.py --terminal "
 XSERVER = lockdown.FIRST_USER  # no qube has CID 0
 OPEN = """import os, sys
 for path in sys.argv[1:]:
@@ -71,6 +71,10 @@ def guids():
             if words[1].endswith("/qubes-guid")}
 
 
+def advised(qube):
+    return ADVICE[0] in qube.said() and f'{ADVICE[1]}{qube.name}"' in qube.said()
+
+
 def places(cid):
     """The processes that see the private directory of this qubes-guid."""
     found = []
@@ -87,7 +91,7 @@ def run(base):  # pylint: disable=too-many-locals,too-many-statements
     from Xlib import X, XK  # pylint: disable=import-outside-toplevel
     from Xlib.ext import xtest  # pylint: disable=import-outside-toplevel
     check, wait_for = base.check, base.wait_for
-    # Without it the qubes would just run without windows.
+    # Without it every check below that a qube is refused would prove nothing.
     check("qubes-guid is there", shutil.which("qubes-guid"))
     initrd = base.RUN / "window.cpio"  # Linux unpacks both archives
     initrd.write_bytes(b"".join(pathlib.Path(base.BUILD, name).read_bytes() for name in (
@@ -106,11 +110,12 @@ def run(base):  # pylint: disable=too-many-locals,too-many-statements
     def refused(what, text, **options):
         qube = base.Qube("dark", windows=True, label="red", **options)
         qube.ends(what, 1, "dark was not started: " + text, 20)
-        check("  and the runner says how to go on", ADVICE + "dark" in qube.said())
+        check("  and the runner says how to go on", advised(qube) and (
+            'remove "window_memory"' in qube.said()) == ("window_memory" in options))
         check("  and neither the VM nor qubes-guid ran",
               not guids() and not qube.log.read_bytes())
 
-    refused("no display", "DISPLAY")
+    refused("no display", "DISPLAY", window_memory=64)
     os.environ["DISPLAY"] = DISPLAY
     refused("no cookie file", "XAUTHORITY is not set")
     screen, own = start_screen(base)
@@ -267,6 +272,16 @@ exec REAL "$@"
                        ("user", "lockdown.FIRST_GUID = 0x60000000")):
         refused(f"the {what} cannot be set", "qubes-guid cannot start: Exception occurred in preexec_fn",
                 program=changed(what, code))
+    (base.RUN / "private.conf").touch(0o600)
+    refused("its user may not read its settings", "the user of qubes-guid cannot read /run/private",
+            program=changed("private", "guid.CONFIG = '/run/private.conf'"))
+    brief = base.Qube("brief", windows=True, label="green")
+    check("the qube also runs on if qubes-guid ends just after it connected", wait_for(
+        lambda: GONE in brief.said() or brief.runner.poll() is not None, 30) and runs(brief))
+    stop(brief)
+    base.Qube("dark", windows=True, label="red", path=base.replaced(
+        "qubes-guid", "exit 127\n")).ends("qubes-guid misses a library", 1, "ended with code 127 "
+        "before it connected to the qube; its own messages are in the log of --console", 30)
     quick = changed("quick", "guid.WAIT = 5")
     never = "its windows do not work: no window program in it answered within 5 seconds"
     silent = base.Qube("silent", program=quick, windows=True, label="green")
@@ -280,11 +295,11 @@ exec REAL "$@"
     subprocess.run(["qubesdb-cmd", "-c", "write", "-d", "silent", "/disk", "use it"], check=True)
     check("  and uses its private disk", wait_for(lambda: base.needs_recovery(private), 10))
     silent.ends("nothing answers", 1, f"the VM was stopped cleanly because {never}", 30)
-    check("  and the runner says how to go on", ADVICE + "silent" in silent.said())
+    check("  and the runner says how to go on", advised(silent))
     check("  and the disk was stopped cleanly", not base.needs_recovery(private))
     check("  and qubes-guid is gone", not guids())
     (base.RUN / "cookies-9").write_bytes(entry(guid.LOCAL, b"9", bytes(16)))
     with mock.patch.dict(os.environ, DISPLAY=":9", XAUTHORITY="/run/cookies-9"):
         base.Qube("dark", windows=True, label="red").ends(
             "a screen that is not there", 1, "the VM was killed because its windows do not work: "
-            "qubes-guid could not show them on the screen :9", 30)
+            "qubes-guid for the screen :9 ended with code 1 before", 30)

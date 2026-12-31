@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Opens one window in the tiny VM, as the GUI agent of Qubes OS does, and prints the type of each
- * message from qubes-guid. Started by guest.c with the name of the qube. "silent" opens none. */
+ * message from qubes-guid. Started by guest.c with the name of the qube. "silent" opens none,
+ * and "brief" ends when qubes-guid has connected. */
 #define _GNU_SOURCE
 #include <fcntl.h>
 #include <stdint.h>
@@ -65,6 +66,8 @@ int main(int argc, char **argv)
         dump[4 + i] = i;
     while (libvchan_is_open(host) == VCHAN_WAITING)
         libvchan_wait(host);
+    if (!strcmp(argv[1], "brief"))
+        return 0;
     if (move(put, &version, sizeof(version)) || move(libvchan_read, screen, sizeof(screen)))
         return 1;
     /* The windows of two qubes must not cover each other. */

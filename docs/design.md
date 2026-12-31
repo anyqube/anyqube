@@ -387,7 +387,8 @@ that plays the qube, and the runner starts it, see below. Our changes are in `pa
 The runner starts one `qubes-guid` for each qube with `"windows": true`:
 
 - **A qube that asks for windows does not run without them.** Without `DISPLAY`, `XAUTHORITY`, a
-  cookie or the program, or if the user of `qubes-guid` may not start it, the qube does not start.
+  cookie or the program, or if the user of `qubes-guid` may not start it or read
+  `runner/guid.conf`, the qube does not start.
 - **If the windows have never worked, the runner stops the qube** as with Ctrl-C, and ends with an
   error that says why. That is when `qubes-guid` ends before it has connected to the window program
   of the qube, as with a screen that is not there, or has not connected within 300 seconds. Fedora

@@ -296,7 +296,7 @@ def run(name, settings, console):
         print(f"{name} is running with CID {cid}", flush=True)
         result = wait(daemons, signals, connection, desktop)
         if desktop and desktop.told and not desktop.connected:
-            return f"{result}. {guid.advice(name)}"
+            return f"{result}. {guid.advice(name, settings)}"
         return result
     finally:
         for number in STOP_SIGNALS:
@@ -330,9 +330,10 @@ def main():
     try:
         name = check_name(os.path.basename(options.file))
         with open(options.console, "ab") as console:
-            return run(name, read_settings(options.file), console)
+            settings = read_settings(options.file)
+            return run(name, settings, console)
     except guid.NoWindows as error:
-        return f"{name} was not started: {error}. {guid.advice(name)}"
+        return f"{name} was not started: {error}. {guid.advice(name, settings)}"
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         return f"not started or stopped early: {error}"
     except KeyboardInterrupt:

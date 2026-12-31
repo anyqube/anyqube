@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Shows the windows of a qube on the desktop, through qubes-guid. See docs/design.md."""
+import contextlib
 import os
 import pathlib
 import re
@@ -23,8 +24,9 @@ class NoWindows(ValueError):
     """The qube asks for windows and cannot have them. The text says why."""
 
 
-def advice(name):
-    return ("To start it without windows, set \"windows\": false in its settings. "
+def advice(name, settings):
+    remove = " and remove \"window_memory\"" if "window_memory" in settings else ""
+    return (f"To start it without windows, set \"windows\": false in its settings{remove}. "
             f"\"sudo runner/command.py --terminal {name}\" then opens a terminal")
 
 
@@ -80,6 +82,9 @@ class Windows:
         program, display, cookie = found
         fd = os.open(f"/proc/self/fd/{memory.fileno()}", os.O_RDONLY)
         try:
+            # Without its settings qubes-guid would go on, with the keys for copy and paste.
+            if spawn(["test", "-r", str(CONFIG)], guid_of=cid, cookie=cookie).wait(10):
+                raise NoWindows(f"the user of qubes-guid cannot read {CONFIG}")
             self.process = spawn(
                 [program, "-f", "-d", str(cid), "-N", name, "-c", hex(LABELS[label]),
                  "-C", str(CONFIG)], (fd,), guid_of=cid, cookie=cookie, umask=0o77,
@@ -92,10 +97,19 @@ class Windows:
         finally:
             os.close(fd)
         self.display = display
-        # qubes-guid makes this file when the qube has answered.
-        self.flag = f"/proc/{self.process.pid}/root{lockdown.PRIVATE}/guid-running.{cid}"
+        self.booting = f"guid-booting.{cid}"
+        self.folder = None  # its private directory, which can be read here after its end
+        with contextlib.suppress(OSError):  # it has ended already
+            self.folder = os.open(f"/proc/{self.process.pid}/root{lockdown.PRIVATE}", os.O_RDONLY)
         self.limit = time.monotonic() + WAIT
         self.connected, self.told, self.since = False, False, None
+
+    def look(self):
+        """qubes-guid makes the first file when it has the screen, and only then connects to the
+        qube. After that it removes the other one, which it made at its start."""
+        if self.folder is not None and not self.connected:
+            files = os.listdir(self.folder)
+            self.connected = "appviewer.lock" in files and self.booting not in files
 
     def news(self):
         """What to tell the owner, once. If connected is False then, the windows have never worked
@@ -104,9 +118,14 @@ class Windows:
         if self.told:
             return None
         now = time.monotonic()
-        self.connected = self.connected or os.path.lexists(self.flag)
-        why = f"qubes-guid could not show them on the screen {self.display} and ended"
-        if self.process.poll() is not None:
+        code = self.process.poll()  # before look(), which then sees all that it did
+        self.look()
+        why = (f"qubes-guid for the screen {self.display} ended with code {code} before it "
+               "connected to the qube; its own messages are in the log of --console")
+        if code is not None:
+            if self.folder is not None:  # the cookie is there too
+                os.close(self.folder)
+                self.folder = None
             self.since = self.since or now
             if now - self.since < 1:
                 return None
