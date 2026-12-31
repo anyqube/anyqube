@@ -11,6 +11,7 @@ import shlex
 import signal
 import socket
 import subprocess
+import termios
 import time
 
 import lockdown
@@ -285,6 +286,23 @@ sed -u "s/goto refuse/accept/g" | REAL "$@"
         qube.runner.send_signal(signal.SIGTERM)
         qube.ends("SIGTERM", 0, "stopping")
         check(f"  and nothing is left: {users()} {tables()}", not (users() or tables()))
+
+    ours, terminal = os.openpty()
+    termios.tcflow(terminal, termios.TCOOFF)  # like Ctrl-S
+    began, answered = time.time(), pathlib.Path(lockdown.QREXEC, "a/qrexec.a")
+    # Not the disk of the killed one: the runner says so before it starts the VM, and may wait then.
+    a = Qube("a", private=private[1], network=True, terminal=terminal)
+    os.close(terminal)
+    check("a runs in a terminal that takes no text", wait_for(  # the killed one left its socket
+        lambda: answered.exists() and answered.stat().st_mtime > began, 150))
+    time.sleep(2)  # the runner now has something to say
+    check("  and has its passt", len(users()) == 1 and a.runner.poll() is None)
+    os.kill(child(a, "nft"), signal.SIGKILL)
+    check("  and passt ends with the firewall rule", wait_for(lambda: not users(), 5))
+    os.close(ours)
+    a.runner.send_signal(signal.SIGHUP)  # as when the terminal is closed
+    a.ends("its terminal is closed", 0, "")
+    check("  and it was stopped cleanly", not disks.needs_recovery(private[1]))
 
     fresh = disks.new_private("fresh", "256M")
     for name, program, script, text in [

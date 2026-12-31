@@ -128,18 +128,18 @@ class Disks(unittest.TestCase):
 
     def test_text_of_the_vm(self):
         note = "ANYQUBE-INIT NOTE "
-        text = (f"{note}a\x1b[2J\x9b\r\nx {note}no\n{note}{'b' * 1000}\n" + f"{note}c\n" * 150)
+        text = (f"{note}a\x1b[2J\x9b\r\nx {note}no\n{note}{'b' * 1000}\n" + f"{note}c\n" * 450)
         said, result = self.run_fake(text, SHUTDOWN)
         self.assertEqual(result, 0)
-        self.assertEqual(said, ["the VM says: a[2J", "the VM says: " + "b" * 200,
-                                *["the VM says: c"] * 98, "the VM says more, which is not shown"])
+        self.assertEqual(said, ["the VM | a[2J", "the VM | " + "b" * 200,
+                                *["the VM | c"] * 397, "the VM | more, which is not shown"])
         self.assertEqual((self.folder / "log").read_bytes(), text.encode("latin-1"))
         self.assertIn("read-only", " ".join(self.arguments))
 
     def test_failure_text_only_makes_it_worse(self):
         fail = "\nANYQUBE-INIT FAIL first\nANYQUBE-INIT FAIL second"
         said, result = self.run_fake(fail, SHUTDOWN)
-        self.assertEqual((said, result), (["the VM says: first"], "the VM reported a failure"))
+        self.assertEqual((said, result), (["the VM | first"], "the VM reported a failure"))
 
     def test_killed_from_outside(self):
         killed = FAKE + "os.kill(os.getpid(), 9)\n"

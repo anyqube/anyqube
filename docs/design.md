@@ -384,9 +384,30 @@ Known limits:
   start of a stop. QEMU pauses it again at once while there is still no space. The runner says when
   the qube runs again. This holds for the private disk, and for the layer and the swap disk in
   `/var/tmp`. A pause for any other reason is not ended.
-- **The runner shows the repairs and refusals that the VM reports**, marked as said by the VM.
-  The VM can write such lines itself, so only printable ASCII, 200 characters per line and
-  100 repair lines are shown. A refusal can turn success into an error, and nothing else
+- **While a qube starts, the runner shows why that takes long**: the progress of the disk check every
+  10 seconds, repairs and refusals, and steps of Fedora that fail or take over about 25 seconds, at
+  most one slow step every 10 seconds. The disk check and the repairs end when the private disk is ready, Fedora's
+  steps when the qube takes commands or stops. When it takes commands, the runner says that it is ready. Refusals
+  always show.
+- **The qube can write all of this itself**, and it reaches the terminal of the owner. So only these
+  lines pass, as printable ASCII, cut to 200 characters. Each row starts with the name of the qube
+  and `|`, also where a long line is split: a row that the terminal begins by itself could look
+  like a message of the runner. At most 500 rows are shown per start. Progress stops at 300, repairs
+  at 400 and failed steps at 470, so that errors have room left. Known limits: a terminal that is
+  made narrower later splits old rows again, one of under 44 columns can be too narrow for a long
+  name, and if the messages go through a pipe, as with `2>&1 | tee FILE`, the runner does not know the
+  width and splits nothing.
+- **The runner never waits for the terminal while a VM runs.** After Ctrl-S, or when the connection to it
+  is lost, a terminal takes no text. The runner must still watch the firewall rule, the signals and
+  the VM. So one thread only writes, and up to 1000 messages wait for it. They appear after Ctrl-Q.
+  If there are more, the oldest are lost. At the end the runner waits 5 seconds for the terminal,
+  then the last messages can be lost; its exit code still tells how the qube ended. Before the VM
+  starts there is nothing to watch, and the runner does wait. Known limit: `qrexec-daemon` writes to the
+  same terminal by itself. After Ctrl-S it can wait there, and then commands wait too.
+- **One failure is hidden: `qubes-sync-time.service`**, by the description that only our
+  `30_anyqube.conf` gives it. It fails at every start, because the
+  qube may not ask the host for the time.
+- **The text of the qube decides little.** A refusal can turn success into an error, and nothing else
   depends on this text. The runner itself reads from the disk whether it was stopped cleanly.
 - **With `"windows": true` a qube shares memory with the host, for the pictures of its windows.**
   `window_memory` is its size in MiB: even, from 64 to 4092, and 512 if it

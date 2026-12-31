@@ -23,7 +23,9 @@ for package in ${1:+"$1"/*.rpm}; do [ ! -e "$package" ] || cp "$package" "$packa
 
 boot() { # NAME PRIVATE EXTRA_FILES [KERNEL_OPTIONS [QEMU_OPTIONS...]]; leaves the report in $tmp/NAME
     local log=build/template-boot-$1.log start=$SECONDS
-    template/boot.sh "$2" "$3" "systemd.wants=anyqube-report.service ${4:-}" "${@:5}" > "$log" 2>&1 ||
+    # The report needs the names of units from the messages of systemd, not their descriptions.
+    template/boot.sh "$2" "$3" "systemd.wants=anyqube-report.service \
+        systemd.status_unit_format=combined ${4:-}" "${@:5}" > "$log" 2>&1 ||
         { tail -n 40 "$log"; echo "FAIL: boot $1 ended with an error" >&2; return 1; }
     tr -d '\r' < "$log" | grep -a '^ANYQUBE-' > "$tmp/$1.all" || true
     grep -vE '^ANYQUBE-(HOME|PRIVATE-NAME|OTHER-DISK) ' "$tmp/$1.all" > "$tmp/$1" || true

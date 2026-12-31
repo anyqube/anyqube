@@ -6,3 +6,8 @@ systemd.unit=multi-user.target
 systemd.mask=qubes-rootfs-resize.service
 # It would ask another qube of Qubes OS for the time. There is none here, and the clock is right.
 systemd.mask=qubes-sync-time.timer
+# Fedora tells the console which steps are slow or fail, one per line and without colours. The
+# runner shows the descriptions of the units: "combined" gives only the file name of a slow step.
+systemd.show_status=auto
+systemd.status_unit_format=description
+TERM=dumb

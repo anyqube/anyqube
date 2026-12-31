@@ -3,10 +3,13 @@
 import contextlib
 import json
 import os
+import queue
+import re
 import select
 import signal
 import socket
 import subprocess
+import threading
 import time
 
 import disks
@@ -22,13 +25,79 @@ MAX_LINE = 65536
 STOP_SECONDS = 90
 PRESS_SECONDS = 3  # a VM that still boots can miss the power button
 RETRY_SECONDS = 3
-MAX_NOTES, MAX_TEXT = 100, 200
+MAX_TEXT = 200
+# How many rows of the terminal the text of a VM may fill in one start. First progress stops, then
+# repairs, then failed steps of Fedora, then what stops the VM. So each still has room after those
+# before it.
+PROGRESS, REPAIRS, FAILED, FATAL = 300, 400, 470, 500
+SLOW_SECONDS = 10  # systemd repeats the line of a slow step twice a second
+STEP = re.compile(r"\[[ *]+\] (?:\(\d+ of \d+\) )?A start job is running for (.+)")
+PROBLEM = re.compile(r"\[(?:FAILED|DEPEND| TIME )\] .+")
+# It fails at every start, because the qube may not ask the host for the time. Only our file for
+# qubes-sync-time.service in template/files sets this description. See docs/design.md.
+KNOWN = "[FAILED] Failed to start Update time from ClockVM, which the host refuses."
 
 
-def say(text):
-    """Tell the owner. The terminal may be gone; the qube must still stop cleanly then."""
+MAX_WAITING = 1000  # messages that the terminal has not taken yet
+waiting = None  # these messages, once a VM runs
+
+
+def write(output, data):
+    """The terminal may be gone; the qube must still stop cleanly then."""
     with contextlib.suppress(OSError):
-        os.write(2, f"{text}\n".encode(errors="replace"))
+        os.write(output, data)
+
+
+def say(text, output=2):
+    """Tell the owner. While a VM runs, this never waits for the terminal, which takes nothing after
+    Ctrl-S or when a connection is lost: the runner must go on to watch the firewall rule, the
+    signals and the VM. If too many messages wait, the oldest is lost: the newest can be why the
+    qube ended."""
+    data = f"{text}\n".encode(errors="replace")
+    if waiting is None:
+        write(output, data)
+        return
+    if waiting.full():
+        with contextlib.suppress(queue.Empty):  # the thread has just taken it
+            waiting.get_nowait()
+    waiting.put_nowait((output, data))  # only this thread adds messages, so there is room
+
+
+def deliver(messages):
+    """Runs in a thread of its own, the only one that waits for the terminal."""
+    signal.pthread_sigmask(signal.SIG_BLOCK, signal.valid_signals())  # they are for the main one
+    while True:
+        message = messages.get()
+        if isinstance(message, threading.Event):
+            message.set()
+        else:
+            write(*message)
+
+
+def stop_waiting():
+    """From now on say() does not wait. Call it after the last child has started: a fork copies
+    only one thread."""
+    global waiting  # pylint: disable=global-statement
+    if waiting is None:
+        waiting = queue.Queue(MAX_WAITING)
+        threading.Thread(target=deliver, args=(waiting,), daemon=True).start()
+
+
+def finish(seconds=5):
+    """Before the runner ends, the terminal has a moment to take the last messages."""
+    if waiting is not None:
+        done, end = threading.Event(), time.monotonic() + seconds
+        with contextlib.suppress(queue.Full):
+            waiting.put(done, timeout=seconds)
+            done.wait(max(0, end - time.monotonic()))
+
+
+def columns():
+    """The width of the owner's terminal, or None if the messages go elsewhere."""
+    try:
+        return os.get_terminal_size(2).columns or None
+    except OSError:
+        return None
 
 
 class Control:
@@ -62,11 +131,14 @@ class Control:
 
 
 class Console:
-    """Copies the VM's console to the log, and shows what template/init.c and
-    anyqube-private.sh report. Every program in the VM can write such lines."""
-    def __init__(self, pipe, log):
-        self.pipe, self.log = pipe, log
-        self.line, self.notes, self.failed, self.ready = b"", 0, False, False
+    """Copies the VM's console to the log. While the VM starts, it shows what our own files in it
+    report, and which steps of Fedora are slow or fail. Every program in the VM can write such
+    lines, so each row begins with the name of the qube."""
+    def __init__(self, pipe, log, name="the VM"):
+        self.pipe, self.log, self.name = pipe, log, name
+        self.line, self.failed, self.ready = b"", False, False
+        self.started = False  # set from outside when the start is over
+        self.rows, self.full, self.next = 0, 0, 0
         self.session = False
         os.set_blocking(pipe, False)
 
@@ -87,15 +159,40 @@ class Console:
 
     def show(self, line):
         text = "".join(chr(byte) for byte in line[:2 * MAX_TEXT] if 32 <= byte < 127)
-        note, fail = (text.startswith(f"ANYQUBE-INIT {kind} ") for kind in ("NOTE", "FAIL"))
-        self.notes += note
-        if fail and not self.failed or note and self.notes <= MAX_NOTES:
-            say(f"the VM says: {text[len('ANYQUBE-INIT NOTE '):][:MAX_TEXT]}")
-        elif note and self.notes == MAX_NOTES + 1:
-            say("the VM says more, which is not shown")
-        self.failed |= fail
+        word, _, rest = text.removeprefix("ANYQUBE-INIT ").partition(" ")
+        if not text.startswith("ANYQUBE-INIT "):
+            self.fedora(text)
+        elif word == "FAIL":
+            self.failed = True
+            self.tell(rest, FATAL)
+        elif word in ("NOTE", "PROGRESS") and not self.ready:
+            self.tell(rest, REPAIRS if word == "NOTE" else PROGRESS)
         self.ready |= text == "ANYQUBE-INIT READY"  # the private disk is mounted
         self.session |= text == "ANYQUBE-INIT SESSION"  # programs can open windows
+
+    def fedora(self, text):
+        if self.started:
+            return
+        if PROBLEM.fullmatch(text) and text != KNOWN:
+            self.tell(text, FAILED)
+        elif (step := STEP.fullmatch(text)) and time.monotonic() >= self.next:
+            self.next = time.monotonic() + SLOW_SECONDS
+            self.tell(f"waiting for {step[1]}", PROGRESS)
+
+    def tell(self, text, limit):
+        """Splits what is wider than the terminal. A row that the terminal begins by itself has no
+        name, and could look like a message of the runner."""
+        if limit <= self.full:
+            return
+        text, start = text[:MAX_TEXT], f"{self.name} | "
+        width = max(10, (columns() or MAX_TEXT + len(start)) - len(start))
+        rows = [text[at:at + width] for at in range(0, len(text), width)]
+        if self.rows + len(rows) >= limit:  # the last one is for this
+            self.full = limit
+            rows = ["more, which is not shown"] if self.rows < limit else []
+        self.rows += len(rows)
+        for row in rows:
+            say(start + row)
 
 
 class Space:
@@ -162,7 +259,8 @@ def disk_options(files):
     return options
 
 
-def start(spawn, settings, vhost, cid, console, files=None, windows=None, card=None):
+def start(spawn, settings, vhost, cid, console, files=None, windows=None, card=None,
+          name="the VM"):
     """Start a paused VM. The open device vhost already has the CID.
 
     spawn(arguments, fds, ...) starts a child process that inherits fds. files are the
@@ -178,7 +276,7 @@ def start(spawn, settings, vhost, cid, console, files=None, windows=None, card=N
         kernel, initrd = (f"/proc/self/fd/{files[name].fileno()}" for name in ("kernel", "initrd"))
         extra, words = disk_options(files), disks.kernel_options()
         pipe, output = os.pipe()
-        copy = Console(pipe, console)
+        copy = Console(pipe, console, name)
     machine, memory, more = "q35,accel=kvm,mem-merge=off", str(settings["memory"]), []
     if windows:
         machine += ",nvdimm=on"
@@ -206,6 +304,7 @@ def start(spawn, settings, vhost, cid, console, files=None, windows=None, card=N
     control = Control(ours)
 
     def resume():
+        stop_waiting()
         for command in "qmp_capabilities", "cont":
             control.send(command)
             end, reply = time.monotonic() + 10, {}
@@ -274,6 +373,11 @@ def start(spawn, settings, vhost, cid, console, files=None, windows=None, card=N
                 if start.failed and not why:
                     why = "it does not take commands"
                 ready_at = start.ready_at
+                stops = why or signals
+                if start.answered and not copy.started and not stops:
+                    say(f"{start.name} is ready and takes commands")
+                # Unmounting can fail during a stop. That is no error of the start.
+                copy.started |= bool(start.answered or ready_at is not None and stops)
             if desktop and ready_at is not None:
                 desktop.start_clock()
             if signals is None or not (why or signals):
