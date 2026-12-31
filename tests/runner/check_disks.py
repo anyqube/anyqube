@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Starts qubes with disks. Called by run.sh: "disks", "full" and "guid" use the tiny VM, and
-"fedora", "network", "qrexec", "terminal", "windows" and "xorg" the template. All private disks
-are fake and made here."""
+"anyqube", "fedora", "network", "qrexec", "terminal", "windows" and "xorg" the template. All
+private disks are fake and made here."""
 import array
 import contextlib
 import errno
@@ -22,6 +22,7 @@ import termios
 import time
 
 sys.path.insert(0, "runner")
+import check_anyqube as with_anyqube  # noqa: E402
 import check_guid as with_guid  # noqa: E402
 import check_network as with_network  # noqa: E402
 import lockdown  # noqa: E402
@@ -1249,6 +1250,7 @@ temporary = set(os.listdir("/var/tmp"))
 {"disks": tiny, "fedora": fedora, "full": full, "qrexec": qrexec,
  "guid": lambda: with_guid.run(sys.modules[__name__]),
  "network": lambda: with_network.run(sys.modules[__name__]),
+ "anyqube": lambda: with_anyqube.run(sys.modules[__name__]),
  "terminal": terminal, "windows": windows, "xorg": xorg}[sys.argv[1]]()
 left = processes(), set(os.listdir("/var/tmp")) - temporary
 check(f"nothing is left: {left}", not any(left))
