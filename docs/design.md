@@ -341,8 +341,8 @@ Known limits:
 
 ## Windows
 
-`qubes-guid` of Qubes OS shows the windows of a qube. So far it is only built. The runner does not
-start it yet. Our changes are in `patches/qubes-gui-daemon`:
+`qubes-guid` of Qubes OS shows the windows of a qube. So far only a test uses it, with a program
+that plays the qube. The runner does not start it yet. Our changes are in `patches/qubes-gui-daemon`:
 
 - **All pictures are in the window memory of the qube** (see Runner), not in pages of a Xen
   domain. `qubes-guid` gets it as an open file; `ANYQUBE_WINDOWS` holds its number. It refuses a
@@ -369,7 +369,8 @@ Known limits:
   This must be solved when the runner starts `qubes-guid`.
 - It refuses a window memory of more than 4092 MiB, because an offset in the X protocol has 32 bits.
   The runner allows up to 4096.
-- How the user of `qubes-guid` gets access to the X server of the desktop is not decided.
+- How the user of `qubes-guid` gets access to the X server of the desktop is not decided. The test
+  gives it a cookie of its own.
 - 500 very large windows could use up the memory of the computer: Xwayland probably keeps a copy of
   each. This is not tested.
 - When a qube stops in the middle of a message, `qubes-guid` waits and its windows freeze.
@@ -380,7 +381,7 @@ Known limits:
 | --- | --- | --- |
 | 1 | Build, unit tests, QubesDB and qrexec without a VM | Every push |
 | 2 | Tiny VM on KVM | Every push |
-| 3 | A window on a virtual screen | Not written yet |
+| 3 | Windows of a pretended qube on a virtual screen | Every push |
 | 4 | The official template | Every pull request, and `main` |
 | 5 | GPU, webcam, real USB | By hand, on reviewed code only |
 
