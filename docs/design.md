@@ -367,10 +367,12 @@ that plays the qube. The runner does not start it yet. Our changes are in `patch
   ends if one is outside the memory. It never reads the header.
 - **`qubes-guid` answers a new picture only when the X server no longer reads the old one**, so the
   qube can use those pages again.
-- **Every window and menu has a border in the colour of the qube, 4 pixels wide.** On Qubes OS the
-  window manager draws it around normal windows; Ubuntu's cannot. With the 2 pixels of Qubes OS, a
-  hostile qube could draw a thick false border in another colour just inside the real one, and
-  people would see the false colour. It can still draw one, but the real one is easier to see now.
+- **Normal windows and menus have a border in the colour of the qube, 4 pixels wide.** Tray icons
+  have a border of 1 pixel or none. On Qubes OS the window manager draws it around normal windows;
+  Ubuntu's cannot. With the 2 pixels of Qubes OS, a hostile qube could draw a thick false border in
+  another colour just inside the real one, and people would see the false colour. It can still draw
+  one. The maintainer looked at the 4 pixels on a real Ubuntu 26.04 desktop on 31 December 2026:
+  they are easy to see at 100, 125 and 150 %.
 - **The border costs 4 pixels at each edge of the picture**, because it covers them. A window of 8
   pixels or less in width or height shows only border.
 - **The title bar does not have the colour of the qube** (decision of the maintainer, 31 December
