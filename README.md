@@ -60,10 +60,11 @@ libraries and `runner/qrexec_policy.py` must be readable for everyone too.
 `tmux` on the host, and `runner/` must be readable for everyone. The last line shows the name of
 the qube.
 
-That terminal is a `tmux` session, but the keys of `tmux` are switched off. You cannot scroll back
-to earlier output: use `COMMAND | less` for long output. In a terminal window like those of GNOME
-the mouse wheel sends arrow keys: at a prompt it brings up earlier commands, not earlier output,
-and in `less` it scrolls. Other terminal windows may do something else.
+That terminal is a session of `tmux`, a program that draws the terminal in your window. The keys of
+`tmux` are switched off, and you cannot scroll back to earlier output. For long output use
+`COMMAND | more`, which only goes forwards, or `COMMAND > FILE` and then `nano FILE`, which goes
+both ways. In a window like those of GNOME the mouse wheel sends arrow keys: at a prompt it brings
+up earlier commands, not earlier output. Other windows may do something else.
 
 The tests that start such a qube refuse to run on a Qubes computer.
 

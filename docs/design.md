@@ -204,12 +204,12 @@ Known limits:
 - A command that is cut off because Fedora stops normally ends with 129, not 0. This depends on the
   order in which Fedora ends its processes, so it is not guaranteed.
 - The terminal is a `tmux` session, and earlier output cannot be scrolled back: tmux fills the
-  screen, so the window of the host has no earlier lines. `COMMAND | less` shows long output.
-- In that terminal the mouse wheel does not show earlier output. Seen with tmux 3.6 in a window of
-  VTE 0.84, the library of GNOME's terminals, with a shell of Ubuntu in place of a qube: the window
-  turns each step of the wheel into three arrow keys. At a prompt they bring up earlier commands,
-  also in place of a half typed one. `less` scrolls, and `vi` moves its cursor. A program that
-  asked for the mouse gets the wheel itself. Other terminal windows were not tried.
+  screen, so the window of the host has no earlier lines. The template has `more`, which only goes
+  forwards when it reads from a pipe, and `nano`, which goes both ways in a file.
+- In that terminal the mouse wheel does not show earlier output. Seen with a qube, tmux 3.6 and a
+  window of VTE 0.84, the library of GNOME's terminals: the window turns each step of the wheel into
+  three arrow keys. At a prompt they bring up earlier commands, also in place of a half typed one.
+  `more` ignores them, and `nano` moves its cursor. Other windows were not tried.
 - After `kill -9` of `command.py --terminal` the terminal keeps the screen of tmux until `reset`, and
   an empty directory stays until the qube ends. After `kill -9` of `sudo` it also stays raw.
 - Each refusal also logs "connection to socket failed". That is `policy.sock`, see Runner, and

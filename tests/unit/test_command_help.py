@@ -12,8 +12,8 @@ class CommandHelp(unittest.TestCase):
     def test_terminal(self):
         text = subprocess.check_output([sys.executable, COMMAND, "--help"], text=True)
         text = " ".join(text.split())  # the lines are as long as the terminal is wide
-        for part in ("It is a tmux session", "keys of tmux are switched off",
-                     "cannot scroll back to earlier output", "COMMAND | less",
+        for part in ("It is a session of tmux", "its keys are switched off",
+                     "cannot scroll back to earlier output", "COMMAND | more",
                      "mouse wheel sends arrow keys", "earlier commands, not earlier output"):
             with self.subTest(part):
                 self.assertIn(part, text)
