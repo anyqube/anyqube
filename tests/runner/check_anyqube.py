@@ -74,6 +74,20 @@ def check_windows(t, person, anyqube):
                                     "/proc/[0-9]*/comm | cut -d/ -f3)")[0] == 0
             and t.wait_for(lambda: corner() is None, 20))
     client.wait(20)
+    found = anyqube("run", "one", "sudo", "-n", "id", "-u")
+    t.check(f"sudo in the qube asks for no password: {found}", found[:2] == (0, b"0\n"))
+    found = anyqube("run", "one", "sudo", "-n", "visudo", "-c")
+    t.check(f"  and its rules are in order: {found}", found[0] == 0)
+    found = anyqube("run", "one", "sudo", "-n", "runuser", "-u", "nobody", "--", "sh", "-c",
+                    "id -un; sudo -n true; echo $?")
+    t.check(f"  and refuse another user than ours: {found}", found[:2] == (0, b"nobody\n1\n"))
+    # What dnf runs after each installation. There is no internet here to install something.
+    actions = "/etc/dnf/libdnf5-plugins/actions.d/qubes-post-update.actions"
+    found = anyqube("run", "one", "sudo", "-n", "sh", "-c",
+                    f"grep '^post_transaction' {actions} | cut -d: -f5- | sh -x 2>&1")
+    t.check(f"an installation shows no error of Qubes OS: {found}", b"PostInstall" in found[1]
+            and not any(text in found[1] for text in (
+                b"refused", b"FeaturesRequest", b"Failed to read")))
 
 
 def run(t):  # pylint: disable=too-many-statements,too-many-locals
@@ -143,11 +157,11 @@ findmnt -nro OPTIONS "$PWD"; findmnt -nro OPTIONS "$PWD/checkout"
 echo "command: $ANYQUBE_COMMAND"\n""", encoding="utf-8")
     probe.chmod(0o755)
     made = subprocess.check_output(["unshare", "--mount", "bash", TOP / "runner/enter.sh", TOP,
-                                    "one", "{}", "probe.sh"], text=True, umask=0o077).splitlines()
+                                    "one", "{}", "anyqube", "probe.sh"], text=True, umask=0o077).splitlines()
     probe.unlink()
     t.check(f"enter.sh sets the umask and the rights: {made}",
             made[:4] == ["0022", "755 root", "700 root", "644 root"])
-    t.check("  and tells the runner that ./bin/anyqube started it", made.pop() == "command: 1")
+    t.check("  and tells the runner how the user calls anyqube", made.pop() == "command: anyqube")
     options = [set(line.split(",")) for line in made[4:]]
     t.check("  and its mounts allow no device and no setuid, and the checkout no write",
             len(options) == 2 and all({"nosuid", "nodev"} <= found for found in options)
@@ -165,6 +179,11 @@ echo "command: $ANYQUBE_COMMAND"\n""", encoding="utf-8")
     one = start("one", cwd=USB)  # as from a folder on that disk
     # Nothing in between: xterm must work from the moment of this line.
     one[0].shows("one says when windows can open", b"can now open windows", 120)
+    # As after the step "Install" of the guide, from any folder.
+    found = subprocess.run(["anyqube", "run", "one", "echo", "by its name"], capture_output=True,
+                           timeout=60, check=False, **{**person, "cwd": "/", "env": {
+                               **person["env"], "PATH": f"{TOP}/bin:{person['env']['PATH']}"}})
+    t.check(f"anyqube works through the PATH: {found}", found.stdout == b"by its name\n")
     # Without this line the runner would say the same, but only after 30 seconds.
     t.check("  because the qube said so",
             b"\nANYQUBE-INIT SESSION" in (t.RUN / "one.log").read_bytes())

@@ -48,7 +48,8 @@ class Settings(unittest.TestCase):
         self.assertNotEqual(one.pop("/qubes-random-seed"), two.pop("/qubes-random-seed"))
         self.assertEqual(one, {
             "/name": "a", "/qubes-timezone": "Area/City", "/qubes-vm-type": "AppVM",
-            "/qubes-vm-persistence": "rw-only", "/qubes-service/meminfo-writer": "0",
+            "/qubes-vm-persistence": "rw-only", "/qubes-vm-updateable": "False",
+            "/qubes-service/meminfo-writer": "0",
             "/qubes-gui-enabled": "False"})
         windows = run.qube_settings("a", "Area/City", "de+nodeadkeys")
         windows.pop("/qubes-random-seed")

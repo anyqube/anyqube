@@ -151,7 +151,8 @@ def qube_settings(name, zone, keyboard=None):
     keyboard comes from host_keyboard, or is None for a qube without windows."""
     windows = {"/default-user": "user", "/qubes-gui-domain-xid": "0", "/keyboard-layout": keyboard}
     return {"/name": name, "/qubes-timezone": zone, "/qubes-vm-type": "AppVM",
-            "/qubes-vm-persistence": "rw-only", "/qubes-service/meminfo-writer": "0",
+            "/qubes-vm-persistence": "rw-only", "/qubes-vm-updateable": "False",
+            "/qubes-service/meminfo-writer": "0",
             "/qubes-gui-enabled": str(bool(keyboard)), **(windows if keyboard else {}),
             "/qubes-random-seed": base64.b64encode(os.urandom(64)).decode()}
 

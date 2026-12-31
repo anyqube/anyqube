@@ -66,10 +66,10 @@ class Guid(unittest.TestCase):
         with mock.patch.dict(os.environ):
             os.environ.pop("ANYQUBE_COMMAND", None)
             self.assertIn("runner/command.py --terminal a", guid.advice("a", {}))
-            os.environ["ANYQUBE_COMMAND"] = "1"
+            os.environ["ANYQUBE_COMMAND"] = "anyqube"
             text = guid.advice("a", {})
-        self.assertIn("./bin/anyqube start --no-windows a.", text)
-        self.assertIn("./bin/anyqube terminal a ", text)
+        self.assertIn("windows: anyqube start --no-windows a.", text)
+        self.assertIn("terminal, anyqube terminal a ", text)
         self.assertNotIn("runner/", text)
 
     def windows(self):
@@ -100,7 +100,7 @@ class Guid(unittest.TestCase):
 
     def test_a_screen_that_is_not_there(self):
         for command, good, bad in (("", "--console", "your desktop"),
-                                   ("1", "your desktop", "--console")):
+                                   ("anyqube", "your desktop", "--console")):
             windows, _ = self.windows()
             windows.process.kill()
             windows.process.wait()

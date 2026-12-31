@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Says which packages of Ubuntu are missing, and how to get them. "make" runs this first, and
-./bin/anyqube start uses it."""
+./bin/anyqube start uses it. The guide in README.md names the same packages."""
 import os
 import pathlib
 import shutil
