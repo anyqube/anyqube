@@ -231,7 +231,8 @@ sed -u "s/goto refuse/accept/g" | REAL "$@"
     passt = pathlib.Path("/proc", str(child(a, "passt")))
     check("passt has no rights", internet.has_no_rights(
         (passt / "status").read_text(), user, True))
-    print("    AppArmor:", (passt / "attr/apparmor/current").read_text().strip("\0\n"))
+    found = (passt / "attr/apparmor/current").read_text().strip("\0\n")
+    check(f"  and AppArmor limits it, profile: {found}", found == "passt (enforce)")
     for qube in a, b:
         check_refused(qube, "at first")
     internet.run("nft", "add", "table", "inet", "decoy")
