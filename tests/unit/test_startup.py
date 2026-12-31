@@ -399,24 +399,33 @@ class Messages(unittest.TestCase):
 
 def in_terminal(test):
     """During this test the error output is a real terminal. A failure must not leave the test before
-    the old output is back: unittest writes it at once."""
+    the old output is back: unittest writes it at once. An alarm ends every wait, also those of the
+    code under test."""
+    def too_late(*_):
+        raise AssertionError("the test waits for ever")
+
     @functools.wraps(test)
     def run_test(self):
         self.ours, theirs = os.openpty()
         self.readers, saved = {self.ours}, os.dup(2)
         os.dup2(theirs, 2)
         os.close(theirs)
+        before = signal.signal(signal.SIGALRM, too_late)
         try:
             with mock.patch.object(qemu, "waiting", None):
                 try:
+                    signal.alarm(30)
                     test(self)
                 finally:
+                    signal.alarm(10)
                     self.close()
                     # Nothing of this test may reach the old output or the next test.
                     while qemu.waiting and not qemu.waiting.empty():
                         time.sleep(0.01)
                     qemu.finish()
         finally:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, before)
             os.dup2(saved, 2)
             os.close(saved)
     return run_test
