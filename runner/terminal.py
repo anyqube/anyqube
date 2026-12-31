@@ -55,6 +55,14 @@ curses.setupterm()
 sys.exit(not (curses.tigetstr("clear") and curses.tigetstr("cup")))"""
 
 
+def letters():
+    """Settings for tmux: a letter typed while scrolled back leads back and is not lost."""
+    for letter in map(chr, [*range(0x21, 0x7f), *range(0xc0, 0x180)]):  # ASCII and Latin
+        quote = '"' if letter == "'" else "'"
+        yield (f"bind-key -T copy-mode {quote}{letter}{quote} "
+               f"'send-keys -X cancel ; send-keys -H {letter.encode().hex(' ')}'\n")
+
+
 def run(client, folder, name, user, environment):
     """Returns the exit code of the shell in the qube. The caller has given up root."""
     environment = {**environment, "TERM": os.environ.get("TERM", ""), "LANG": "C.UTF-8"}
@@ -75,9 +83,12 @@ def run(client, folder, name, user, environment):
     for number in signal.SIGHUP, signal.SIGTERM, signal.SIGINT:
         signal.signal(number, stop)
     try:
+        with open(f"{place}/letters", "w", encoding="utf-8") as file:  # too long for arguments
+            file.writelines(letters())
         # tmux would run "#(...)" in status-left, but check_name does not allow such a name.
         tmux = subprocess.Popen(
-            ["tmux", "-S", f"{place}/socket", "-f", SETTINGS, "new-session",
+            ["tmux", "-S", f"{place}/socket", "-f", SETTINGS, "-f", f"{place}/letters",
+             "new-session",
              sys.executable, "-I", os.path.abspath(__file__), client, folder, name, user,
              f"{place}/code", ";", "set", "status-left", f" qube {name} "],
             env=environment, cwd="/")
