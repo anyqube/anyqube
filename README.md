@@ -20,6 +20,7 @@ make test-vm    # level 2: boots a tiny VM, needs Linux with KVM
 make test-memory  # level 2: only the speed of memory shared with a tiny VM
 make test-qubesdb  # level 1: passes settings between two QubesDB daemons, no VM
 make test-qrexec   # level 1: qrexec's own socket tests with our vchan library, no VM
+make test-windows  # level 3: builds the program that shows the windows of a qube, no VM
 make test-template  # level 4: downloads the official template (650 MB) and boots it
 ```
 
@@ -31,6 +32,11 @@ namespaces. It fetches a pinned QubesDB into `build/` and installs nothing. Do n
 QubesDB from `build/` by hand on a Qubes computer: it would replace the real sockets.
 `make test-qrexec` works the same way, and the same warning holds for qrexec. It also needs
 the PAM headers and Python's `psutil`.
+
+`make test-windows` needs `git`, network access and these packages: `gcc`, `make`, `pkg-config`,
+`libc6-dev`, `libx11-dev`, `libx11-xcb-dev`, `libxext-dev`, `libxcb1-dev`, `libxcb-shm0-dev`,
+`libxcb-util-dev`, `libpng-dev`, `libnotify-dev` and `libconfig-dev`. It fetches a pinned
+`qubes-guid` into `build/` and installs nothing.
 
 `make test-runner-fedora` starts the template with the runner. It needs what `make test-vm` and
 `make test-template` need, and `passt`, `nftables` and `iproute2`. Two checkouts can run it, or `make test-vm`, at the same time.

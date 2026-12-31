@@ -7,7 +7,7 @@ PACKAGES ?=
 # The parts of test-runner-fedora. CI spreads them over its jobs.
 FEDORA_TESTS ?= terminal network qrexec windows fedora
 
-.PHONY: test test-vm test-memory test-qubesdb test-qrexec test-template test-runner-fedora test-passt clean
+.PHONY: test test-vm test-memory test-qubesdb test-qrexec test-template test-runner-fedora test-passt test-windows clean
 VCHAN_SRC := $(addprefix vchan-vsock/,init.c io.c ring.c socket.c)
 VCHAN_HDR := $(wildcard vchan-vsock/*.h)
 
@@ -16,7 +16,7 @@ test: $(B)/unit_hello $(B)/unix_client $(B)/unit_vchan $(B)/vchan_host $(B)/unit
 	$(B)/unit_vchan
 	$(B)/unit_memory
 	python3 -m unittest discover -s tests/unit -v
-	for f in tests/vsock/*.sh tests/disks/run.sh tests/memory/run.sh tests/qubesdb/*.sh tests/qrexec/*.sh tests/runner/*.sh tests/runner/network-files/etc/*.sh tests/passt/run.sh scripts/*.sh template/*.sh template/files/etc/*.sh tests/template/*.sh tests/template/files/etc/*.sh; do bash -n $$f || exit 1; done
+	for f in tests/vsock/*.sh tests/disks/run.sh tests/memory/run.sh tests/qubesdb/*.sh tests/qrexec/*.sh tests/runner/*.sh tests/runner/network-files/etc/*.sh tests/passt/run.sh tests/windows/*.sh scripts/*.sh template/*.sh template/files/etc/*.sh tests/template/*.sh tests/template/files/etc/*.sh; do bash -n $$f || exit 1; done
 
 test-vm: $(B)/init $(B)/vchan_host $(B)/libvchan.so $(B)/template_init $(B)/disks_load
 	tests/vsock/run.sh
@@ -51,6 +51,9 @@ test-runner-fedora: $(B)/template_init $(B)/libvchan.so
 	HOST_ONLY=1 tests/qrexec/build.sh
 	for test in $(FEDORA_TESTS); do tests/runner/run.sh $$test || exit 1; done
 	template/fetch.sh # checks that the template is unmodified
+
+test-windows: $(B)/libvchan.so
+	tests/windows/build.sh
 
 test-passt:
 	tests/passt/run.sh

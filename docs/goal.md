@@ -43,19 +43,19 @@ A dedicated NVIDIA GPU, or another PCI device, is optional.
 
 Each one is useful to test alone, and builds on those before it.
 
-| | Milestone | Done when | State |
-| --- | --- | --- | --- |
-| 1 | Channel | A VM and its host exchange data through our vchan library | Done |
-| 2 | Boot | A rebuilt Fedora template starts with a fake private disk, and `/home` survives a rebuild | Issue #3 |
-| 3 | Settings | The qube takes its hostname and time zone from the host | Issue #4 |
-| 4 | Commands | The host runs a program in the qube, and requests without a rule are refused | Issue #5 |
-| 5 | Network | The qube reaches the internet, and the host enforces its firewall rules | No issue yet |
-| 6 | Windows | A program in the qube shows a usable window on the desktop, with clipboard | No issue yet |
-| 7 | Sound | Video plays with sound, and the microphone works when allowed | No issue yet |
-| 8 | Real use | A copy of a real qube from a backup is used for a normal working day | No issue yet |
-| 9 | Devices | A USB device, then optionally a GPU, works in the qube | No issue yet |
+The channel, boot, settings and commands already work with the official Fedora template
+and a fake private disk.
 
-Milestone 8 is done by the maintainer on his own computer, never in CI.
+| Version | Done when |
+| --- | --- |
+| [0.1 Fedora with network and windows](https://github.com/anyqube/anyqube/milestone/1) | A Fedora program shows its window on the desktop and reaches the internet |
+| [0.2 Daily use](https://github.com/anyqube/anyqube/milestone/2) | The maintainer can work in a test qube all day. With copy and paste, copying files, and sound |
+| [0.3 Ready for real data](https://github.com/anyqube/anyqube/milestone/3) | Everything that must be safe before a real qube is finished. With firewall rules per qube |
+
+Not planned in a version yet: moving qubes from Qubes OS, USB devices and a GPU. The
+maintainer looks at them again after 0.1.
+
+Only the maintainer uses a real qube, on their own computer and never in CI.
 
 ## How to judge an idea
 

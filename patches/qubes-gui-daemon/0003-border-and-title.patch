@@ -1,0 +1,48 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+Every window has the coloured border, and the name of the qube is in its title from the start.
+On Qubes OS the window manager does both.
+
+diff --git a/gui-daemon/xside.c b/gui-daemon/xside.c
+index 9816d20..48f6095 100644
+--- a/gui-daemon/xside.c
++++ b/gui-daemon/xside.c
+@@ -336,6 +336,7 @@ static void get_frame_gc(Ghandles * g, const char *name)
+ static Window mkwindow(Ghandles * g, struct windowdata *vm_window)
+ {
+     char *gargv[1] = { NULL };
++    char title[sizeof(g->vmname) + 3]; /* Anyqube: until the qube sends one */
+     Window child_win;
+     XSizeHints my_size_hints;    /* hints for the window manager */
+     int i;
+@@ -357,8 +358,9 @@ static Window mkwindow(Ghandles * g, struct windowdata *vm_window)
+                     CWOverrideRedirect | CWBackPixel, &attr);
+     /* pass my size hints to the window manager, along with window
+        and icon names */
++    snprintf(title, sizeof(title), "[%s]", g->vmname);
+     (void) XSetStandardProperties(g->display, child_win,
+-                      "VMapp command", "Pixmap", None,
++                      title, title, None,
+                       gargv, 0, &my_size_hints);
+     if (g->time_win != None)
+         XChangeProperty(g->display, child_win, g->wm_user_time_window,
+@@ -2359,11 +2361,6 @@ static void do_shm_update(Ghandles * g, struct windowdata *vm_window,
+ 
+     /* initial sanitize end */
+ 
+-    if (!vm_window->override_redirect) {
+-        // Window Manager will take care of the frame...
+-        border_width = 0;
+-    }
+-
+     if (vm_window->is_docked) {
+         if (g->trayicon_border) {
+             border_width = 1;
+@@ -4469,7 +4466,7 @@ static void parse_cmdline(Ghandles * g, int argc, char **argv)
+     g->qrexec_clipboard = 0;
+     g->nofork = 0;
+     g->kill_on_connect = 0;
+-    g->prefix_titles = 0;
++    g->prefix_titles = 1; /* Anyqube: always, not only with -T */
+     memset(g->extra_props, 0, MAX_EXTRA_PROPS * sizeof(struct extra_prop));
+     memset(g->screensaver_names, 0, MAX_SCREENSAVER_NAMES * sizeof(char*));
+ 
