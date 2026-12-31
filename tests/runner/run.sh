@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Usage: run.sh [anyqube|disks|fedora|full|guid|hangs|network|qrexec|terminal|windows|xorg]
+# Usage: run.sh [anyqube|disks|fedora|full|guid|hangs|network|qrexec|terminal|windows|xorg|xterm]
 # Builds a tiny VM with QubesDB in it and runs check.py, which starts it with the runner.
 # With an argument it runs check_disks.py instead; "disks", "full" and "guid" need the tiny VM too.
 # The runner then also starts qrexec-daemon, so these refuse to run on a Qubes computer.
@@ -29,6 +29,7 @@ qrexec=build/qrexec/src
 export LD_LIBRARY_PATH=$PWD/build:$PWD/$qdb/client
 # Fedora runs with what "make" built, the tiny VM with what the test built.
 path=/mnt/build/programs libraries=/mnt/build/programs
+if [ "$mode" = xterm ]; then path+=:/mnt/build/windows libraries+=:/mnt/build/windows; fi
 
 if [[ " disks full guid " = *" $mode "* ]] || [ -z "$mode" ]; then
     path=/mnt/$qdb/daemon:/mnt/$qdb/client:/mnt/$qrexec/daemon:/mnt/build/windows

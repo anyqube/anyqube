@@ -79,7 +79,7 @@ class TemplateCheck(unittest.TestCase):
             for name, text in (
                     ("tests/runner/run.sh", 'echo "$1" >> ran; [ "$1" != network ]'),
                     *((name, "") for name in ("template/fetch.sh", "tests/qubesdb/build.sh",
-                                              "tests/runner/make.py"))):
+                                              "tests/windows/build.sh", "tests/runner/make.py"))):
                 (top / name).parent.mkdir(parents=True, exist_ok=True)
                 (top / name).write_text(f"#!/bin/bash\n{text}\n", encoding="utf-8")
                 (top / name).chmod(0o755)

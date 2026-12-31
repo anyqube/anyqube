@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Starts qubes with disks. Called by run.sh: "disks", "full" and "guid" use the tiny VM, and
-"anyqube", "fedora", "hangs", "network", "qrexec", "terminal", "windows" and "xorg" the
+"anyqube", "fedora", "hangs", "network", "qrexec", "terminal", "windows", "xorg" and "xterm" the
 template. All private disks are fake and made here."""
 import array
 import contextlib
@@ -26,6 +26,7 @@ import check_anyqube as with_anyqube  # noqa: E402
 import check_startup as with_startup  # noqa: E402
 import check_guid as with_guid  # noqa: E402
 import check_network as with_network  # noqa: E402
+import check_xterm as with_xterm  # noqa: E402
 import lockdown  # noqa: E402
 import reports  # noqa: E402
 import window_memory  # noqa: E402
@@ -221,13 +222,18 @@ def worked(qube):
     return found.groups()
 
 
-def set_zone(zone):
-    """Changes the time zone of the host, in a copy of /etc that only this test sees."""
+def own_etc():
+    """Makes a copy of /etc that only this test sees."""
     copy = RUN / "etc"
     if not copy.exists():
         # Some files cannot be read here. The test needs none of them.
         subprocess.run(["cp", "-rd", "/etc", copy], stderr=subprocess.DEVNULL, check=False)
         subprocess.run(["mount", "--bind", copy, "/etc"], check=True)
+
+
+def set_zone(zone):
+    """Changes the time zone of the host."""
+    own_etc()
     pathlib.Path("/etc/localtime").unlink(missing_ok=True)
     pathlib.Path("/etc/localtime").symlink_to(f"/usr/share/zoneinfo/{zone}")
 
@@ -334,8 +340,8 @@ exec REAL "$1" $(($2 > 3 ? $2 - 1 : 4)) "$3"
 
 
 def pretend_windows():
-    """A program in place of qubes-guid, and a screen that does not exist: Fedora has no windows
-    yet, and the job has no X server. check_guid.py tests the real one. It says that it has
+    """A program in place of qubes-guid, and a screen that does not exist. The window program of
+    Fedora waits for the real one, which check_guid.py and check_xterm.py test. It says that it has
     connected in the same way."""
     folder = RUN / "pretended"
     folder.mkdir()
@@ -1211,8 +1217,11 @@ def xorg():
     found = [command("a", f"python3 -c '{OPEN % number}'", "--root") for number in (group, 65534)]
     check(f"  the group can, and others cannot: {found}",
           found[0][0] == 0 and b"PermissionError" in found[1][2])
-    found = root("a", "systemctl show -P Result qubes-gui-agent")
-    check(f"the Qubes agent is skipped: {found}", found == "exec-condition")
+    found = root("b", "systemctl show -P Result qubes-gui-agent")
+    check(f"without windows the Qubes agent is skipped: {found}", found == "exec-condition")
+    found = root("a", "systemctl is-active qubes-gui-agent")
+    check(f"  and with windows it runs: {found}", found == "active")
+    root("a", "systemctl stop qubes-gui-agent")  # it has the terminal that the X server needs
     for change, skipped in (("write /qubes-gui-enabled True", False),
                             ("rm /qubes-gui-enabled", True)):
         found = root("b", f"qubesdb-{change} && systemctl stop qubes-gui-agent; systemctl start "
@@ -1284,7 +1293,8 @@ tests = {
     "guid": lambda: with_guid.run(sys.modules[__name__]),
     "network": lambda: with_network.run(sys.modules[__name__]),
     "anyqube": lambda: with_anyqube.run(sys.modules[__name__]),
-    "terminal": terminal, "windows": windows, "xorg": xorg}
+    "terminal": terminal, "windows": windows, "xorg": xorg,
+    "xterm": lambda: with_xterm.run(sys.modules[__name__])}
 reports.run(tests[sys.argv[1]], check)
 left = processes(), set(os.listdir("/var/tmp")) - temporary
 check(f"nothing is left: {left}", not any(left))

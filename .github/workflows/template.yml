@@ -28,7 +28,7 @@ jobs:
           - part: commands
             run: make test-runner-fedora FEDORA_TESTS="terminal network qrexec xorg hangs"
           - part: settings
-            run: make test-runner-fedora FEDORA_TESTS="windows fedora anyqube"
+            run: make test-runner-fedora FEDORA_TESTS="windows fedora anyqube xterm"
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     env:
@@ -40,7 +40,9 @@ jobs:
       - name: Install QEMU and the package tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 cpio rpm libsystemd-dev tmux passt nftables
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 cpio rpm libsystemd-dev tmux passt nftables \
+            xvfb python3-xlib pkg-config libx11-dev libx11-xcb-dev libxext-dev libxcb1-dev libxcb-shm0-dev \
+            libxcb-util-dev libpng-dev libnotify-dev libconfig-dev
       - name: Allow KVM without root
         run: sudo chmod 666 /dev/kvm
       - name: Load vhost-vsock

@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Replaces the Qubes file of the same name. The host takes no icons, and refuses each call.
+[Desktop Entry]
+Type=Application
+Name=Window icon updater
+Exec=/usr/lib/qubes/icon-sender
+Hidden=true
