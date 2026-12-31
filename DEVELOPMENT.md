@@ -49,21 +49,23 @@ in that directory. `make test-runner-fedora` also keeps there what it downloads.
 ## Build what a VM needs
 
 Do this in a new checkout before the steps of the next section. It needs the packages that
-`make test-vm` and `make test-template` need, and downloads the official template (650 MB) and more.
+`make test-vm`, `make test-windows` and `make test-template` need, and downloads the official
+template (650 MB) and more.
 
 ```
 make build/libvchan.so build/libxengnttab.so
 template/fetch.sh
 SYSTEMD=1 tests/qubesdb/build.sh
 HOST_ONLY=1 tests/qrexec/build.sh
+tests/windows/build.sh
 ```
 
 Nothing is installed, so give `sudo` the paths of the programs and their libraries. In the
 directory of the checkout:
 
 ```
-programs=$PWD/build/qubesdb/src/daemon:$PWD/build/qubesdb/src/client:$PWD/build/qrexec/src/daemon
-libraries=$PWD/build:$PWD/build/qubesdb/src/client:$PWD/build/qrexec/src/libqrexec
+programs=$PWD/build/qubesdb/src/daemon:$PWD/build/qubesdb/src/client:$PWD/build/qrexec/src/daemon:$PWD/build/windows
+libraries=$PWD/build:$PWD/build/qubesdb/src/client:$PWD/build/qrexec/src/libqrexec:$PWD/build/windows
 sudo env PATH="$programs:$PATH" LD_LIBRARY_PATH="$libraries" runner/run.py FILE
 ```
 

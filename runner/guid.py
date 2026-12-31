@@ -111,6 +111,12 @@ class Windows:
             files = os.listdir(self.folder)
             self.connected = "appviewer.lock" in files and self.booting not in files
 
+    def close(self):
+        """Without this its private directory, with the cookie, would outlive qubes-guid."""
+        if self.folder is not None:
+            os.close(self.folder)
+            self.folder = None
+
     def news(self):
         """What to tell the owner, once. If connected is False then, the windows have never worked
         and the qube must stop. qubes-guid also ends when QEMU does, and that is no
@@ -123,9 +129,7 @@ class Windows:
         why = (f"qubes-guid for the screen {self.display} ended with code {code} before it "
                "connected to the qube; its own messages are in the log of --console")
         if code is not None:
-            if self.folder is not None:  # the cookie is there too
-                os.close(self.folder)
-                self.folder = None
+            self.close()
             self.since = self.since or now
             if now - self.since < 1:
                 return None

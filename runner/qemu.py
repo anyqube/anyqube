@@ -263,6 +263,8 @@ def start(spawn, settings, vhost, cid, console, files=None, windows=None, card=N
                 began = now
                 say(f"stopping the VM, which can take up to {STOP_SECONDS} seconds")
                 space.stop()
+                if desktop:
+                    desktop.close()  # nobody asks for its news any more
             # Closing a terminal can send several signals at once. They count as one.
             if signals and signals[-1] - signals[0] > 1:
                 return "the VM was killed because of a second signal"

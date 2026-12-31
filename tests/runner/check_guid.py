@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Shows windows of the tiny VM on a virtual screen, with the runner and qubes-guid. Called by
 check_disks.py."""
+import contextlib
 import os
 import pathlib
 import re
@@ -87,6 +88,15 @@ def places(cid):
     return found
 
 
+def holds(qube, device):
+    """Whether the runner of this qube has something open on this device."""
+    found = []
+    for link in pathlib.Path(f"/proc/{qube.runner.pid}/fd").iterdir():
+        with contextlib.suppress(OSError):  # closed again
+            found.append(link.stat().st_dev)
+    return device in found
+
+
 def run(base):  # pylint: disable=too-many-locals,too-many-statements
     from Xlib import X, XK  # pylint: disable=import-outside-toplevel
     from Xlib.ext import xtest  # pylint: disable=import-outside-toplevel
@@ -152,9 +162,15 @@ def run(base):  # pylint: disable=too-many-locals,too-many-statements
         pixels = [value & 0xffffff for (value,) in struct.iter_unpack("<I", data)]
         rows = [pixels[at:at + place.width] for at in range(0, len(pixels), place.width)]
         edge = {*rows[0], *rows[-1], *(row[0] for row in rows), *(row[-1] for row in rows)}
-        # The border is 2 or 4 pixels wide, so do not look at the first 8.
+        # The border is 4 pixels wide, so do not look at the first 8.
         return edge == {border} and {p for row in rows[8:-8] for p in row[8:-8]} == inside
 
+    # Not every computer has zenity. Only this test sees this one.
+    os.mkdir("/run/extra")
+    shutil.copy("/usr/bin/true", "/run/extra/zenity")
+    subprocess.run(["mount", "-t", "overlay", "-o", "lowerdir=/run/extra:/usr/bin", "overlay",
+                    "/usr/bin"], check=True)
+    os.environ["SECRET_OF_ROOT"] = "invented"
     look = base.replaced("qubes-guid", """(exec 9<>/proc/self/fd/$ANYQUBE_WINDOWS) && echo writable
 echo "the window memory:" $(grep flags /proc/self/fdinfo/$ANYQUBE_WINDOWS)
 exec REAL "$@"
@@ -184,9 +200,15 @@ exec REAL "$@"
         check("  and the cookie of this screen only, for itself only",
               (cookie.st_uid, cookie.st_mode & 0o777) == (user, 0o400)
               and (folder / "cookie").read_bytes() == own)
+        check("  and no zenity, which could ask something", os.path.isfile("/usr/bin/zenity")
+              and pathlib.Path(f"/proc/{pid}/root/usr/bin/zenity").is_char_device())
         check("  and no other process sees that directory", places(cids[name]) == [str(pid)])
     check("the cookie is not in the directory that all share",
           not os.path.exists("/run/qubes/cookie"))
+    names = {line.split("=")[0] for line in pathlib.Path(
+        f"/proc/{pids['b']}/environ").read_text().split("\0") if line}
+    check(f"qubes-guid gets only what it needs from the environment of root: {names}", names == {
+        "PATH", "DISPLAY", "XAUTHORITY", "ANYQUBE_WINDOWS", "LD_LIBRARY_PATH"})
     said = a.log.read_text(errors="replace")
     check("qubes-guid gets the window memory read-only, and cannot change that",
           re.search("the window memory: flags: 0[0-7]*0\r?\n", said) and "writable" not in said
@@ -229,12 +251,14 @@ exec REAL "$@"
           and clipboard.read_text() == "of the host"
           and screen.get_selection_owner(screen.intern_atom("CLIPBOARD")) == X.NONE)
 
+    device = os.stat(f"/proc/{pids['a']}/root/run/qubes").st_dev
+    check("the runner looks into the private directory", holds(a, device))
     os.kill(pids["a"], signal.SIGKILL)
     check("the runner says that the windows are gone", wait_for(lambda: GONE in a.said(), 10))
     time.sleep(2)
     check(f"  and says it once, in one line: {a.said()!r}", a.said().count("\n") == 1)
     check("  and the qube runs on", runs(a) and not window("a"))
-    check("  and the cookie is gone", not places(cids["a"]))
+    check("  and the cookie is gone", not places(cids["a"]) and not holds(a, device))
     check("  and the other qube keeps its window", right("b", 0x3465a4, {PICTURE}))
     stop(a)
     a = base.Qube("a", windows=True, label="black")
@@ -298,6 +322,29 @@ exec REAL "$@"
     check("  and the runner says how to go on", advised(silent))
     check("  and the disk was stopped cleanly", not base.needs_recovery(private))
     check("  and qubes-guid is gone", not guids())
+    private = base.new_private("slow")
+    slow = base.Qube("slow", windows=True, label="green", private=private, template=template,
+                     modules=base.DISKS / "modules")
+    check("a qube with a private disk has a window", wait_for(
+        lambda: right("slow", 0x73d216, {PICTURE}), 30))
+    subprocess.run(["qubesdb-cmd", "-c", "write", "-d", "slow", "/disk", "use it"], check=True)
+    check("  and uses its disk", wait_for(lambda: base.needs_recovery(private), 10))
+    pid = guids()["slow"]
+    device = os.stat(f"/proc/{pid}/root/run/qubes").st_dev
+    frozen = base.processes("-nodefaults")
+    for qemu in frozen:  # so that the stop lasts
+        os.kill(qemu, signal.SIGSTOP)
+    slow.runner.terminate()
+    check("  and stops slowly", frozen and wait_for(lambda: "stopping the VM" in slow.said(), 10))
+    os.kill(pid, signal.SIGKILL)
+    time.sleep(2.5)  # the runner waits a second before it tells such news
+    check("  and the end of qubes-guid is no news then", slow.runner.poll() is None
+          and not guids() and "windows" not in slow.said())
+    check("  and the cookie is gone at once", not holds(slow, device))
+    for qemu in frozen:
+        os.kill(qemu, signal.SIGCONT)
+    slow.ends("SIGTERM", 0, "")
+    check("  and that was no news until the end", "windows" not in slow.said())
     (base.RUN / "cookies-9").write_bytes(entry(guid.LOCAL, b"9", bytes(16)))
     with mock.patch.dict(os.environ, DISPLAY=":9", XAUTHORITY="/run/cookies-9"):
         base.Qube("dark", windows=True, label="red").ends(
