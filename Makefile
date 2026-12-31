@@ -3,7 +3,7 @@ CFLAGS ?= -std=c11 -O2 -g -Wall -Wextra -Werror
 B := build
 QDB := $(B)/qubesdb/src
 
-.PHONY: test test-vm test-memory test-qubesdb test-qrexec test-template test-runner-fedora test-passt test-windows clean
+.PHONY: test test-vm test-memory test-qubesdb test-qrexec test-template test-runner-fedora test-passt test-windows test-runner-windows runner-parts clean
 VCHAN_SRC := $(addprefix vchan-vsock/,init.c io.c ring.c socket.c)
 VCHAN_HDR := $(wildcard vchan-vsock/*.h)
 
@@ -15,11 +15,13 @@ test: $(B)/unit_hello $(B)/unix_client $(B)/unit_vchan $(B)/vchan_host $(B)/unit
 	python3 -m unittest discover -s tests/unit -v
 	for f in tests/vsock/*.sh tests/memory/run.sh tests/qubesdb/*.sh tests/qrexec/*.sh tests/runner/*.sh tests/runner/network-files/etc/*.sh tests/passt/run.sh tests/windows/*.sh scripts/*.sh template/*.sh template/files/etc/*.sh tests/template/*.sh tests/template/files/etc/*.sh; do bash -n $$f || exit 1; done
 
-test-vm: $(B)/init $(B)/vchan_host $(B)/libvchan.so
-	tests/vsock/run.sh
+runner-parts: $(B)/init $(B)/vchan_host $(B)/libvchan.so
+	tests/vsock/run.sh # it leaves the kernel and the drivers
 	SYSTEMD=1 tests/qubesdb/build.sh # the runner needs a daemon that stays its child
 	$(CC) $(CFLAGS) -Itests/vsock -I$(QDB)/include tests/runner/guest.c \
 		-L$(QDB)/client -lqubesdb -o $(B)/runner_test
+
+test-vm: runner-parts
 	tests/runner/run.sh
 	HOST_ONLY=1 tests/qrexec/build.sh # the runner starts qrexec-daemon for a VM with disks
 	tests/runner/run.sh disks
@@ -57,6 +59,16 @@ test-windows: $(B)/libvchan.so $(B)/standin.so
 	tests/windows/run.sh
 	tests/windows/run.sh attacks
 
+test-runner-windows: runner-parts $(B)/window
+	tests/windows/build.sh
+	rm -rf $(B)/window-initramfs
+	mkdir -p $(B)/window-initramfs/bin
+	cp $(B)/window $(B)/window-initramfs/bin/
+	tests/vsock/modules.sh "$${GUEST_KVER:-$$(uname -r)}" $(B)/window-initramfs/modules \
+		virtio_pci vmw_vsock_virtio_transport nfit nd_pmem device_dax dax_pmem
+	cd $(B)/window-initramfs && find . | cpio -o -H newc --quiet > ../window-initramfs.cpio
+	tests/runner/run.sh guid
+
 test-passt:
 	tests/passt/run.sh
 
@@ -80,6 +92,8 @@ $(B)/memory.cpio: tests/memory/speed.c tests/memory/pattern.h $(B)/init
 	cd $(B)/memory-initramfs && find . | cpio -o -H newc --quiet > ../memory.cpio
 $(B)/init: tests/vsock/init.c tests/vsock/hello.h tests/vsock/bulk.h $(VCHAN_SRC) $(VCHAN_HDR) | $(B)
 	$(CC) $(CFLAGS) -static -pthread -Itests/vsock -Ivchan-vsock tests/vsock/init.c $(VCHAN_SRC) -o $@
+$(B)/window: tests/runner/window.c $(VCHAN_SRC) $(VCHAN_HDR) | $(B)
+	$(CC) $(CFLAGS) -static -pthread -Ivchan-vsock tests/runner/window.c $(VCHAN_SRC) -o $@
 $(B)/vchan_host: tests/vsock/vchan_host.c tests/vsock/bulk.h $(VCHAN_SRC) $(VCHAN_HDR) | $(B)
 	$(CC) $(CFLAGS) -pthread -Itests/vsock -Ivchan-vsock tests/vsock/vchan_host.c $(VCHAN_SRC) -o $@
 $(B)/libvchan.so: $(VCHAN_SRC) $(VCHAN_HDR) | $(B)

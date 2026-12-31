@@ -21,6 +21,7 @@ make test-memory  # level 2: only the speed of memory shared with a tiny VM
 make test-qubesdb  # level 1: passes settings between two QubesDB daemons, no VM
 make test-qrexec   # level 1: qrexec's own socket tests with our vchan library, no VM
 make test-windows  # level 3: windows of a pretended qube on a virtual screen, no VM
+make test-runner-windows  # level 3: windows of the tiny VM on a virtual screen, with the runner
 make test-template  # level 4: downloads the official template (650 MB) and boots it
 ```
 
@@ -39,6 +40,8 @@ the PAM headers and Python's `psutil`.
 `xvfb`, `python3` and `python3-xlib`. It fetches a pinned `qubes-guid` into `build/` and installs
 nothing. The test refuses to run on a Qubes computer. After it, `tests/windows/run.sh desktop` shows
 such windows on your own desktop.
+
+`make test-runner-windows` needs what `make test-vm` and `make test-windows` need, except `gdb`.
 
 `make test-runner-fedora` starts the template with the runner. It needs what `make test-vm` and
 `make test-template` need, and `passt`, `nftables` and `iproute2`. Two checkouts can run it, or `make test-vm`, at the same time.
@@ -77,8 +80,11 @@ up earlier commands, not earlier output. Other windows may do something else.
 The tests that start such a qube refuse to run on a Qubes computer.
 
 `"windows": true` gives a qube memory that it shares with the host, for the pictures of its windows.
-An X server in Fedora can draw there, but nothing on the host shows it yet. `window_memory` sets its
-size in MiB: an even number from 64 to 4096. The default is 512.
+`window_memory` sets its size in MiB: an even number from 64 to 4092. The default is 512. Such a qube
+also needs a `label`, the colour of the border of its windows: `red`, `orange`, `yellow`, `green`,
+`gray`, `blue`, `purple` or `black`. To show the windows, the runner needs `qubes-guid` in root's
+`PATH` and the variables `DISPLAY` and `XAUTHORITY` of your desktop; `sudo` passes them on. Otherwise
+the qube runs without windows, and the runner says why. Fedora does not open windows there yet.
 
 `"network": true` gives a qube the internet over IPv4, and nothing else: not this computer, not the
 home network, no other qube. It needs `nft` and `passt` in root's `PATH`, `passt` from Ubuntu 26.04

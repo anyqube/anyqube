@@ -215,11 +215,12 @@ def start(spawn, settings, vhost, cid, console, files=None, windows=None, card=N
             if "error" in reply:
                 raise OSError(f"QEMU refused {command}: {reply['error']}")
 
-    def wait(daemons=None, signals=None, connection=None):
+    def wait(daemons=None, signals=None, connection=None, desktop=None):
         """When one of the daemons, {name: process}, ends, the VM is stopped, or killed if
         signals is None.
         signals is a list to which the signal handlers add the time.
-        connection is the network.Connection, or None. The qube runs on without it."""
+        connection is the network.Connection, or None, and desktop the guid.Windows, or None.
+        The qube runs on without them."""
         reason = why = began = None
         space = Space(control, {"private": settings.get("private"),
                                 "layer": disks.TEMPORARY, "swap": disks.TEMPORARY})
@@ -231,6 +232,9 @@ def start(spawn, settings, vhost, cid, console, files=None, windows=None, card=N
                 connection.look()
                 if news := connection.news():
                     say(news)
+            # In a qube that stops, the window program ends before the VM.
+            if desktop and began is None and (news := desktop.news()):
+                say(news)
             if copy and copy.pipe in ready and not copy.read():
                 inputs.remove(copy.pipe)  # QEMU has closed it
             if ours in ready:

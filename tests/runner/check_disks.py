@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Starts qubes with disks. Called by run.sh: "disks" uses the tiny VM, which ignores the
-power button, and "fedora", "full", "network", "qrexec", "terminal", "windows" and "xorg" the
+power button, and "guid" as well, and "fedora", "full", "network", "qrexec", "terminal", "windows" and "xorg" the
 template. All private disks are fake and made here."""
 import contextlib
 import errno
@@ -21,6 +21,7 @@ import termios
 import time
 
 sys.path.insert(0, "runner")
+import check_guid as with_guid  # noqa: E402
 import check_network as with_network  # noqa: E402
 import lockdown  # noqa: E402
 import reports  # noqa: E402
@@ -68,7 +69,7 @@ def lock_free(name):
 
 
 class Qube:
-    def __init__(self, name, console=True, path="", **settings):
+    def __init__(self, name, console=True, path="", program="runner/run.py", **settings):
         """path is a directory whose programs replace those of the same name."""
         self.log = RUN / f"{name}.log"
         self.log.unlink(missing_ok=True)
@@ -78,7 +79,7 @@ class Qube:
         self.name, self.errors = name, RUN / f"{name}.err"
         with open(self.errors, "wb") as errors:
             self.runner = subprocess.Popen(
-                ["runner/run.py", *(["--console", self.log] if console else []), RUN / name],
+                [program, *(["--console", self.log] if console else []), RUN / name],
                 stdout=subprocess.DEVNULL, stderr=errors,
                 env={**os.environ, "PATH": f"{path}:{os.environ['PATH']}"} if path else None)
 
@@ -983,7 +984,7 @@ def freed(what, link, stop):
 def windows():
     use_template()
     first, second = new_private("a", "256M"), new_private("b", "256M")
-    a = Qube("a", private=first, windows=True, window_memory=130)
+    a = Qube("a", private=first, windows=True, label="red", window_memory=130)
     link = window_file(a)
     old = only_zeros(link)
     b = Qube("b", private=second)
@@ -1018,7 +1019,7 @@ def windows():
         b.ends("SIGTERM", 0, "stopping")
     freed("a clean stop", link, stop)
 
-    a = Qube("a", private=first, windows=True)
+    a = Qube("a", private=first, windows=True, label="red")
     link = window_file(a)
     new = only_zeros(link)
     check("  and the header is new", new != old)
@@ -1027,7 +1028,7 @@ def windows():
     freed("the runner is killed", link, a.runner.kill)
     check("  and no process of the qube is left", wait_for(lambda: not alive(), 10))
 
-    a = Qube("a", private=first, windows=True)
+    a = Qube("a", private=first, windows=True, label="red")
     check("  and after a new start the header is new", only_zeros(window_file(a)) not in (old, new))
     a.runner.kill()
     wait_for(lambda: not alive(), 10)
@@ -1037,7 +1038,7 @@ eval "exec ${BASH_REMATCH[1]}>&-"
 exec REAL "$@"
 """)
     third = new_private("c", "256M")
-    c = Qube("c", private=third, windows=True, path=closed)
+    c = Qube("c", private=third, windows=True, label="red", path=closed)
     c.ends("QEMU cannot use the memory", 1, "can't open backing store", 20)
     check("  and the runner says so too, and the VM never ran", "not started" in c.said()
           and not mounted(third) and not c.log.read_bytes())
@@ -1105,7 +1106,7 @@ def xorg():
     use_template()
     FIX["initrd"] = str(initrd("xorg", lambda etc: shutil.copytree(
         "tests/runner/xorg-files/etc", etc, dirs_exist_ok=True)))
-    a = Qube("a", private=new_private("a", "256M"), windows=True, window_memory=64)
+    a = Qube("a", private=new_private("a", "256M"), windows=True, label="red", window_memory=64)
     b = Qube("b", private=new_private("b", "256M"))
     link = window_file(a)
     check("Fedora runs commands with and without window memory", wait_for(
@@ -1192,6 +1193,7 @@ def xorg():
 DISKS.mkdir()
 temporary = set(os.listdir("/var/tmp"))
 {"disks": tiny, "fedora": fedora, "full": full, "qrexec": qrexec,
+ "guid": lambda: with_guid.run(sys.modules[__name__]),
  "network": lambda: with_network.run(sys.modules[__name__]),
  "terminal": terminal, "windows": windows, "xorg": xorg}[sys.argv[1]]()
 left = processes(), set(os.listdir("/var/tmp")) - temporary

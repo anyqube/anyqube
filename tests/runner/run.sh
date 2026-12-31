@@ -1,13 +1,13 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Usage: run.sh [disks|fedora|full|network|qrexec|terminal|windows|xorg]
+# Usage: run.sh [disks|fedora|full|guid|network|qrexec|terminal|windows|xorg]
 # Builds a tiny VM with QubesDB in it and runs check.py, which starts it with the runner.
-# With an argument it runs check_disks.py instead; only "disks" needs the tiny VM too.
+# With an argument it runs check_disks.py instead; only "disks" and "guid" need the tiny VM too.
 # The runner then also starts qrexec-daemon, so these refuse to run on a Qubes computer.
 # "make test-vm" calls this after tests/vsock/run.sh, which leaves the kernel and drivers.
 # The daemons get private /run and /var/log. See tests/qubesdb/guard.sh.
 # Tests in two checkouts can run at the same time: a private network hides their sockets from
-# each other. guard.sh must look before that, or it would not see those of this computer.
+# each other. The runner never sees the desktop of this computer. guard.sh must look before that, or it would not see those of this computer.
 # The inner one belongs to the root of the test, which may set firewall rules only there.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -28,7 +28,7 @@ qdb=build/qubesdb/src
 qrexec=build/qrexec/src
 export LD_LIBRARY_PATH=$PWD/build:$PWD/$qdb/client
 
-if [ -z "$mode" ] || [ "$mode" = disks ]; then
+if [ -z "$mode" ] || [ "$mode" = disks ] || [ "$mode" = guid ]; then
     rm -rf "$root"
     mkdir -p "$root"/{bin,dev,lib64,run/qubes,var/log/qubes}
     ln -s lib64 "$root/lib"
@@ -42,8 +42,8 @@ if [ -z "$mode" ] || [ "$mode" = disks ]; then
 fi
 
 as_root=(); [ "$(id -u)" = 0 ] || as_root=(sudo)
-# The users of the VMs, of the daemons and of passt and the group kvm must exist in the namespace, not only root.
-vms="$((0x70000000)) $((0x70000000)) 262144"
+# The users of the VMs, of the daemons, of passt and of qubes-guid and the group kvm must exist in the namespace, not only root.
+vms="$((0x70000000)) $((0x70000000)) 327680"
 kvm=$(getent group kvm | cut -d: -f3)
 before=$(own_sockets)
 status=0
@@ -72,8 +72,9 @@ chmod 1777 build/var-tmp # like the real one: the root of the test is not its ow
     exec unshare --user \
         bash -c "until grep -q . /proc/self/uid_map; do sleep 0.01; done; exec \"\$@\"" - \
         unshare --mount --net --pid --fork --kill-child --mount-proc \
-        env PATH="/mnt/$2/daemon:/mnt/$2/client:/mnt/$7/daemon:$3" \
-            LD_LIBRARY_PATH="/mnt/build:/mnt/$2/client:/mnt/$7/libqrexec" bash -euc "
+        env -u DISPLAY -u XAUTHORITY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS \
+            PATH="/mnt/$2/daemon:/mnt/$2/client:/mnt/$7/daemon:/mnt/build/windows:$3" \
+            LD_LIBRARY_PATH="/mnt/build:/mnt/$2/client:/mnt/$7/libqrexec:/mnt/build/windows" bash -euc "
         for dir in /run /var/log; do
             mount -t tmpfs tmpfs \$dir
             mkdir \$dir/qubes

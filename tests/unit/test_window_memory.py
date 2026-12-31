@@ -11,6 +11,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).parents[2] / "runner"))
+import guid  # noqa: E402
 import qemu  # noqa: E402
 import run  # noqa: E402
 import window_memory  # noqa: E402
@@ -33,22 +34,29 @@ class WindowMemory(unittest.TestCase):
                 path.write_text(json.dumps({**good, **change}), encoding="utf-8")
                 return run.read_settings(path)
 
-            for good in ({"windows": True}, {"windows": False},
-                         *({"windows": True, "window_memory": n} for n in (64, 66, 4096))):
+            on = {"windows": True, "label": "red"}
+            for good in (on, {"windows": False}, *({**on, "window_memory": n} for n in (64, 66, 4092)),
+                         *({**on, "label": label} for label in guid.LABELS)):
                 with self.subTest(good):
                     self.assertLessEqual(good.items(), read(**good).items())
-            for bad in 0, 62, 65, 4098, -64, 64.0, "64", True, None:
+            for bad in 0, 62, 65, 4094, 4096, 4098, -64, 64.0, "64", True, None:
                 with self.subTest(bad), self.assertRaisesRegex(run.Refused, "even number"):
                     read(windows=True, window_memory=bad)
             for bad in 1, "true", None:
                 with self.subTest(bad), self.assertRaisesRegex(run.Refused, "true or false"):
                     read(windows=bad)
+            self.assertEqual(len(guid.LABELS), 8)
+            for bad in {}, {"label": "pink"}, {"label": 1}, {"label": ["red"]}, {"label": None}:
+                with self.subTest(bad), self.assertRaisesRegex(run.Refused, "colour of the border"):
+                    read(windows=True, **bad)
+            with self.assertRaisesRegex(run.Refused, "label needs"):
+                read(label="red")
             for bad in {}, {"windows": False}:
                 with self.subTest(bad), self.assertRaisesRegex(run.Refused, "needs"):
                     read(window_memory=64, **bad)
 
     def test_memory(self):
-        for size in 64, 4096:
+        for size in 64, 4092:
             file = self.create(size)
             found = os.fstat(file.fileno())
             self.assertEqual((found.st_size, stat.S_IMODE(found.st_mode)),

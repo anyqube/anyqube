@@ -72,8 +72,16 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends gcc make pkg-config libc6-dev \
             libx11-dev libx11-xcb-dev libxext-dev libxcb1-dev libxcb-shm0-dev libxcb-util-dev \
-            libpng-dev libnotify-dev libconfig-dev xvfb python3 python3-xlib
+            libpng-dev libnotify-dev libconfig-dev xvfb python3 python3-xlib \
+            qemu-system-x86 cpio zstd libsystemd-dev
+      - name: Load vhost-vsock
+        run: |
+          sudo modprobe vhost_vsock || {
+            sudo apt-get install -y "linux-modules-extra-$(uname -r)"
+            sudo modprobe vhost_vsock
+          }
       - run: make test-windows
+      - run: make test-runner-windows
 
   vm:
     runs-on: ubuntu-26.04
