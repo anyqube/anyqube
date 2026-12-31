@@ -4,7 +4,7 @@
 
 The exit code is 0 only if the VM powered itself off, not after a crash or a restart.
 Ctrl-C or SIGTERM stops a VM with disks cleanly, and kills it when repeated or after 90
-seconds. A VM without disks has nothing to lose and ends at once. See README.md."""
+seconds. A VM without disks has nothing to lose and ends at once. See DEVELOPMENT.md."""
 import argparse
 import base64
 import contextlib
