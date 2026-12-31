@@ -7,7 +7,9 @@
 # NAME. All of this is gone when the program ends; only an empty folder in /run stays.
 set -euo pipefail
 umask 022
-cd / # the folder of the user may be on a disk that they want to remove
+case $2 in # bin/anyqube has checked it too. Here it becomes a path that root writes
+    '' | .* | */*) echo "enter.sh: bad qube name $2" >&2; exit 1 ;;
+esac
 
 files=/run/anyqube-files
 mkdir -p "$files"

@@ -148,6 +148,9 @@ def delete(options):
 
 def check_programs():
     """The daemons of a qube have users of their own, and must be able to read their programs."""
+    for path in TOP / "build", PROGRAMS, TOP / "runner":
+        if path.is_symlink():  # it could lead to a place that these users cannot enter
+            raise Refused(f"{path} is a link, but a qube needs a real folder there")
     if not all(path.exists() for path in (TEMPLATE / "done", PROGRAMS / "initrd")):
         raise Refused(f"the programs for a qube are not built yet. Run make in {TOP}")
     folders = PROGRAMS, TOP / "runner"
@@ -171,10 +174,12 @@ def full_settings(folder):
     path = folder / SETTINGS
     try:
         chosen = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique)
-    except ValueError as error:
+    except (ValueError, RecursionError) as error:
         raise Refused(f"{path}: {error}") from None
-    if not isinstance(chosen, dict) or not chosen.keys() <= {"version", "memory", "network"}:
-        raise Refused(f"{path} may hold only version, memory and network")
+    if (not isinstance(chosen, dict) or not chosen.keys() <= {"version", "memory", "network"}
+            or not all(isinstance(value, int) for value in chosen.values())):  # also true, false
+        raise Refused(f"{path} may hold only version and memory, as whole numbers, and network, "
+                      "as true or false")
     template = SHOWN / "checkout/build/template"
     paths = {"kernel": template / "vmlinuz", "template": template / "root.img",
              "modules": template / "modules.img", "private": folder / PRIVATE,
@@ -186,6 +191,7 @@ def full_settings(folder):
 def as_root(name, settings, *program):
     """sudo takes the place of this process, so it gets Ctrl-C and the end of the terminal."""
     check_programs()
+    os.chdir("/")  # the folder of the user may be on a disk that they want to remove
     # slave: a disk that Ubuntu unmounts later must not stay in use here.
     os.execvp("sudo", ["sudo", "--", "unshare", "--mount", "--propagation", "slave", "bash",
                        str(TOP / "runner/enter.sh"), str(TOP), name, settings, *program])
@@ -214,8 +220,6 @@ def use(options):
 
 
 def run(options):
-    if options.words[:1] == ["--"]:
-        del options.words[0]
     if not options.words:
         raise Refused("run needs a command")
     use(options)
@@ -233,7 +237,7 @@ def main():
             ("list", show, "show all qubes and whether they run"),
             ("start", start, "run a qube in this terminal until it shuts down; Ctrl-C stops it"),
             ("run", run, "run a command in a running qube; the exit code is that of the command, "
-             "or 125 if it could not start"),
+             "125 if it could not start, or that of sudo if sudo refuses"),
             ("terminal", terminal, "open a terminal in a running qube"),
             ("delete", delete, "delete a qube and its files, after a question")):
         command = commands.add_parser(name, help=text, description=text)

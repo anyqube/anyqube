@@ -28,14 +28,15 @@ def run(t):  # pylint: disable=too-many-statements,too-many-locals
         found = anyqube(*arguments)
         t.check(f"{what}: {found}", found[0] == code and text in found[2])
 
-    def window(*arguments):
+    def window(*arguments, **options):
         """A terminal of the person, with this command in it."""
         screen = t.Screen()
         os.fchown(screen.theirs, owner.st_uid, -1)
-        return screen, screen.start([TOP / "bin/anyqube", *arguments], **person)
+        return screen, screen.start([TOP / "bin/anyqube", *arguments],
+                                    **{**person, **options})
 
-    def start(name):
-        screen, client = window("start", name)
+    def start(name, **options):
+        screen, client = window("start", name, **options)
         screen.shows(f"start {name}", f"{name} is running with CID".encode(), 30)
         t.check(f"  and Fedora in {name} runs commands", t.wait_for(
             lambda: client.poll() is not None or anyqube("run", name, "true")[0] == 0, 150)
@@ -60,7 +61,23 @@ def run(t):  # pylint: disable=too-many-statements,too-many-locals
     subprocess.run(["cp", "-al", "/mnt/build/programs", "/mnt/build/template", TOP / "build"],
                    check=True, **person)  # links, so it needs no space
     USB.mkdir()
-    subprocess.run(["mount", "-t", "tmpfs", "usb-disk", USB], check=True)
+    subprocess.run(["mount", "-t", "tmpfs", "-o", "mode=755", "usb-disk", USB], check=True)
+
+    # What enter.sh makes, seen by a program that it starts. The caller has a strict umask.
+    probe = TOP / "runner/probe.sh"
+    probe.write_text("""#!/bin/bash
+umask; cd /run/anyqube-files; stat -c '%a %U' . settings settings/one
+findmnt -nro OPTIONS "$PWD"; findmnt -nro OPTIONS "$PWD/checkout"\n""", encoding="utf-8")
+    probe.chmod(0o755)
+    made = subprocess.check_output(["unshare", "--mount", "bash", TOP / "runner/enter.sh", TOP,
+                                    "one", "{}", "probe.sh"], text=True, umask=0o077).splitlines()
+    probe.unlink()
+    t.check(f"enter.sh sets the umask and the rights: {made}",
+            made[:4] == ["0022", "755 root", "700 root", "644 root"])
+    options = [set(line.split(",")) for line in made[4:]]
+    t.check("  and its mounts allow no device and no setuid, and the checkout no write",
+            len(options) == 2 and all({"nosuid", "nodev"} <= found for found in options)
+            and "ro" in options[1])
 
     for name, *options in ("one",), ("two", "--memory", "1G", "--no-network"):
         done = anyqube("create", name, "--disk", "256M", *options)
@@ -68,7 +85,7 @@ def run(t):  # pylint: disable=too-many-statements,too-many-locals
     before = files()
     says("an unknown name", 1, b"anyqube create three", "start", "three")
     says("a qube that does not run", 125, b"anyqube start one", "run", "one", "true")
-    one, two = start("one"), start("two")
+    one, two = start("one", cwd=USB), start("two")  # as from a folder on that disk
     says("a second start", 1, b"one is already running", "start", "one")
 
     subprocess.run(["umount", USB], check=True)

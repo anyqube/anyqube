@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Checks that the template check loses no test: its jobs together run every test that needs
-Fedora, "make test-vm" runs the others, and the required check needs all jobs."""
+Fedora, "make test-vm" and "make test-runner-windows" run the others, and the required check needs
+all jobs."""
 import os
 import pathlib
 import re
@@ -10,6 +11,7 @@ import unittest
 
 TOP = pathlib.Path(__file__).parents[2]
 WORKFLOW = (TOP / ".github/workflows/template.yml").read_text(encoding="utf-8")
+CI = (TOP / ".github/workflows/ci.yml").read_text(encoding="utf-8")
 MODES = re.search(r"^# Usage: run.sh \[(.+)\]$", (TOP / "tests/runner/run.sh").read_text(
     encoding="utf-8"), re.MULTILINE)[1].split("|")
 
@@ -25,12 +27,13 @@ class TemplateCheck(unittest.TestCase):
         loops = [line for line in commands("test-runner-fedora") if line.startswith("for test in")]
         self.assertEqual(len(loops), 1)
         fedora = re.search("in (.*); do tests/runner/run.sh", loops[0])[1].split()
-        tiny = [line.split()[1] for line in commands("test-vm")
+        tiny = [line.split()[1] for line in commands("test-vm") + commands("test-runner-windows")
                 if re.match("tests/runner/run.sh .", line)]
         self.assertEqual(sorted(fedora + tiny), sorted(MODES))
         jobs = re.findall(r'run: make test-runner-fedora FEDORA_TESTS="(.+)"', WORKFLOW)
         self.assertEqual(sorted(" ".join(jobs).split()), sorted(fedora))
         self.assertIn("run: make test-template\n", WORKFLOW)
+        self.assertIn("      - run: make test-runner-windows\n", CI)
         self.assertIn("tests/disks/run.sh", commands("test-vm"))
 
     def test_the_required_check_needs_every_job(self):

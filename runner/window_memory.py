@@ -9,7 +9,7 @@ import struct
 
 MB = 1 << 20
 START = 2 * MB  # of the module's memory, before the part that the VM sees as /dev/dax0.0
-SIZES, DEFAULT = range(64, 4096 + 1, 2), 512  # in MB
+SIZES, DEFAULT = range(64, 4092 + 1, 2), 512  # in MB; an offset in X has 32 bits
 SEALS = fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_GROW | fcntl.F_SEAL_SEAL
 
 

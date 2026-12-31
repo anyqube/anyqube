@@ -229,7 +229,8 @@ class AnyQube(unittest.TestCase):
         self.assertTrue((self.qubes / "work/private.img").exists())
 
     def checkout(self):
-        """A checkout in which "make" has built everything, and a sudo that only says what it got."""
+        """A checkout in which "make" has built everything, and a sudo that only says what it got.
+        It fails in any other folder than /, because that could be on a USB disk."""
         top = self.home / "check out"
         for name in "bin", "runner", "template":
             shutil.copytree(TOP / name, top / name, ignore=shutil.ignore_patterns("__pycache__"))
@@ -241,7 +242,8 @@ class AnyQube(unittest.TestCase):
             path.chmod(path.stat().st_mode | (0o055 if path.is_dir() else 0o044))
         (self.home / "programs").mkdir()
         (self.home / "programs/sudo").write_text(
-            f"#!{sys.executable}\nimport json, sys\nprint(json.dumps(sys.argv[1:]))\n",
+            f"#!{sys.executable}\nimport json, os, sys\n"
+            "print(json.dumps(sys.argv[1:]))\nsys.exit(os.getcwd() != '/')\n",
             encoding="utf-8")
         (self.home / "programs/sudo").chmod(0o755)
         path = mock.patch.dict(os.environ, PATH=f"{self.home}/programs:{os.environ['PATH']}")
@@ -278,12 +280,65 @@ class AnyQube(unittest.TestCase):
         with self.running("work"):
             self.assertIn("already running", self.call("start", "work", works=False, top=top))
         settings = self.qubes / "work/settings.json"
-        for text in ('{"version": 1, "kernel": "/etc/passwd"}', "[]", "{", '{"a": 1, "a": 1}'):
+        deep = '{"memory": ' + "[" * 100000 + "]" * 100000 + "}"
+        for text, reason in (('{"version": 1, "kernel": "/etc/passwd"}', "may hold only"),
+                             ("[]", "may hold only"), ('{"memory": [2048]}', "may hold only"),
+                             ("{", "Expecting"), (deep, "recursion"),
+                             ('{"version": 1, "version": 1}', "same key twice")):
             settings.write_text(text, encoding="utf-8")
-            with self.subTest(text):
-                self.assertIn(str(settings), self.call("start", "work", works=False, top=top))
+            with self.subTest(text[:50]):
+                said = self.call("start", "work", works=False, top=top)
+                self.assertIn(f"{settings}", said)
+                self.assertIn(reason, said)
         settings.unlink()
         self.assertIn("settings are missing", self.call("start", "work", works=False, top=top))
+
+    def test_a_bad_name_never_reaches_root(self):
+        top = self.checkout()
+        for name in "../out", str(self.home / "out"), ".hidden", "a b", "dom0", "ro", "a" * 32, "a\n":
+            (self.qubes / name).mkdir(parents=True)  # only the name is wrong
+            (self.qubes / name / "private.img").touch()
+            (self.qubes / name / "settings.json").write_text('{"version": 1}', encoding="utf-8")
+            for command in ("start", name), ("run", name, "ls"), ("terminal", name):
+                with self.subTest(command), \
+                        self.running(name) if command[0] != "start" else contextlib.nullcontext():
+                    said = self.call(*command, works=False, top=top)
+                    self.assertIn("bad qube name", said)
+                    self.assertNotIn("unshare", said)
+        for name in "", "..", ".", "../out", "a/b", "/tmp/out":  # without sudo it can do no more
+            with self.subTest(name):
+                done = subprocess.run(["bash", TOP / "runner/enter.sh", top, name, "{}", "run.py"],
+                                      capture_output=True, text=True, check=False)
+                self.assertEqual(done.returncode, 1)
+                self.assertIn("bad qube name", done.stderr)
+
+    def test_a_link_in_the_checkout(self):
+        top = self.checkout()
+        self.call("create", "work", "--disk", "256M")
+        private = self.home / "private"
+        private.mkdir()
+        for path in top / "build/programs", top / "build":
+            for mode in 0o755, 0:
+                path.rename(private / "real")
+                path.symlink_to(private / "real")
+                private.chmod(mode)
+                with self.subTest(path, mode=mode):
+                    said = self.call("start", "work", works=False, top=top)
+                    self.assertIn(f"{path} is a link", said)
+                private.chmod(0o755)
+                path.unlink()
+                (private / "real").rename(path)
+        self.call("start", "work", top=top)
+
+    def test_what_python_keeps_may_be_private(self):
+        top = self.checkout()
+        self.call("create", "work", "--disk", "256M")
+        kept = top / "runner/__pycache__"
+        kept.mkdir(exist_ok=True)
+        (kept / "x.pyc").touch(mode=0o600)
+        (kept / "x.pyc").chmod(0o600)
+        kept.chmod(0o700)
+        self.call("start", "work", top=top)
 
     def test_programs_that_cannot_be_used(self):
         top = self.checkout()
@@ -311,12 +366,15 @@ class AnyQube(unittest.TestCase):
                 self.assertIn("anyqube start work", process.communicate(timeout=30)[0])
             self.assertEqual(process.returncode, 125)
         with self.running("work"):
-            for words in (["ls", "-l", "a b"], ["--help"], ["-x", "--", "$HOME", "it's", "", "a\nb"]):
+            for words in (["ls", "-l", "a b"], ["--help"], ["ls", "--", "--"],
+                          ["-x", "--", "$HOME", "it's", "", "a\nb"]):
                 with self.subTest(words):
                     got = json.loads(self.call("run", "work", *words, top=top))
                     self.assertEqual(got[8:12], ["work", "", "command.py", "--"])
                     self.assertEqual((got[12], shlex.split(got[13])), ("work", words))
             self.assertEqual(json.loads(self.call("run", "work", "--", "ls", top=top))[13:], ["ls"])
+            got = json.loads(self.call("run", "work", "--", "--", "ls", top=top))
+            self.assertEqual(got[13:], ["-- ls"])  # only the first belongs to us
             self.assertIn("needs a command", self.call("run", "work", works=False, top=top))
             got = json.loads(self.call("terminal", "work", top=top))
             self.assertEqual(got[10:], ["command.py", "--terminal", "work"])
