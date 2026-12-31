@@ -10,13 +10,15 @@ import sys
 import time
 
 LIMIT = 600  # seconds; a question would wait for ever
+# As if no other make had started this one. PACKAGES stays.
+CLEAN = {k: v for k, v in os.environ.items() if k not in ("MAKELEVEL", "MAKEFLAGS", "MFLAGS")}
 
 
 def make():
     """What make wrote. Ends this test if make fails or does not end."""
     ours, terminal = pty.openpty()
     child = subprocess.Popen(["make"], stdin=terminal, stdout=terminal, stderr=terminal,
-                             start_new_session=True, env={**os.environ, "LC_ALL": "C"})
+                             start_new_session=True, env={**CLEAN, "LC_ALL": "C"})
     os.close(terminal)
     text, end = b"", time.monotonic() + LIMIT
     while select.select([ours], [], [], max(0, end - time.monotonic()))[0]:
