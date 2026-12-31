@@ -98,7 +98,8 @@ class Screen:
                      if any(a[at] != b[at] for a, b in zip(seen, wanted))]
             raise AssertionError(f"{what}: {len(wrong)} wrong pixels, the first at "
                                  f"{wrong[0] % WIDTH},{wrong[0] // WIDTH}; {qube.guid_said()}")
-        ok(f"{what}, every pixel of the screen")
+        if what:
+            ok(f"{what}, every pixel of the screen")
 
 
 def draw(screen, window, width, height):
@@ -190,10 +191,14 @@ def without_cookie(screen):
     ok("the user of qubes-guid cannot use the X server without its cookie")
 
 
-def main():
+def prepare():
     os.mkdir("/run/qubes", 0o700)
     os.chown("/run/qubes", GUID, GUID)
-    screen = Screen()
+    return Screen()
+
+
+def main():
+    screen = prepare()
     try:
         without_cookie(screen)
         pictures(screen)

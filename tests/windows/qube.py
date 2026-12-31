@@ -47,11 +47,12 @@ class Window:
 
 
 class Qube:
-    def __init__(self, display, user, cookie, memory=64):
-        """user: of qubes-guid. cookie: the file with which it may use the X server."""
+    def __init__(self, display, user, cookie, memory=64, file=None, mode=os.O_RDONLY):
+        """user: of qubes-guid. cookie: the file with which it may use the X server.
+        file, mode: another window memory, and how qubes-guid gets it."""
         for name in os.listdir("/run/qubes"):  # a killed qubes-guid leaves files
             os.unlink(f"/run/qubes/{name}")
-        file = window_memory.create(memory, 0)
+        file = file or window_memory.create(memory, 0)
         self.memory = mmap.mmap(file.fileno(), 0)
         self.free, self.windows, self.input = 0, {}, b""
         self.numbers = itertools.count(1)
@@ -59,17 +60,17 @@ class Qube:
         self.vchan = vchan.libvchan_server_init(0, 6000, 65536, 65536)
         assert self.vchan, "the qube cannot listen"
         self.log = open("/tmp/guid.log", "w+")
-        read_only = os.open(f"/proc/self/fd/{file.fileno()}", os.O_RDONLY)
+        fd = os.open(f"/proc/self/fd/{file.fileno()}", mode)
         self.guid = subprocess.Popen(
             [f"{ROOT}/build/windows/qubes-guid", "-f", "-d", str(CID), "-N", NAME, "-c",
              hex(COLOUR), "-C", f"{ROOT}/tests/windows/guid.conf"],
-            pass_fds=[read_only], user=user, group=user, extra_groups=[], umask=0o77,
+            pass_fds=[fd], user=user, group=user, extra_groups=[], umask=0o77,
             stdin=subprocess.DEVNULL, stdout=self.log, stderr=self.log,
             env={"PATH": "/usr/bin", "DISPLAY": display, "XAUTHORITY": cookie,
                  "LD_LIBRARY_PATH": f"{ROOT}/build:{ROOT}/build/windows",
                  "LD_PRELOAD": f"{ROOT}/build/standin.so",
-                 "STANDIN_CID": "2", "ANYQUBE_WINDOWS": str(read_only)})
-        os.close(read_only)
+                 "STANDIN_CID": "2", "ANYQUBE_WINDOWS": str(fd)})
+        os.close(fd)
         file.close()  # the mapping stays
 
     def connect(self):
