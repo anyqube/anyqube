@@ -24,7 +24,13 @@ def main():
     parser.add_argument("command", metavar="COMMAND", nargs="?",
                         help="one argument, for the shell there")
     parser.add_argument("--root", action="store_true", help="run it as root in the qube")
-    parser.add_argument("--terminal", action="store_true", help="open a terminal; needs tmux")
+    parser.add_argument("--terminal", action="store_true", help="open a terminal; needs tmux. "
+                        "It is a session of tmux, a program that draws the terminal in your "
+                        "window; its keys are switched off. You cannot scroll back to earlier "
+                        "output. For long output use COMMAND | more, which only goes forwards, or "
+                        "COMMAND > FILE and then nano FILE. In a window like those of GNOME the "
+                        "mouse wheel sends arrow keys, so at a prompt it brings up earlier "
+                        "commands, not earlier output")
     options = parser.parse_args()
     if options.terminal == (options.command is not None):
         parser.error("give either COMMAND or --terminal")
