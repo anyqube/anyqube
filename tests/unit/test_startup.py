@@ -301,14 +301,13 @@ class Messages(unittest.TestCase):
         return [row.removeprefix("work | ") for row in self.said]
 
     def test_slow_steps_every_10_seconds(self):
-        slow = "[ ***  ] {}A start job is running for {}Relabel /rw and /home (32s / no limit)\r"
-        self.assertEqual(self.show(slow.format("", "qubes-relabel-rw.service - "),
-                                   slow.format("", "")),
-                         ["waiting for Relabel /rw and /home (32s / no limit)"])
+        slow = "[ ***  ] {}Job qubes-relabel-rw.service/start running (1min 2s / no limit)\r"
+        self.assertEqual(self.show(slow.format(""), slow.format("")),
+                         ["waiting for qubes-relabel-rw.service (1min 2s / no limit)"])
         self.now += 9.9
-        self.assertEqual(self.show(slow.format("", "")), [])
+        self.assertEqual(self.show(slow.format("")), [])
         self.now += 0.1
-        self.assertEqual(len(self.show(slow.format("(1 of 2) ", ""))), 1)
+        self.assertEqual(len(self.show(slow.format("(1 of 2) "))), 1)
 
     def test_only_some_lines_of_fedora(self):
         self.assertEqual(self.show("work login: ", "[  OK  ] Started x.", qemu.KNOWN + "\r",
@@ -317,7 +316,7 @@ class Messages(unittest.TestCase):
         self.assertEqual(self.show(other), [other])  # the same description, another unit
         self.console.started = True
         self.now += 100
-        self.assertEqual(self.show(other, "[ *** ] A start job is running for x (1s / 2s)"), [])
+        self.assertEqual(self.show(other, "[ *** ] Job x.service/start running (1s / 2s)"), [])
         self.assertEqual(self.show("ANYQUBE-INIT FAIL x"), ["x"])
 
     def test_control_characters(self):

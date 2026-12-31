@@ -85,12 +85,12 @@ def run(base):
     check(f"a long check shows its progress, every 10 seconds: {found}",
           len(found) == 2 and int(found[0]) + 15 <= int(found[1]) <= int(found[0]) + 25)
     ready(c)
-    found = re.findall(r"^c \| waiting for Relabel /rw and /home \((\d+)s / no limit\)$",
+    found = re.findall(r"^c \| waiting for qubes-relabel-rw\.service \((\d+)s / no limit\)$",
                        c.said(), re.M)
     check(f"a slow relabeling shows its name and time: {rows(c)}", found)
     check("  at most every 10 seconds", all(
         int(new) - int(old) >= 9 for old, new in zip(found, found[1:])))
-    sent = c.log.read_text(errors="replace").count("A start job is running for")
+    sent = c.log.read_text(errors="replace").count("Job qubes-relabel-rw.service/start running")
     check(f"  though Fedora says it {sent} times", sent > 5 * len(found))
     for qube in a, b, c:
         qube.runner.send_signal(signal.SIGTERM)

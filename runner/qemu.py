@@ -29,8 +29,7 @@ MAX_TEXT = 200
 # before it.
 PROGRESS, REPAIRS, FAILED, FATAL = 300, 400, 470, 500
 SLOW_SECONDS = 10  # systemd repeats the line of a slow step twice a second
-STEP = re.compile(r"\[[ *]+\] (?:\(\d+ of \d+\) )?A start job is running for (.+)")
-UNIT = re.compile(r"^[^ ]+\.[a-z]+ - ")  # systemd puts it before the description
+STEP = re.compile(r"\[[ *]+\] (?:\(\d+ of \d+\) )?Job ([^ ]+)/start running (\(.+\))")
 PROBLEM = re.compile(r"\[(?:FAILED|DEPEND| TIME )\] .+")
 # It fails at every start, because the qube may not ask the host for the time. See docs/design.md.
 KNOWN = "[FAILED] Failed to start qubes-sync-time.service - Update time from ClockVM."
@@ -133,7 +132,7 @@ class Console:
             self.tell(text, FAILED)
         elif (step := STEP.fullmatch(text)) and time.monotonic() >= self.next:
             self.next = time.monotonic() + SLOW_SECONDS
-            self.tell(f"waiting for {UNIT.sub('', step[1])}", PROGRESS)
+            self.tell(f"waiting for {step[1]} {step[2]}", PROGRESS)
 
     def tell(self, text, limit):
         """Splits what is wider than the terminal. A row that the terminal begins by itself has no
