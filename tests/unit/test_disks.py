@@ -160,11 +160,11 @@ class Disks(unittest.TestCase):
             self.assertIn("did not stop", self.run_fake("", "", 60, [5, 5.5])[1])
         self.assertIn("second signal", self.run_fake("", "", 60, [5, 7])[1])
 
-    def run_full(self, state, retry=0.1, **options):
+    def run_full(self, state, retry=0.1, program=FULL, **options):
         log = self.folder / "commands"
         log.unlink(missing_ok=True)
         with mock.patch.multiple(qemu, STOP_SECONDS=3, RETRY_SECONDS=retry):
-            said, result = self.run_fake(str(log), state, SHUTDOWN, program=FULL, **options)
+            said, result = self.run_fake(str(log), state, SHUTDOWN, program=program, **options)
         return said, result, log.read_text(encoding="utf-8").split().count("cont")
 
     def test_full_disk(self):
@@ -190,3 +190,16 @@ class Disks(unittest.TestCase):
         said, result, tries = self.run_full("internal-error 3", signals=[1])
         self.assertEqual((len(said), tries), (1, 1))
         self.assertIn("was killed", result)
+
+    def test_names_each_disk_that_is_full(self):
+        for name, place in (("private", self.settings["private"]), ("layer", disks.TEMPORARY),
+                            ("swap", disks.TEMPORARY), ("other", "a file of the qube")):
+            with self.subTest(name):
+                said = self.run_full("io-error 1", program=FULL.replace('"private"', f'"{name}"'))[0]
+                self.assertIn(f"the disk with {place} is full. ", said[0])
+
+    def test_warns_only_once_that_it_cannot_stop_cleanly(self):
+        said, result, tries = self.run_full("io-error 1000", signals=[1])
+        self.assertIn("was killed", result)
+        self.assertGreater(tries, 3)  # each of them could repeat the warning
+        self.assertEqual(said.count("the qube cannot stop cleanly before there is space"), 1)
