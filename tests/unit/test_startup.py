@@ -135,8 +135,9 @@ class Signals(unittest.TestCase):
                 mock.patch.object(run.disks, "needs_recovery", return_value=False), \
                 mock.patch.object(qemu, "start", return_value=(None, mock.Mock(), wait)), \
                 mock.patch.object(signal, "signal", handlers.__setitem__), \
-                mock.patch.object(qemu, "say"):
+                mock.patch.object(qemu, "say") as say:
             self.assertEqual(run.run("work", {"private": "/x"}, None), 5)
+        say.assert_called_once_with("work is running with CID 3", 1)  # print() could wait
         self.assertEqual(killed, [False] * 4 + [True])
 
 
@@ -498,6 +499,58 @@ class Terminal(unittest.TestCase):
         termios.tcflow(2, termios.TCOOFF)
         self.in_time(qemu.say, "lost")
         self.in_time(qemu.finish, 0.5)
+
+    @in_terminal
+    def test_the_newest_messages_are_kept(self):
+        """The last one can be why the qube ended."""
+        termios.tcflow(2, termios.TCOOFF)
+        qemu.stop_waiting()
+        qemu.say("first")
+        while not qemu.waiting.empty():  # until the thread has it, and waits for the terminal
+            time.sleep(0.01)
+        for word in *["x"] * (qemu.MAX_WAITING + 100), "last":
+            qemu.say(word)
+        self.assertTrue(qemu.waiting.full())
+        threading.Timer(0.5, termios.tcflow, (2, termios.TCOON)).start()
+        self.in_time(qemu.finish)
+        self.assertTrue(qemu.waiting.empty())
+        self.assertEqual(self.arrived()[-1:], ["last"])
+
+    @in_terminal
+    def test_signals_are_for_the_main_thread(self):
+        before = set(threading.enumerate())
+        qemu.stop_waiting()
+        qemu.say("last")
+        self.arrived()  # so the thread has begun
+        thread, = set(threading.enumerate()) - before
+        status = pathlib.Path(f"/proc/self/task/{thread.native_id}/status").read_text("ascii")
+        blocked = int(status.split("SigBlk:")[1].split()[0], 16)
+        for number in run.STOP_SIGNALS:
+            self.assertTrue(blocked >> number - 1 & 1, number)
+
+    @in_terminal
+    def test_the_end_of_the_runner(self):
+        """The real last lines of run.py, as after a VM: it says why it ended, but not for ever."""
+        def start(seconds):
+            termios.tcflow(2, termios.TCOOFF)
+            child = subprocess.Popen([sys.executable, "-c", f"""if True:
+                import runpy, sys
+                sys.path.insert(0, {str(pathlib.Path(run.__file__).parent)!r})
+                import qemu
+                qemu.finish.__defaults__ = {seconds},
+                qemu.stop_waiting()
+                sys.argv = ["run.py", "/missing/last"]
+                runpy.run_path({run.__file__!r}, run_name="__main__")"""])
+            self.addCleanup(child.wait)
+            self.addCleanup(child.kill)
+            return child
+        child = start(30)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            child.wait(2)
+        termios.tcflow(2, termios.TCOON)
+        self.assertEqual(child.wait(10), 1)
+        self.assertIn("early:", self.arrived())
+        self.assertEqual(start(0.5).wait(10), 1)
 
     @in_terminal
     def test_the_runner_goes_on(self):

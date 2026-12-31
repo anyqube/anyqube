@@ -51,13 +51,16 @@ def write(output, data):
 def say(text, output=2):
     """Tell the owner. While a VM runs, this never waits for the terminal, which takes nothing after
     Ctrl-S or when a connection is lost: the runner must go on to watch the firewall rule, the
-    signals and the VM."""
+    signals and the VM. If too many messages wait, the oldest is lost: the newest can be why the
+    qube ended."""
     data = f"{text}\n".encode(errors="replace")
     if waiting is None:
         write(output, data)
         return
-    with contextlib.suppress(queue.Full):
-        waiting.put_nowait((output, data))
+    if waiting.full():
+        with contextlib.suppress(queue.Empty):  # the thread has just taken it
+            waiting.get_nowait()
+    waiting.put_nowait((output, data))  # only this thread adds messages, so there is room
 
 
 def deliver(messages):
@@ -83,10 +86,10 @@ def stop_waiting():
 def finish(seconds=5):
     """Before the runner ends, the terminal has a moment to take the last messages."""
     if waiting is not None:
-        done = threading.Event()
+        done, end = threading.Event(), time.monotonic() + seconds
         with contextlib.suppress(queue.Full):
-            waiting.put_nowait(done)
-            done.wait(seconds)
+            waiting.put(done, timeout=seconds)
+            done.wait(max(0, end - time.monotonic()))
 
 
 def columns():

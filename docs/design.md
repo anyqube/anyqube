@@ -372,10 +372,10 @@ Known limits:
   width and splits nothing.
 - **The runner never waits for the terminal while a VM runs.** After Ctrl-S, or when the connection to it
   is lost, a terminal takes no text. The runner must still watch the firewall rule, the signals and
-  the VM. So one thread only writes, and up to 1000 messages wait for it: they appear after Ctrl-Q,
-  and more are lost. At the end the runner waits 5 seconds for the terminal, then the last messages
-  can be lost; its exit code still tells how the qube ended. Before the VM starts there is nothing to watch, and
-  the runner does wait. Known limit: `qrexec-daemon` writes to the
+  the VM. So one thread only writes, and up to 1000 messages wait for it. They appear after Ctrl-Q.
+  If there are more, the oldest are lost. At the end the runner waits 5 seconds for the terminal,
+  then the last messages can be lost; its exit code still tells how the qube ended. Before the VM
+  starts there is nothing to watch, and the runner does wait. Known limit: `qrexec-daemon` writes to the
   same terminal by itself. After Ctrl-S it can wait there, and then commands wait too.
 - **One failure is hidden: `qubes-sync-time.service`**, by the description that only our
   `30_anyqube.conf` gives it. It fails at every start, because the
