@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """The part "hangs" of check_disks.py: qubes that take no commands, or only late."""
+import re
 import signal
 import subprocess
 import time
 
 REPAIR = 70  # seconds, more than the runner waits for the agent
+SHORT = 20  # seconds in place of the 5 minutes for windows and the 90 seconds for a stop
 SLOW = f"""#!/bin/bash
 [ -e /etc/anyqube-slept ] || sleep {REPAIR}
 touch /etc/anyqube-slept
@@ -12,7 +14,7 @@ exec -a fsck.ext4 /etc/anyqube-fsck "$@"
 """
 
 
-def run(base):
+def run(base):  # pylint: disable=too-many-locals
     check, Qube = base.check, base.Qube
     base.use_template()
 
@@ -39,12 +41,38 @@ def run(base):
     first, second = base.new_private("a", "256M"), base.new_private("b", "256M")
     subprocess.run(["debugfs", "-w", "-f", "-", second], check=True, capture_output=True,
                    input=b"write AGENTS.md lost-file\nclri lost-file\n")
+    base.pretend_windows()
+    # Windows also come only after the check.
+    program = base.RUN / "pretended/qubes-guid"
+    program.write_text(program.read_text().replace(
+        "exec sleep", f"touch guid-booting.$3; sleep {REPAIR + 5}; rm guid-booting.$3\nexec sleep")
+        .replace("touch /run", "cd /run/qubes; touch /run"), encoding="utf-8")
+    quick = base.RUN / "quick.py"
+    quick.write_text("#!/usr/bin/env python3\nimport runpy, sys\nsys.path.insert(0, '/mnt/runner')\n"
+                     f"import guid, qemu\nguid.WAIT = qemu.STOP_SECONDS = {SHORT}\n"
+                     "runpy.run_path('/mnt/runner/run.py', run_name='__main__')\n", encoding="utf-8")
+    quick.chmod(0o755)
+    late = {"program": quick, "initrd": base.initrd("slow", slow), "windows": True, "label": "red",
+            "window_memory": 64}
+    third = base.new_private("c", "256M")
     began = time.monotonic()
-    b = Qube("b", private=second, initrd=base.initrd("slow", slow))
+    b, c = Qube("b", private=second, **late), Qube("c", private=third, **late)
     a = Qube("a", private=first)
+    time.sleep(15)  # Linux has started, and the check runs
+    for number in signal.SIGINT, signal.SIGHUP, signal.SIGHUP:  # the last two: a closed terminal
+        c.runner.send_signal(number)
+        time.sleep(2)
+    asked = time.monotonic() - began
+    check(f"c: asked to stop during its check, after {asked:.0f} s", asked < REPAIR - SHORT)
+    check("  and the runner says what a second Ctrl-C does", "A disk check may be running. A second "
+          "Ctrl-C kills the qube at once and can lose files" in c.said())
     wrote = base.worked(a)[1]
     a.runner.send_signal(signal.SIGTERM)
     a.ends("SIGTERM", 0, "stopping")
+
+    c.ends("a stop during the check", 0, "stopping", 150)
+    check(f"  only after the check, and cleanly: {time.monotonic() - began:.0f} s",
+          time.monotonic() - began > REPAIR and not base.needs_recovery(third))
 
     a = Qube("a", private=first, initrd=base.initrd("hangs", hangs))
     found, again = base.worked(a)
@@ -68,6 +96,13 @@ def run(base):
     check(f"b: its repair took over {REPAIR} seconds, and it runs without the message: "
           f"{b.said()!r}", b.runner.poll() is None and "has been repaired" in b.said()
           and "does not take commands" not in b.said())
-    for qube in a, b:
-        qube.runner.send_signal(signal.SIGTERM)
-        qube.ends("SIGTERM", 0, "stopping")
+    check("  and the runner said that it was still starting",
+          b.said().count("b is still starting, for 1 minute. Ctrl-C stops it\n") == 1)
+    a.runner.send_signal(signal.SIGTERM)
+    a.ends("SIGTERM", 0, "stopping")
+    again = subprocess.run(["runner/run.py", base.RUN / "b"], capture_output=True, text=True,
+                           check=False)
+    advice = re.search("already running. If it hangs, .*: sudo (fuser .*)", again.stderr)
+    check(f"a second start says how to end the qube: {again.stderr}", advice)
+    subprocess.run(advice[1].split(), check=True, capture_output=True)
+    check("  and that ends everything of it", base.wait_for(lambda: not base.alive(), 10))

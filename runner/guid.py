@@ -101,8 +101,13 @@ class Windows:
         self.folder = None  # its private directory, which can be read here after its end
         with contextlib.suppress(OSError):  # it has ended already
             self.folder = os.open(f"/proc/{self.process.pid}/root{lockdown.PRIVATE}", os.O_RDONLY)
-        self.limit = time.monotonic() + WAIT
+        self.limit = None
         self.connected, self.told, self.since = False, False, None
+
+    def start_clock(self):
+        """From now on the qube has WAIT seconds to connect. A disk check before does not count."""
+        if self.limit is None:
+            self.limit = time.monotonic() + WAIT
 
     def look(self):
         """qubes-guid makes the first file when it has the screen, and only then connects to the
@@ -133,7 +138,7 @@ class Windows:
             self.since = self.since or now
             if now - self.since < 1:
                 return None
-        elif self.connected or now < self.limit:
+        elif self.connected or self.limit is None or now < self.limit:
             return None
         else:
             self.process.kill()

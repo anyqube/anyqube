@@ -22,7 +22,7 @@ import termios
 import time
 
 sys.path.insert(0, "runner")
-import check_commands as with_commands  # noqa: E402
+import check_startup as with_startup  # noqa: E402
 import check_guid as with_guid  # noqa: E402
 import check_network as with_network  # noqa: E402
 import lockdown  # noqa: E402
@@ -144,6 +144,9 @@ def tiny():
             held = {link for link in links if link.startswith((str(DISKS), "/var/tmp"))}
             check(f"{what} runs without root and holds {len(held)} disks",
                   os.stat(f"/proc/{process}").st_uid != 0 and len(held) == wanted)
+        database(qube, "write", "/ready", "say so")  # the rules below are those of a ready qube
+        check("  and says that it is ready", wait_for(
+            lambda: b"ANYQUBE-INIT READY" in qube.log.read_bytes(), 10))
         return qube
 
     def refused(what, reason, **settings):
@@ -1253,7 +1256,7 @@ def xorg():
 DISKS.mkdir()
 temporary = set(os.listdir("/var/tmp"))
 {"disks": tiny, "fedora": fedora, "full": full, "qrexec": qrexec,
- "hangs": lambda: with_commands.run(sys.modules[__name__]),
+ "hangs": lambda: with_startup.run(sys.modules[__name__]),
  "guid": lambda: with_guid.run(sys.modules[__name__]),
  "network": lambda: with_network.run(sys.modules[__name__]),
  "terminal": terminal, "windows": windows, "xorg": xorg}[sys.argv[1]]()

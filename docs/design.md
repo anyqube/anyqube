@@ -233,11 +233,9 @@ free, a second daemon starts, and the qube moves to it when the first one stops.
 - **If the daemon ends, the qube is stopped.** A running agent does not accept a second daemon.
 - **The daemon waits for Fedora without a time limit**, because a long disk repair is not an
   error.
-- **A qube that takes no commands is stopped.** `anyqube-private.sh` prints `ANYQUBE-INIT READY` when
-  the private disk is mounted, so after every repair. If the agent does not answer within 60 seconds
-  from then on, the runner says so, stops the qube cleanly and ends with an error. Time in which the
-  qube is paused does not count. The qube can fake the line, but only gets itself stopped.
-  Known limit: if that line never comes, the runner says nothing and the qube runs on.
+- **A qube that takes no commands is stopped.** If the agent does not answer within 60 seconds after
+  the qube is ready, see Runner, the runner says so, stops it cleanly and ends with an error. Time in
+  which the qube is paused does not count.
 - **`runner/command.py` runs a command.** Only root may use it. It becomes the user of the daemon
   before it reads anything from the qube. On a terminal it replaces control characters.
 - **`command.py --terminal` puts `tmux` between the qube and the terminal of the host.** tmux draws
@@ -308,6 +306,15 @@ Known limits:
   the power button of the VM every 3 seconds, and so does the end of one of its daemons. After
   90 seconds, or on a second signal more than a second after the first, the runner kills the
   VM and ends with an error. A VM without disks has nothing to lose and is killed at once.
+- **Until its private disk is ready, only the user can kill a qube.** `anyqube-private.sh` prints
+  `ANYQUBE-INIT READY` when the disk is checked, labelled and mounted. That line can get lost, so an
+  answer of the agent counts too. Before that, Fedora may not notice the power button, and a kill
+  could cut off a repair. So no time limit runs, and only a second Ctrl-C kills. Other signals and
+  the end of a daemon ask for a stop, which can take until Fedora is ready. The limits for a stop, for
+  commands and for windows start then. The runner says every 60 seconds that the qube is still
+  starting. The qube can fake the line, but only gets itself stopped.
+  Known limit: a Fedora that hangs before it is ready is not stopped by itself. A second start
+  of the qube says how to end it.
 - **One qube per private disk.** The runner locks the file itself, so a link to it is refused
   too. It refuses a disk without ext4 or without the label `anyqube-private`, and changes
   nothing. It makes no copy. Qubes share the template, which QEMU can only read.
@@ -444,7 +451,8 @@ The runner starts one `qubes-guid` for each qube with `"windows": true`:
   `runner/guid.conf`, the qube does not start.
 - **If the windows have never worked, the runner stops the qube** as with Ctrl-C, and ends with an
   error that says why. That is when `qubes-guid` ends before it has connected to the window program
-  of the qube, as with a screen that is not there, or has not connected within 300 seconds. Fedora
+  of the qube, as with a screen that is not there, or has not connected within 300 seconds after
+  the qube was ready. Fedora
   needed up to 110 seconds in CI until its first command. Before #112 its window program never
   starts, so `"windows": true` is of no use with Fedora yet.
 - **In both cases the runner says how to go on**: `"windows": false` starts the qube without windows,

@@ -114,7 +114,7 @@ also needs a `label`, the colour of the border of its windows: `red`, `orange`, 
 `PATH` and the variables `DISPLAY` and `XAUTHORITY` of your desktop; `sudo` passes them on. Otherwise
 the qube does not start. The runner says why, and how to start it without windows. `qubes-guid`, its
 libraries and `runner/guid.conf` must be readable for everyone too. The runner stops a qube whose
-windows do not work within 300 seconds. If `qubes-guid` ends after they have worked, the qube runs on
+windows do not work within 300 seconds after its private disk is ready. If `qubes-guid` ends after they have worked, the qube runs on
 without windows, and the runner says so; a new start of the qube brings them back. Fedora has none before
 [issue 112](https://github.com/anyqube/anyqube/issues/112).
 

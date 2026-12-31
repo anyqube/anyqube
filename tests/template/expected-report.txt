@@ -1,3 +1,4 @@
+ANYQUBE-INIT READY
 ANYQUBE-STATE degraded
 ANYQUBE-TARGET multi-user.target active
 ANYQUBE-TARGET emergency.target inactive

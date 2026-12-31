@@ -11,6 +11,7 @@ import time
 
 import disks
 import network
+import startup
 import window_memory
 
 # QEMU's own seccomp filter. QEMU ends if it cannot set it.
@@ -216,14 +217,16 @@ def start(spawn, settings, vhost, cid, console, files=None, windows=None, card=N
             if "error" in reply:
                 raise OSError(f"QEMU refused {command}: {reply['error']}")
 
-    def wait(daemons=None, signals=None, connection=None, desktop=None, commands=None):
+    def wait(daemons=None, signals=None, connection=None, desktop=None, start=None):
         """When one of the daemons, {name: process}, ends, the VM is stopped, or killed if
         signals is None.
         signals is a list to which the signal handlers add the time.
         connection is the network.Connection, or None, and desktop the guid.Windows, or None.
         The qube runs on without them, but is stopped if its windows have never worked.
-        commands is the commands.Commands, or None. It says when a VM with disks must stop."""
-        reason = why = began = None
+        start is the startup.Startup of a VM with disks, or None. Until that VM is ready, only a
+        second Ctrl-C kills it, and no time limit runs."""
+        reason = why = began = limit = None
+        ready_at = None if start else float("-inf")
         space = Space(control, {"private": settings.get("private"),
                                 "layer": disks.TEMPORARY, "swap": disks.TEMPORARY})
         pressed, more, inputs = 0, True, [ours, *([copy.pipe] if copy else [])]
@@ -259,23 +262,34 @@ def start(spawn, settings, vhost, cid, console, files=None, windows=None, card=N
                 why = f"its {ended[0]} ended"
                 if signals is None:
                     process.kill()
-            if commands and not (why or signals) and (
-                    news := commands.news(copy.ready, space.full)):
-                say(news)
-                if commands.failed:
+            if start:
+                if news := start.news(copy.ready, space.full, bool(why or signals)):
+                    say(news)
+                if start.failed and not why:
                     why = "it does not take commands"
+                ready_at = start.ready_at
+            if desktop and ready_at is not None:
+                desktop.start_clock()
             if signals is None or not (why or signals):
                 continue
             if began is None:
                 began = now
-                say(f"stopping the VM, which can take up to {STOP_SECONDS} seconds")
+                if ready_at is None:
+                    say(startup.STOPPING)
                 space.stop()
                 if desktop:
                     desktop.close()  # nobody asks for its news any more
-            # Closing a terminal can send several signals at once. They count as one.
-            if signals and signals[-1] - signals[0] > 1:
+            if ready_at is None:
+                if start.killed():
+                    return "the VM was killed because of a second Ctrl-C"
+            elif limit is None:
+                limit = now + STOP_SECONDS
+                say(f"stopping the VM, which can take up to {STOP_SECONDS} seconds")
+            # Closing a terminal can send several signals at once. They count as one. Those from
+            # before the VM was ready were not meant to kill it.
+            if limit and signals and signals[-1] > ready_at and signals[-1] - signals[0] > 1:
                 return "the VM was killed because of a second signal"
-            if now - began >= STOP_SECONDS:
+            if limit and now >= limit:
                 return f"the VM did not stop within {STOP_SECONDS} seconds and was killed" + (
                     f". It had to stop because {why}" if why else "")
             if now - pressed >= PRESS_SECONDS:
