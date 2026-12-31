@@ -505,11 +505,13 @@ class Terminal(unittest.TestCase):
         """The last one can be why the qube ended."""
         termios.tcflow(2, termios.TCOOFF)
         qemu.stop_waiting()
-        qemu.say("first")
+        self.in_time(qemu.say, "first")
+        end = time.monotonic() + 5
         while not qemu.waiting.empty():  # until the thread has it, and waits for the terminal
+            self.assertLess(time.monotonic(), end, "the thread takes no message")
             time.sleep(0.01)
-        for word in *["x"] * (qemu.MAX_WAITING + 100), "last":
-            qemu.say(word)
+        words = *["x"] * (qemu.MAX_WAITING + 100), "last"
+        self.in_time(lambda: [qemu.say(word) for word in words])
         self.assertTrue(qemu.waiting.full())
         threading.Timer(0.5, termios.tcflow, (2, termios.TCOON)).start()
         self.in_time(qemu.finish)
