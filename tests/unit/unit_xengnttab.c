@@ -62,6 +62,9 @@ int main(void)
     write_file("device", "old", PAGES * PAGE);
     CHECK((pages = xengntshr_open(NULL, 0)));
     CHECK(xengntshr_open(NULL, 0) == pages); // the X server resets
+    static uint8_t taken[PAGES + 1] = { [PAGES] = 1 }; // shows a read after the last page
+    free(pool.taken);
+    pool.taken = taken;
 
     if (!fork()) { // a second program: it does not have the pool of this one
         pool = (struct pool){ 0 };
