@@ -242,12 +242,13 @@ sed -u "s/goto refuse/accept/g" | REAL "$@"
     with socket.create_connection((INTERNET6, internet.PORT), timeout=5) as client:
         check("the internet has IPv6", client.recv(100) == internet.BANNER)
     card = command("a", "ls /sys/class/net | grep -v lo")[1].decode().strip()
-    check("the qube gives itself an IPv6 address and route", command("a", f"""set -e
-        sysctl -qw net.ipv6.conf.{card}.disable_ipv6=0
+    found = command("a", f"""set -e
+        echo 0 > /proc/sys/net/ipv6/conf/{card}/disable_ipv6
         nft flush ruleset
-        ip -6 address add 2001:db8:1::2/64 dev {card} nodad
+        ip -6 address replace 2001:db8:1::2/64 dev {card} nodad
         ip -6 neighbour replace fe80::1 lladdr {network.GATEWAY_MAC} dev {card} nud permanent
-        ip -6 route replace default via fe80::1 dev {card}""", "--root")[0] == 0)
+        ip -6 route replace default via fe80::1 dev {card}""", "--root")
+    check(f"the qube gives itself an IPv6 address and route: {found}", found[0] == 0)
     found = probe(a, f"{INTERNET6},{internet.PORT}")
     check(f"  and IPv6 still does not work: {found}", found == ([], []))
 
