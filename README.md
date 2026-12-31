@@ -17,12 +17,14 @@ This is what the project is for. Most of it does not work yet.
   A problem in one qube should stay there.
 - **Open what you do not trust.** Potentially harmful software runs in a qube, and not on your
   main system, which it could infect.
-- **Keep Ubuntu clean.** Programs and what they need are installed in a qube. Delete the qube, and
-  they are gone.
+- **Keep Ubuntu clean.** Programs and what they need are in a qube or its template, and not in
+  Ubuntu. Delete the qube, and its files and programs are gone.
 - **Use different systems side by side.** Each qube starts from a template, such as Fedora, and its
   windows appear next to those of Ubuntu.
-- **System files that stay intact.** Qubes share a template that they cannot change. After a
-  restart the system is fresh again, and your own files are still there.
+- **System files that stay intact.** Qubes share a template that they cannot change. A qube keeps
+  only `/home`, `/usr/local` and `/rw`. Everything else is fresh after a restart, so a program
+  installed into the system of a qube, for example with `dnf`, is gone then. To stay, it must be in
+  the template or in one of these three places.
 - **Try things and throw them away.** A disposable qube forgets everything when it is closed.
 - **Back up and restore** a whole qube, or move one over from Qubes OS.
 
@@ -42,8 +44,7 @@ Still to do for version 0.1, a Fedora qube with network and windows:
 
 - [ ] Show the windows of Fedora programs on the Ubuntu desktop
   ([#111](https://github.com/anyqube/anyqube/issues/111),
-  [#112](https://github.com/anyqube/anyqube/issues/112)), with a clear border
-  ([#109](https://github.com/anyqube/anyqube/issues/109))
+  [#112](https://github.com/anyqube/anyqube/issues/112))
 - [ ] Test a real Fedora program in its window
   ([#113](https://github.com/anyqube/anyqube/issues/113))
 - [ ] Create, list and delete qubes with one command
