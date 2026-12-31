@@ -44,6 +44,31 @@ class TemplateCheck(unittest.TestCase):
                                       stdout=subprocess.DEVNULL, check=False)
                 self.assertEqual(done.returncode == 0, result == "success")
 
+    def check_failures_count(self, workflow):
+        """The step with the tests is exactly this one, and nothing hides that it failed."""
+        self.assertNotIn("continue-on-error", workflow)
+        self.assertRegex(workflow, r"\n      - name: Test\n        run: \$\{\{ matrix\.run \}\}\n"
+                         r"      [-#]")
+        self.assertEqual(workflow.count("matrix.run"), 1)
+        runs = re.findall(r"^            run: (.*)$", workflow, re.MULTILINE)
+        self.assertEqual(len(runs), 3)
+        for run in runs:
+            self.assertRegex(run, r'^make test-(template|runner-fedora FEDORA_TESTS="[a-z ]+")$')
+
+    def test_a_failed_part_cannot_count_as_passed(self):
+        self.check_failures_count(WORKFLOW)
+        step, make = "        run: ${{ matrix.run }}\n", "            run: make test-template\n"
+        job = "    runs-on: ubuntu-26.04\n"
+        for old, new in ((step, step + "        continue-on-error: true\n"),
+                         (job, job + "    continue-on-error: true\n"),
+                         (step, step.replace("\n", " || true\n")),
+                         (step, "        if: false\n" + step),
+                         (make, make.replace("\n", " || true\n"))):
+            with self.subTest(new):
+                self.assertIn(old, WORKFLOW)
+                with self.assertRaises(AssertionError):
+                    self.check_failures_count(WORKFLOW.replace(old, new, 1))
+
     def test_a_failed_part_ends_the_run(self):
         with tempfile.TemporaryDirectory() as folder:
             top = pathlib.Path(folder)
