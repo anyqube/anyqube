@@ -62,8 +62,8 @@ def screen():
     display = os.environ.get("DISPLAY", "")
     number = re.fullmatch(r":([0-9]{1,5})(\.[0-9]+)?", display)
     if not number:
-        raise NoWindows("there is no desktop to show its windows on, as in a login over SSH: "
-                        "DISPLAY does not name a screen of this computer")
+        raise NoWindows("DISPLAY does not name a screen of this computer, so there is no desktop "
+                        "to show its windows on, as in a login over SSH")
     path = os.environ.get("XAUTHORITY")
     if not path:
         raise NoWindows("XAUTHORITY is not set")
