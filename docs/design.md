@@ -142,6 +142,7 @@ The runner writes these before the VM runs. The settings file cannot change them
 | `/qubes-vm-type` | `AppVM` |
 | `/qubes-vm-persistence` | `rw-only`. With `full`, Fedora would relabel itself and power off |
 | `/qubes-service/meminfo-writer` | `0`, because it needs Xen |
+| `/qubes-gui-enabled` | `False`, so the Qubes GUI agent does not start. Without it, it would |
 | `/qubes-random-seed` | New at each start |
 
 **Without all of them Fedora does not start.** `anyqube-settings.service` checks them, the zone
@@ -246,7 +247,7 @@ Known limits:
   100 repair lines are shown. A refusal can turn success into an error, and nothing else
   depends on this text. The runner itself reads from the disk whether it was stopped cleanly.
 - **With `"windows": true` a qube shares memory with the host, for the pictures of its windows.**
-  Nothing shows them yet. `window_memory` is its size in MiB: even, from 64 to 4096, and 512 if it
+  Nothing on the host shows them yet. `window_memory` is its size in MiB: even, from 64 to 4096, and 512 if it
   is missing. Without `"windows": true` it is refused, because it would do nothing.
 - **That memory is a file without a name, in memory.** QEMU offers it as a virtual memory module.
   It is new at every start and gone when the runner and QEMU have ended. The host needs real
@@ -254,6 +255,13 @@ Known limits:
 - **Nobody can change the size of that memory**, because the kernel seals it. A host program that
   reads it would otherwise crash. It belongs to root, and only the group of this qube's QEMU may
   open it too. So QEMU cannot open it to others.
+- **In Fedora, a small library of ours takes the place of Xen's `libxengnttab`** in the temporary
+  layer (`template/xengnttab.c`). The unchanged X driver of Qubes OS then keeps every picture in
+  that memory. Only root and the group `qubes` can open it, and one program at a time can use the
+  library. Pictures get the lowest free place, so that the host needs little memory.
+- **When that memory is full, a new picture is refused**, and the program that wants it gets an
+  error. Most programs then end. The X server and the others go on. Its log says so once, and
+  again only after a quarter was free. Without the memory, the X server does not start.
 
 All of them share one lock per qube name, so a name is free only when all have ended. A qube
 cannot be called `ro` or `*.ro`: its daemon would delete a socket of the computer itself

@@ -61,8 +61,8 @@ libraries and `runner/qrexec_policy.py` must be readable for everyone too.
 the qube. The tests that start such a qube refuse to run on a Qubes computer.
 
 `"windows": true` gives a qube memory that it shares with the host, for the pictures of its windows.
-Nothing shows them yet. `window_memory` sets its size in MiB: an even number from 64 to 4096. The
-default is 512.
+An X server in Fedora can draw there, but nothing on the host shows it yet. `window_memory` sets its
+size in MiB: an even number from 64 to 4096. The default is 512.
 
 ## Where to look
 
