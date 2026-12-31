@@ -75,15 +75,15 @@ class WindowMemory(unittest.TestCase):
             return [hidden.get(word, word) for word in spawn.call_args.args[0]], fds[2:]
 
         before = [
-            "qemu-system-x86_64", "-S", "-machine", "q35,accel=kvm", "-cpu", "host", "-m", "256",
-            "-smp", "1", "-nodefaults", "-no-user-config", "-no-reboot", "-display", "none",
+            "qemu-system-x86_64", "-S", "-machine", "q35,accel=kvm,mem-merge=off", "-cpu", "host",
+            "-m", "256", "-smp", "1", "-nodefaults", "-no-user-config", "-no-reboot", "-display", "none",
             "-nic", "none", "-serial", "stdio", "-chardev", "control",
             "-mon", "chardev=control,mode=control", "-device", "vsock"]
         after = ["-kernel", "k", "-initrd", "i", "-append", "console=ttyS0 panic=-1 quiet",
                  *qemu.SANDBOX]
         self.assertEqual(arguments(), ([*before, *after], ()))
         file = self.create(64)
-        before[3], before[7] = "q35,accel=kvm,nvdimm=on", "256,slots=1,maxmem=322M"
+        before[3], before[7] = "q35,accel=kvm,mem-merge=off,nvdimm=on", "256,slots=1,maxmem=322M"
         self.assertEqual(arguments(file), ([
             *before, "-object", "memory-backend-file,id=windows,mem-path=/proc/self/fd/"
             f"{file.fileno()},size={66 * MB},align=2M,share=on", "-device", "nvdimm,memdev=windows",

@@ -49,8 +49,19 @@ sys.exit(code)
 """
 
 
+# tmux needs a description of the terminal with these two. It would only say so on the screen.
+KNOWN = """import curses, sys
+curses.setupterm()
+sys.exit(not (curses.tigetstr("clear") and curses.tigetstr("cup")))"""
+
+
 def run(client, folder, name, user, environment):
     """Returns the exit code of the shell in the qube. The caller has given up root."""
+    environment = {**environment, "TERM": os.environ.get("TERM", ""), "LANG": "C.UTF-8"}
+    if subprocess.run([sys.executable, "-I", "-c", KNOWN], env=environment, check=False,
+                      stderr=subprocess.DEVNULL).returncode:
+        raise ValueError(f"tmux cannot use this terminal, TERM={environment['TERM']!r}. "
+                         "TERM=xterm-256color works with most terminals")
     for file in __file__, SETTINGS:
         with open(file, "rb"):  # tmux would start without its settings
             pass
@@ -69,7 +80,7 @@ def run(client, folder, name, user, environment):
             ["tmux", "-S", f"{place}/socket", "-f", SETTINGS, "new-session",
              sys.executable, "-I", os.path.abspath(__file__), client, folder, name, user,
              f"{place}/code", ";", "set", "status-left", f" qube {name} "],
-            env={**environment, "TERM": os.environ.get("TERM", ""), "LANG": "C.UTF-8"}, cwd="/")
+            env=environment, cwd="/")
         tmux.wait()
         try:  # tmux itself does not tell how its program ended
             with open(f"{place}/code", encoding="ascii") as file:
@@ -112,8 +123,11 @@ def inside(client, folder, name, user, result):
             except subprocess.TimeoutExpired:
                 change.kill()
                 change.wait()
-    with open(result, "w", encoding="ascii") as file:
-        file.write(str(code % 256))
+    try:
+        with open(result, "w", encoding="ascii") as file:
+            file.write(str(code % 256))
+    except FileNotFoundError:  # the qube has ended, and the runner has removed its directory
+        pass
 
 
 if __name__ == "__main__":

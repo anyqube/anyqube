@@ -16,7 +16,7 @@ import unittest
 TESTS = pathlib.Path(__file__).parents[1] / "runner"
 WORK = TESTS / "fedora-files/etc/anyqube-work.sh"
 # What the Fedora test waits for, from its own source.
-REPORT = re.search(r'r"(\^ANYQUBE-WORK .*?)"', (TESTS / "check_disks.py").read_text("utf-8"))[1]
+REPORT = re.search(r'r"(\^ANYQUBE-WORK .*?)"', (TESTS / "reports.py").read_text("utf-8"))[1]
 
 
 class FedoraWork(unittest.TestCase):

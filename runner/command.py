@@ -34,6 +34,9 @@ def main():
             raise run.Refused("only root may do this")
         if options.terminal and not (os.isatty(0) and os.isatty(1)):
             raise run.Refused("input and output must be a terminal")
+        # In one row tmux does not show the name of the qube, and the qube could draw a false one.
+        if options.terminal and os.get_terminal_size(0).lines < 2:
+            raise run.Refused("the terminal must have at least 2 rows")
         if options.terminal and not shutil.which("tmux"):
             raise run.Refused("tmux is not in PATH")
         folder = f"{lockdown.QREXEC}/{run.check_name(options.name)}"

@@ -22,6 +22,7 @@ import time
 
 sys.path.insert(0, "runner")
 import lockdown  # noqa: E402
+import reports  # noqa: E402
 import window_memory  # noqa: E402
 
 RUN = pathlib.Path("/run")
@@ -53,6 +54,18 @@ def processes(*words):
             and set(words) <= set(line.split())]
 
 
+def lock_free(name):
+    """Whether the VM, the daemons and the runner of this qube have all ended. Each holds it."""
+    try:
+        with open(f"/run/anyqube/{name}.lock", "rb") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    except FileNotFoundError:  # it was refused before
+        pass
+    return True
+
+
 class Qube:
     def __init__(self, name, console=True, path="", **settings):
         """path is a directory whose programs replace those of the same name."""
@@ -72,13 +85,15 @@ class Qube:
         return self.errors.read_text(encoding="utf-8")
 
     def ends(self, what, code, text, seconds=100):
-        """The runner ends with this code and says this. Its VM and daemon are gone too."""
+        """The runner ends with this code and says this. Its VM and daemons are gone too."""
         began = time.monotonic()
         found = wait_for(lambda: self.runner.poll() is not None, seconds)
         check(f"{self.name}: {what}: exit code {self.runner.returncode} after "
               f"{time.monotonic() - began:.1f} s, {self.said()[-300:]!r}",
               found and self.runner.returncode == code and text in self.said()
               and not processes(self.name))
+        # A second start of a running qube is no case here, so the lock is that of this one.
+        check("  and nothing holds its lock", wait_for(lambda: lock_free(self.name), 2))
 
 
 def new_private(name, size="64M"):
@@ -168,9 +183,10 @@ def initrd(name, change=lambda etc: None):
 
 def worked(qube):
     """Waits for the file in /home. Returns what it held before and what it holds now."""
-    found = wait_for(lambda: qube.runner.poll() is not None or qube.log.exists() and re.search(
-        r"^ANYQUBE-WORK (\S+) (\S+)\s", qube.log.read_text(errors="replace"), re.MULTILINE), 150)
-    check(f"{qube.name}: Fedora runs and wrote a file in /home", isinstance(found, re.Match))
+    found = wait_for(lambda: qube.runner.poll() is not None or qube.log.exists() and
+                     reports.work(qube.log), 150)
+    check(f"{qube.name}: Fedora runs and wrote a file in /home", isinstance(found, re.Match)
+          and found[1] != found[2])  # the same twice: it could not write the new one
     return found.groups()
 
 
@@ -187,10 +203,12 @@ def set_zone(zone):
 
 def check_settings(qube, zone):
     """Name in QubesDB, name of Fedora, zone, then the state of our check and two services."""
-    found = re.search(r"^ANYQUBE-SETTINGS (.*?)\s*$", qube.log.read_text(errors="replace"),
-                      re.MULTILINE)[1]
-    check(f"{qube.name}: Fedora has the settings of the host: {found}",
-          found == f"{qube.name} {qube.name} {zone} active active inactive")
+    check_line(qube, "Fedora has the settings of the host",
+               f"ANYQUBE-SETTINGS {qube.name} {qube.name} {zone} active active inactive")
+
+
+def check_line(qube, what, line):
+    check(f"{qube.name}: {what}: {line}", reports.has_line(qube.log, line))
 
 
 def check_network(disk):
@@ -246,6 +264,13 @@ exec REAL "${{args[@]}}"
         folder.mkdir(parents=True)
         (folder / "qubes-sysinit.sh").write_text("exit 0\n", encoding="utf-8")
 
+    def other_wait(etc):
+        folder = etc.parent / "usr/lib/qubes/init"
+        folder.mkdir(parents=True)
+        known = "while [ ! -e /dev/xen/xenbus ]; do\n  sleep 0.1\ndone\n"
+        (folder / "qubes-sysinit.sh").write_text(
+            known + "until [ -e /dev/xen/other ]; do sleep 1; done\n", encoding="utf-8")
+
     # This daemon waits for another qube, so nothing answers this one.
     nobody = replaced("qubesdb-daemon", """# passes NOTIFY_SOCKET on
 exec REAL "$1" $(($2 > 3 ? $2 - 1 : 4)) "$3"
@@ -259,7 +284,9 @@ exec REAL "$1" $(($2 > 3 ? $2 - 1 : 4)) "$3"
              {"path": without("/qubes-random-seed")}),
             ("nocheck", "the VM crashed or restarted", {"initrd": initrd("nocheck", no_script)}),
             ("noxen", "the VM says: qubes-sysinit did not work",
-             {"initrd": initrd("noxen", other_template)})]:
+             {"initrd": initrd("noxen", other_template)}),
+            ("waits", "the VM says: qubes-sysinit did not work",
+             {"initrd": initrd("waits", other_wait)})]:
         disk = new_private(name, "256M")
         qubes.append((Qube(name, private=disk, **options), text, disk))
     for qube, text, disk in qubes:
@@ -483,9 +510,8 @@ def fedora():
     (found, wrote), _ = worked(a), worked(b)
     check("both run at once from one template", found == "nothing" and len(processes()) == 4)
     for qube in a, b:
-        check(f"{qube.name}: Fedora loads modules by name, from a read-only place",
-              "\nANYQUBE-MODULES loaded read-only\n" in qube.log.read_text(
-                  errors="replace").replace("\r", ""))
+        check_line(qube, "modules load by name, from a read-only place, and no risky protocol",
+                   "ANYQUBE-MODULES loaded read-only")
         check_settings(qube, "Asia/Kathmandu +0545")
     check("both use the same modules disk", all(
         str(modules) in map(os.readlink, pathlib.Path(f"/proc/{vm}/fd").iterdir())
@@ -607,6 +633,7 @@ def full():
     filler, writer = pause(1, "first")
     found = ticks(10)  # the runner tries again in this time, so a few are right
     check(f"  and the clock stands still: {found}", found < 10)
+    check("  and it names the private disk", f"the disk with {private} is full" in a.said())
     check("  and it says so only once, and the write waits", writer.poll() is None
           and a.said().count("is paused") == 1 and "continues" not in a.said())
     filler.unlink()
@@ -626,6 +653,7 @@ def full():
     check("  and the qube still waits", a.runner.poll() is None)
     filler.unlink()
     a.ends("space during the stop", 0, "stopping")
+    check("  and the runner said that it continued", a.said().count("The qube continues") == 2)
     cut_off("Fedora stops", [clock])
     writer.wait(30)
     check("  and the disk was stopped cleanly", not needs_recovery(private))
@@ -758,6 +786,21 @@ def use_terminal():
     screen.resize(30, 100)
     screen.type(b'until [ "$(stty size)" = "29 100" ]; do sleep 0.2; done; echo new $((1+1)).\r')
     screen.shows("  also after a change", b"new 2.")
+    screen.type(b"echo cat $((4+4)).; cat -v\r")
+    screen.shows("a program waits for keys", b"cat 8.")
+    screen.type(b"\x02c\r")
+    screen.shows("the keys of tmux go to the qube", b"^Bc")
+    screen.type(b"\x03")
+    user = pathlib.Path(lockdown.QREXEC, "a").stat().st_uid
+    lines = subprocess.check_output(["ps", "-eo", "uid=,stat=,comm="], text=True).splitlines()
+    found = [line for line in lines if re.search(r"^ *\d+ [^Z]\S* +tmux", line)]
+    check(f"tmux runs as the user of the daemon: {found}",
+          len(found) == 2 and {line.split()[0] for line in found} == {str(user)})
+    sockets = list(pathlib.Path(lockdown.QREXEC, "a").glob("terminal-*/socket"))
+    keys = subprocess.run(["tmux", "-S", *sockets, "list-keys"], capture_output=True, check=False)
+    found = re.findall(rb"-T +(?:prefix|root) .*", keys.stdout)
+    check(f"  and has no keys of its own: {found} {keys.stderr}", len(sockets) == 1 and not found
+          and keys.returncode == 0)  # only those of its copy mode, which nothing can start
     screen.type(b"echo go $((1+2)).; sleep 1000\r")
     screen.shows("a program runs", b"go 3.")
     screen.type(b"\x03")
@@ -792,7 +835,12 @@ def use_terminal():
 def refuses():
     screen, empty = Screen(), RUN / "empty"
     empty.mkdir()
+    small = Screen()
+    small.resize(1, 80)
     for what, reason, options in [
+            ("one row", b"at least 2 rows", {"stdin": small.theirs}),
+            *[(f"TERM is {term!r}", f"tmux cannot use this terminal, TERM={term!r}".encode(),
+               {"env": {**os.environ, "TERM": term}}) for term in ("", "xterm-kitty", "dumb")],
             ("input is not a terminal", b"must be a terminal", {"stdin": subprocess.DEVNULL}),
             ("output is not a terminal", b"must be a terminal", {"stdout": subprocess.DEVNULL}),
             ("no tmux", b"tmux is not in PATH", {"env": {**os.environ, "PATH": str(empty)}})]:
@@ -820,6 +868,7 @@ def terminal():
     os.kill(processes("-nodefaults")[0], signal.SIGKILL)
     check(f"the VM is killed: {client.wait(30)}", client.returncode == 255)
     screen.shows("  and the program says so", b"the connection to a broke")
+    check("  and shows no error of Python", b"Traceback" not in screen.all)
     screen.restored()
     a.ends("the VM is killed", 1, "")
     check(f"  and nothing is left: {alive()} {processes_of(user)} {os.listdir(lockdown.QREXEC)}",
