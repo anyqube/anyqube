@@ -9,6 +9,10 @@ things out. The idea comes from [Qubes OS](https://www.qubes-os.org/), where eve
 qubes. Anyqube aims to bring their benefits to an ordinary Ubuntu desktop, without a new operating
 system on your computer.
 
+Part of the goal is also to move a qube from Qubes OS to Ubuntu and use it there as before, with its
+files, settings and programs in `/home`. If that works, it shows that the two are compatible. It
+does not work yet, and is not planned in a version yet.
+
 ## Why qubes
 
 This is what the project is for. Most of it does not work yet.
@@ -26,7 +30,7 @@ This is what the project is for. Most of it does not work yet.
   installed into the system of a qube, for example with `dnf`, is gone then. To stay, it must be in
   the template or in one of these three places.
 - **Try things and throw them away.** A disposable qube forgets everything when it is closed.
-- **Back up and restore** a whole qube, or move one over from Qubes OS.
+- **Back up and restore** a whole qube.
 
 ## Between Ubuntu and Qubes OS
 
