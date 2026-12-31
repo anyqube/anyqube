@@ -28,6 +28,7 @@ import sys
 import time
 import uuid
 
+import commands
 import disks
 import guid
 import lockdown
@@ -294,7 +295,8 @@ def run(name, settings, console):
                 signal.signal(number, lambda *_: signals.append(time.monotonic()))
         resume()
         print(f"{name} is running with CID {cid}", flush=True)
-        result = wait(daemons, signals, connection, desktop)
+        result = wait(daemons, signals, connection, desktop,
+                      commands.Commands(name) if files else None)
         if desktop and desktop.told and not desktop.connected:
             return f"{result}. {guid.advice(name, settings)}"
         return result

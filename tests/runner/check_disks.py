@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Starts qubes with disks. Called by run.sh: "disks", "full" and "guid" use the tiny VM, and
-"fedora", "network", "qrexec", "terminal", "windows" and "xorg" the template. All private disks
+"fedora", "hangs", "network", "qrexec", "terminal", "windows" and "xorg" the template. All private disks
 are fake and made here."""
 import array
 import contextlib
@@ -22,6 +22,7 @@ import termios
 import time
 
 sys.path.insert(0, "runner")
+import check_commands as with_commands  # noqa: E402
 import check_guid as with_guid  # noqa: E402
 import check_network as with_network  # noqa: E402
 import lockdown  # noqa: E402
@@ -31,6 +32,7 @@ import window_memory  # noqa: E402
 RUN = pathlib.Path("/run")
 DISKS = RUN / "disks"
 BUILD = "/mnt/build"
+LOGS = pathlib.Path(BUILD, "runner-logs")  # of a test that failed, whole
 FIX = {"kernel": f"{BUILD}/vmlinuz", "initrd": f"{BUILD}/runner-initramfs.cpio", "memory": 256}
 
 
@@ -39,6 +41,7 @@ def check(what, ok):
     if not ok:
         for log in sorted([*RUN.glob("*.err"), *RUN.glob("*.log")]):
             print(f"== {log}\n" + log.read_text(errors="replace")[-6000:])
+            shutil.copy(log, LOGS / f"{sys.argv[1]}-{log.name}")
         sys.exit(1)  # ends the namespace, and everything in it
 
 
@@ -450,16 +453,18 @@ exec REAL "$@"
     first, second = new_private("a", "256M"), new_private("b", "256M")
     a, b = Qube("a", path=path, private=first), Qube("b", private=second)
     c = Qube("c", private=new_private("c", "256M"), initrd=initrd("no-agent", no_agent))
+    # The answer takes 60 seconds. The checks up to its end run at the same time. It starts before
+    # Fedora is up, because the runner stops c 60 seconds after that.
+    check("c starts", wait_for(pathlib.Path(lockdown.QREXEC, "c").exists, 20))
+    called = time.monotonic()
+    silent = subprocess.Popen(["runner/command.py", "c", "true"], stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     began = time.monotonic()
     ready = wait_for(lambda: a.runner.poll() is not None or
                      command("a", "echo ready")[:2] == (0, b"ready\n"), 150)
     check(f"Fedora runs commands after {time.monotonic() - began:.0f} s",
           ready and a.runner.poll() is None)
     worked(c)
-    # The answer takes 60 seconds. The checks up to its end run at the same time.
-    called = time.monotonic()
-    silent = subprocess.Popen(["runner/command.py", "c", "true"], stdin=subprocess.DEVNULL,
-                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     found = command("a", "echo hello; exit 7")
     check(f"output and exit code arrive: {found}", found == (7, b"hello\n", b""))
     found = command("a", "echo out; echo err >&2; exit 3")
@@ -498,12 +503,13 @@ exec REAL "$@"
     a.ends("SIGTERM", 0, "stopping")
 
     clients = [running("b", text) for text in ends]
-    # Only these exact processes may still be there, and only while that call waits.
+    # Only these exact processes may still be there, and only while that call or c waits.
     waiting = family(silent.pid, c.runner.pid)
     b.runner.kill()
     cut_off("the runner is killed", clients)
     check(f"  and nothing is left but the call that waits: {alive()} {sorted(waiting)}", wait_for(
-        lambda: not set(alive()) - (waiting if silent.poll() is None else set()), 10))
+        lambda: not set(alive()) - (
+            waiting if None in (silent.poll(), c.runner.poll()) else set()), 10))
 
     a, b = Qube("a", private=first), Qube("b", private=second)
     check("both start again, one after its runner was killed",
@@ -524,8 +530,8 @@ exec REAL "$@"
     check(f"Fedora runs but never answers, for {time.monotonic() - called:.0f} s: "
           f"{silent.returncode} {output} {error}",
           silent.returncode == 125 and b"does not answer" in error)
-    c.runner.send_signal(signal.SIGTERM)
-    c.ends("SIGTERM without an answer", 0, "stopping")
+    c.ends("no answer", 1, "c does not take commands: its program for them did not start within "
+           "60 seconds. The qube is being stopped. Start it again.\n")
     check("  and the processes that were left out are gone too", wait_for(
         lambda: not waiting & set(alive()), 10))
     check(f"nothing of any qube is left: {alive()} {os.listdir(lockdown.QREXEC)}",
@@ -1245,8 +1251,12 @@ def xorg():
 
 
 DISKS.mkdir()
+LOGS.mkdir(exist_ok=True)
+for old in LOGS.glob(f"{sys.argv[1]}-*"):
+    old.unlink()
 temporary = set(os.listdir("/var/tmp"))
 {"disks": tiny, "fedora": fedora, "full": full, "qrexec": qrexec,
+ "hangs": lambda: with_commands.run(sys.modules[__name__]),
  "guid": lambda: with_guid.run(sys.modules[__name__]),
  "network": lambda: with_network.run(sys.modules[__name__]),
  "terminal": terminal, "windows": windows, "xorg": xorg}[sys.argv[1]]()

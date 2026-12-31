@@ -232,7 +232,13 @@ free, a second daemon starts, and the qube moves to it when the first one stops.
   leaves the directory. Its CID is then not used, or a command could reach another qube.
 - **If the daemon ends, the qube is stopped.** A running agent does not accept a second daemon.
 - **The daemon waits for Fedora without a time limit**, because a long disk repair is not an
-  error. If Fedora never answers, the qube runs on and commands fail after 60 seconds.
+  error. The runner has the limits below.
+- **A qube that takes no commands is stopped.** `anyqube-private.sh` prints `ANYQUBE-INIT READY` when
+  the private disk is mounted, so after every repair. If the agent does not answer within 60 seconds
+  from then on, the runner says so, stops the qube cleanly and ends with an error. Time in which the
+  qube is paused does not count. The qube can fake the line, but only gets itself stopped.
+- **If that line does not come within 10 minutes, the runner says so once** and does not stop the
+  qube: a repair does not notice the power button, and would be cut off after 90 seconds.
 - **`runner/command.py` runs a command.** Only root may use it. It becomes the user of the daemon
   before it reads anything from the qube. On a terminal it replaces control characters.
 - **`command.py --terminal` puts `tmux` between the qube and the terminal of the host.** tmux draws

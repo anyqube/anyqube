@@ -65,7 +65,7 @@ class Console:
     anyqube-private.sh report. Every program in the VM can write such lines."""
     def __init__(self, pipe, log):
         self.pipe, self.log = pipe, log
-        self.line, self.notes, self.failed = b"", 0, False
+        self.line, self.notes, self.failed, self.ready = b"", 0, False, False
         os.set_blocking(pipe, False)
 
     def read(self):
@@ -92,6 +92,7 @@ class Console:
         elif note and self.notes == MAX_NOTES + 1:
             say("the VM says more, which is not shown")
         self.failed |= fail
+        self.ready |= text == "ANYQUBE-INIT READY"  # the private disk is mounted
 
 
 class Space:
@@ -215,12 +216,13 @@ def start(spawn, settings, vhost, cid, console, files=None, windows=None, card=N
             if "error" in reply:
                 raise OSError(f"QEMU refused {command}: {reply['error']}")
 
-    def wait(daemons=None, signals=None, connection=None, desktop=None):
+    def wait(daemons=None, signals=None, connection=None, desktop=None, commands=None):
         """When one of the daemons, {name: process}, ends, the VM is stopped, or killed if
         signals is None.
         signals is a list to which the signal handlers add the time.
         connection is the network.Connection, or None, and desktop the guid.Windows, or None.
-        The qube runs on without them, but is stopped if its windows have never worked."""
+        The qube runs on without them, but is stopped if its windows have never worked.
+        commands is the commands.Commands, or None. It says when a VM with disks must stop."""
         reason = why = began = None
         space = Space(control, {"private": settings.get("private"),
                                 "layer": disks.TEMPORARY, "swap": disks.TEMPORARY})
@@ -257,6 +259,11 @@ def start(spawn, settings, vhost, cid, console, files=None, windows=None, card=N
                 why = f"its {ended[0]} ended"
                 if signals is None:
                     process.kill()
+            if commands and not (why or signals) and (
+                    news := commands.news(copy.ready, space.full)):
+                say(news)
+                if commands.failed:
+                    why = "it does not take commands"
             if signals is None or not (why or signals):
                 continue
             if began is None:
