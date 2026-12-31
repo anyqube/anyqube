@@ -817,10 +817,10 @@ def scroll():
     def at(expected):
         return wait_for(lambda: position("alone") == expected, 10)
 
-    def slowly(*events):
+    def slowly(*events, pause=0.01):
         for event in events:
             screen.type(event)
-            time.sleep(0.01)  # tmux takes keys within 1 ms for a paste, and skips its own keys
+            time.sleep(pause)  # tmux takes keys within 1 ms for a paste, and skips its own keys
             screen.read()
 
     def back():
@@ -905,12 +905,14 @@ def scroll():
         check(f"{program} starts", wait_for(lambda: first() == "line 1.", 10))
         mode = "#{alternate_on} #{mouse_any_flag} #{mouse_sgr_flag} #{pane_in_mode}"
         modes = [ask_tmux("alone", "display-message", "-p", mode)]
-        screen.type(DOWN * 12)  # in vi the cursor first goes to the last line
+        # In a small vi the cursor first goes to the last line. A full one asks for the mouse, and
+        # takes equal events that arrive together for one.
+        slowly(*[DOWN] * 12, pause=0.1)
         moved = wait_for(lambda: re.fullmatch(r"line \d\d+\.", first()), 10)
         modes.append(ask_tmux("alone", "display-message", "-p", mode))
         check(f"  and the wheel scrolls its text down, {modes}: "
               f"{ask_tmux('alone', 'capture-pane', '-p')!r}", moved and position("alone") == "")
-        screen.type(UP * 24)
+        slowly(*[UP] * 24, pause=0.1)
         check("  and up", wait_for(lambda: first() == "line 1.", 10) and position("alone") == "")
         screen.type(leave)
         screen.type(b"echo left $((4+4)).\r")
