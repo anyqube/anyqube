@@ -475,6 +475,8 @@ Known limits:
   inside, the runner says that the windows are gone although the qube is only stopping.
 - 500 very large windows could use up the memory of the computer: Xwayland probably keeps a copy of
   each. This is not tested.
+- A layout that is changed only in the settings of the desktop does not reach the qube. If AltGr is
+  a normal Alt key there, but not in the qube, programs in the qube see AltGr and Alt together.
 - A program that is opened while `qubes-guid` is not there gets a tiny window. Resizing repairs it.
 - A command in the first seconds of a qube can run before the session of Fedora is ready. A program
   with windows then says `Can't open display`.
