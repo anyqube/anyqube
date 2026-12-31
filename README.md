@@ -4,59 +4,72 @@ Let your qubes run anywhere.
 
 > An independent project, not affiliated with or endorsed by the Qubes OS Project.
 
-[Qubes OS](https://www.qubes-os.org/) keeps the parts of your digital life apart, each in a virtual
-machine of its own, called a qube. Anyqube aims to run such a qube on an ordinary Ubuntu desktop:
-with its own files, settings and programs, and with its windows next to those of Ubuntu.
+A qube is a virtual machine for one part of your digital life, such as work, banking or trying
+things out. The idea comes from [Qubes OS](https://www.qubes-os.org/), where everything runs in
+qubes. Anyqube aims to bring their benefits to an ordinary Ubuntu desktop, without a new operating
+system on your computer.
 
-It is for people who use Qubes OS and want to use a qube on a computer without it. Today it is
-only useful to those who want to help build or test it.
+## Why qubes
 
-**Early, and for test data only.** Do not use it for a real qube or for anything private.
-**Isolation is weaker than on Qubes OS**, see [Security](#security).
+This is what the project is for. Most of it does not work yet.
 
-## What works today
+- **Keep things apart.** Work, private life and experiments each get their own files and programs.
+  A problem in one qube should stay there.
+- **Open what you do not trust.** Potentially harmful software runs in a qube, and not on your
+  main system, which it could infect.
+- **Keep Ubuntu clean.** Programs and what they need are installed in a qube. Delete the qube, and
+  they are gone.
+- **Use different systems side by side.** Each qube starts from a template, such as Fedora, and its
+  windows appear next to those of Ubuntu.
+- **System files that stay intact.** Qubes share a template that they cannot change. After a
+  restart the system is fresh again, and your own files are still there.
+- **Try things and throw them away.** A disposable qube forgets everything when it is closed.
+- **Back up and restore** a whole qube, or move one over from Qubes OS.
 
-Automated tests cover each of these, with made-up data and the official minimal Fedora template of
-Qubes OS. A template is the system that qubes share.
+## Between Ubuntu and Qubes OS
 
-- Fedora starts in a virtual machine (QEMU/KVM, without Xen). The template is never modified, and
-  several qubes can use it at once.
-- Each qube has a private disk of its own. Files in `/home` are still there after a restart.
-- You can run commands in a qube and open a terminal in it.
-- Ctrl-C stops a qube cleanly.
-- A qube has no network unless you switch it on. Then it reaches the internet over IPv4, but not
-  your computer or home network. The tests use a made-up internet; with a computer's own
-  connection this is not tested yet.
+Qubes OS isolates better, but it replaces your operating system, and installing and maintaining it
+takes effort. Anyqube aims for something in between: more separation than programs running directly
+on Ubuntu, and less effort than Qubes OS. The price is that **isolation is weaker than on Qubes OS**,
+see [Security](#security).
 
-There is no simple way to do this yet: you build the parts and write a settings file by hand, as
-[DEVELOPMENT.md](DEVELOPMENT.md) describes.
+**Anyqube is at an early stage, and for test data only.** Do not use it yet for a real qube, private
+data or harmful software.
 
 ## What does not work yet
 
-- Windows of a qube on the Ubuntu desktop. The parts are being built, but no Fedora program shows
-  its window yet.
-- Copy and paste, copying files, and sound.
-- USB devices and graphics cards.
-- Your own qubes from Qubes OS. No real qube has been started, and nothing imports one.
+Still to do for version 0.1, a Fedora qube with network and windows:
 
-## Where it is heading
+- [ ] Show the windows of Fedora programs on the Ubuntu desktop
+  ([#111](https://github.com/anyqube/anyqube/issues/111),
+  [#112](https://github.com/anyqube/anyqube/issues/112)), with a clear border
+  ([#109](https://github.com/anyqube/anyqube/issues/109))
+- [ ] Test a real Fedora program in its window
+  ([#113](https://github.com/anyqube/anyqube/issues/113))
+- [ ] Create, list and delete qubes with one command
+  ([#116](https://github.com/anyqube/anyqube/issues/116))
+- [ ] Start and use a qube with the same command
+  ([#117](https://github.com/anyqube/anyqube/issues/117))
+- [ ] A guide from a fresh Ubuntu to a Fedora window
+  ([#118](https://github.com/anyqube/anyqube/issues/118))
 
-The aim is to take a qube from a Qubes OS backup, start it on Ubuntu, and use it as before.
-The next steps:
+[All open issues of 0.1](https://github.com/anyqube/anyqube/issues?q=is%3Aopen+milestone%3A%220.1+Fedora+with+network+and+windows%22)
 
-1. [Fedora with network and windows](https://github.com/anyqube/anyqube/milestone/1)
-2. [Daily use](https://github.com/anyqube/anyqube/milestone/2), with copy and paste, copying files
-   and sound
-3. [Ready for real data](https://github.com/anyqube/anyqube/milestone/3)
+## Next milestones
 
-The direction is not fully settled. Moving qubes from Qubes OS, USB devices and graphics cards, for
-example, are not planned in a version yet. Anyqube is not meant to replace Qubes OS.
-[docs/goal.md](docs/goal.md) says what is decided and what is not.
+- **0.2 Daily use:** work in a test qube all day. With copy and paste, copying files, sound, and the
+  normal Fedora template instead of the minimal one.
+  [Open issues of 0.2](https://github.com/anyqube/anyqube/issues?q=is%3Aopen+milestone%3A%220.2+Daily+use%22)
+- **0.3 Ready for real data:** everything that must be safe before a real qube runs. With firewall
+  rules for each qube, and a message about every repair of a private disk.
+  [Open issues of 0.3](https://github.com/anyqube/anyqube/issues?q=is%3Aopen+milestone%3A%220.3+Ready+for+real+data%22)
+
+The direction is not fully settled. Disposable qubes, backups, moving qubes from Qubes OS, templates
+other than Fedora, USB devices and graphics cards are not planned in a version yet.
 
 ## Where to look
 
 - [DEVELOPMENT.md](DEVELOPMENT.md): running the tests, and running a VM by hand
-- [docs/goal.md](docs/goal.md): the aim and the milestones
 - [docs/design.md](docs/design.md): how it works and why
 - [docs/setup.md](docs/setup.md): putting this on GitHub and starting agents
 - [AGENTS.md](AGENTS.md): rules for people and agents who change the code
