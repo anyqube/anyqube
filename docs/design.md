@@ -142,7 +142,7 @@ The runner writes these before the VM runs. The settings file cannot change them
 | `/qubes-vm-type` | `AppVM` |
 | `/qubes-vm-persistence` | `rw-only`. With `full`, Fedora would relabel itself and power off |
 | `/qubes-service/meminfo-writer` | `0`, because it needs Xen |
-| `/qubes-gui-enabled` | `False`, so the Qubes GUI agent does not start. Without it, it would |
+| `/qubes-gui-enabled` | `False`, so the Qubes GUI agent does not start. The version in the template needs our `30_anyqube.conf` for that |
 | `/qubes-random-seed` | New at each start |
 
 **Without all of them Fedora does not start.** `anyqube-settings.service` checks them, the zone

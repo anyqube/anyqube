@@ -1089,6 +1089,10 @@ def xorg():
     for client in old, new:
         client.stdin.close()
         client.wait(30)
+    time.sleep(2)  # after its last program the X server resets, and opens the memory again
+    draws("pictures")
+    check("  and also after its reset",
+          root("a", "systemctl show -P MainPID anyqube-xorg") == pid)
     for qube in a, b:
         qube.runner.send_signal(signal.SIGTERM)
         qube.ends("SIGTERM", 0, "stopping")
