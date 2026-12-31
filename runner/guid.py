@@ -130,7 +130,7 @@ class Windows:
     def ready(self, session):
         """True once, when programs in the qube can open windows. session: the qube has said that
         its user is logged in. That line can get lost, so SESSION seconds are enough too."""
-        if not self.connected or self.greeted:
+        if not self.connected or self.greeted or self.process.poll() is not None:
             return False
         self.since_connected = self.since_connected or time.monotonic()
         self.greeted = bool(session) or time.monotonic() - self.since_connected >= SESSION
@@ -152,7 +152,12 @@ class Windows:
         code = self.process.poll()  # before look(), which then sees all that it did
         self.look()
         why = (f"qubes-guid for the screen {self.display} ended with code {code} before it "
-               "connected to the qube; its own messages are in the log of --console")
+               "connected to the qube")
+        if os.environ.get("ANYQUBE_COMMAND"):  # its user has no --console
+            why += (". Is that the screen that you see? Start the qube from a terminal that you "
+                    "opened on your desktop")
+        else:
+            why += "; its own messages are in the log of --console"
         if code is not None:
             self.close()
             self.since = self.since or now

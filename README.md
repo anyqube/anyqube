@@ -80,8 +80,6 @@ space it uses. `create --memory 4G --disk 20G --no-network work` changes that. T
 
 Still to do for version 0.1, a Fedora qube with network and windows:
 
-- [ ] Test a real Fedora program in its window
-  ([#113](https://github.com/anyqube/anyqube/issues/113))
 - [ ] A guide from a fresh Ubuntu to a Fedora window
   ([#118](https://github.com/anyqube/anyqube/issues/118))
 
