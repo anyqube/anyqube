@@ -15,10 +15,16 @@ FIRST_USER = 0x70000000
 FIRST_DAEMON = 0x70010000  # also the group that all daemons share: no qube has CID 0
 FIRST_QREXEC = 0x70020000
 FIRST_PASST = 0x70030000
+FIRST_GUID = 0x70040000
 SOCKETS = "/var/run/qubes"  # fixed in QubesDB
+PRIVATE = "/run/qubes"  # the same place; each qubes-guid has its own there
+COOKIE = f"{PRIVATE}/cookie"
+ZENITY = "/usr/bin/zenity"
 QREXEC = "/run/anyqube-qrexec"  # one directory per running qube
 PR_SET_SECCOMP, SECCOMP_MODE_FILTER = 22, 2
 PR_SET_NO_NEW_PRIVS = 38
+MS_NOSUID, MS_NODEV, MS_NOEXEC, MS_BIND = 2, 4, 8, 4096
+MS_REC, MS_SLAVE = 1 << 14, 1 << 19
 # Numbers of x86-64. QEMU inherits its only socket, so it never needs a new one.
 REFUSED = 41, 53, 425  # socket, socketpair, io_uring_setup
 AUDIT_ARCH_X86_64, X32_BIT = 0xC000003E, 0x40000000
@@ -66,6 +72,31 @@ def passt_identity(cid):
     """Options for Popen: a user and group of its own, and no other group. The firewall rule
     of the qube holds for this user."""
     return {"user": FIRST_PASST + cid, "group": FIRST_PASST + cid, "extra_groups": []}
+
+
+def mount(source, target, kind, flags, options=None):
+    words = [word and word.encode() for word in (source, target, kind)]
+    if libc.mount(*words, ctypes.c_ulong(flags), options and options.encode()):
+        raise OSError(ctypes.get_errno(), f"cannot mount {target}")
+
+
+def become_guid(cid, cookie):
+    """Runs in the child, before qubes-guid. Gives it an empty /run/qubes that nobody else sees,
+    then gives up root and puts the cookie there. All of that is gone when the process ends."""
+    user = FIRST_GUID + cid
+    os.unshare(os.CLONE_NEWNS)
+    # "slave": the owner can still eject a USB stick while the qube runs.
+    mount(None, "/", None, MS_REC | MS_SLAVE)
+    mount("tmpfs", PRIVATE, "tmpfs", MS_NOSUID | MS_NODEV | MS_NOEXEC,
+          f"mode=700,uid={user},gid={user},size=1m")
+    # qubes-guid would ask what to do about some wrong values, and its windows would freeze.
+    if os.path.exists(ZENITY):
+        mount("/dev/null", ZENITY, None, MS_BIND)
+    os.setgroups([])
+    os.setresgid(user, user, user)
+    os.setresuid(user, user, user)
+    with open(os.open(COOKIE, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o400), "wb") as file:
+        file.write(cookie)
 
 
 def prepare_qrexec(name, cid):
@@ -138,7 +169,8 @@ def in_use(cid):
     live on. The next qube with that CID would have the same user and be open to it.
     A killed runner leaves the directory of its qrexec-daemon. Another qube with that user
     could enter it, and would then get the commands for the qube that was killed."""
-    ours = {str(first + cid) for first in (FIRST_USER, FIRST_DAEMON, FIRST_QREXEC, FIRST_PASST)}
+    ours = {str(first + cid) for first in (
+        FIRST_USER, FIRST_DAEMON, FIRST_QREXEC, FIRST_PASST, FIRST_GUID)}
     for folder in pathlib.Path(QREXEC).glob("*"):
         try:
             if folder.lstat().st_uid == FIRST_QREXEC + cid:
@@ -171,5 +203,5 @@ def apply():
 
 
 def apply_to_daemon():
-    """The same for both daemons and passt. They need sockets, so they get no filter."""
+    """The same for both daemons, passt and qubes-guid. They need sockets, so they get no filter."""
     prctl(PR_SET_NO_NEW_PRIVS, 1)

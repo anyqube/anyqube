@@ -72,6 +72,10 @@ Still to do for version 0.1, a Fedora qube with network and windows:
 - [ ] A guide from a fresh Ubuntu to a Fedora window
   ([#118](https://github.com/anyqube/anyqube/issues/118))
 
+**Fedora has no windows before [#112](https://github.com/anyqube/anyqube/issues/112), so leave
+`"windows"` off in the settings of a qube until then.** Otherwise the qube does not start,
+or it is stopped after 300 seconds.
+
 [All open issues of 0.1](https://github.com/anyqube/anyqube/issues?q=is%3Aopen+milestone%3A%220.1+Fedora+with+network+and+windows%22)
 
 ## Next milestones

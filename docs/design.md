@@ -192,7 +192,7 @@ The runner writes these before the VM runs. The settings file cannot change them
 | `/qubes-vm-type` | `AppVM` |
 | `/qubes-vm-persistence` | `rw-only`. With `full`, Fedora would relabel itself and power off |
 | `/qubes-service/meminfo-writer` | `0`, because it needs Xen |
-| `/qubes-gui-enabled` | `False`: nothing on the host works with the Qubes GUI agent yet. Our `30_anyqube.conf` starts it only with `True` |
+| `/qubes-gui-enabled` | `False`, also with `"windows": true`: Fedora does not open windows on the host yet. Our `30_anyqube.conf` starts it only with `True` |
 | `/qubes-random-seed` | New at each start |
 
 **Without all of them Fedora does not start.** `anyqube-settings.service` checks them, the zone
@@ -278,8 +278,8 @@ Known limits:
   runner dies, even by `SIGKILL`. A QubesDB daemon built without systemd support would
   leave the runner, so the runner refuses it.
 - **QEMU and the daemons never run as root, and each running qube has its own user numbers:**
-  0x70000000 + CID for QEMU, 0x70010000 + CID for QubesDB, 0x70020000 + CID for qrexec
-  and 0x70030000 + CID for passt.
+  0x70000000 + CID for QEMU, 0x70010000 + CID for QubesDB, 0x70020000 + CID for qrexec,
+  0x70030000 + CID for passt and 0x70040000 + CID for `qubes-guid`.
   The runner does not take a CID while any process still has one of them. QEMU's user must be able to read the
   kernel and the initramfs, and the users of the daemons their programs and libraries.
 - **Only root and the QubesDB daemons can enter /var/run/qubes.** It belongs to root and
@@ -290,7 +290,7 @@ Known limits:
   uses the directory, as on a Qubes computer.
 - **The runner opens /dev/vhost-vsock and the console file.** It passes the device to QEMU, and the
   file only for a VM without disks. With disks, QEMU writes into a pipe and the runner copies that to
-  the file. QEMU opens /dev/kvm itself, through the group `kvm`.
+  the file. `qubes-guid` always gets the file, for its messages. QEMU opens /dev/kvm itself, through the group `kvm`.
 - **QEMU may not create sockets.** Every host process has CID 2, so a QEMU that was broken
   into could otherwise pose as the host to another qube. A seccomp filter of ours refuses
   it, and QEMU's own sandbox refuses new processes.
@@ -318,7 +318,7 @@ Known limits:
   100 repair lines are shown. A refusal can turn success into an error, and nothing else
   depends on this text. The runner itself reads from the disk whether it was stopped cleanly.
 - **With `"windows": true` a qube shares memory with the host, for the pictures of its windows.**
-  Nothing on the host shows them yet. `window_memory` is its size in MiB: even, from 64 to 4096, and 512 if it
+  `window_memory` is its size in MiB: even, from 64 to 4092, and 512 if it
   is missing. Without `"windows": true` it is refused, because it would do nothing.
 - **That memory is a file without a name, in memory.** QEMU offers it as a virtual memory module.
   It is new at every start and gone when the runner and QEMU have ended. The host needs real
@@ -404,8 +404,8 @@ Known limits:
 
 ## Windows
 
-`qubes-guid` of Qubes OS shows the windows of a qube. So far only a test uses it, with a program
-that plays the qube. The runner does not start it yet. Our changes are in `patches/qubes-gui-daemon`:
+`qubes-guid` of Qubes OS shows the windows of a qube. One test uses it alone, with a program
+that plays the qube, and the runner starts it, see below. Our changes are in `patches/qubes-gui-daemon`:
 
 - **All pictures are in the window memory of the qube** (see Runner), not in pages of a Xen
   domain. `qubes-guid` gets it as an open file; `ANYQUBE_WINDOWS` holds its number. It refuses a
@@ -432,22 +432,43 @@ that plays the qube. The runner does not start it yet. Our changes are in `patch
 - **`qubes-guid` ends when the qube has gone.** The one of Qubes OS starts itself again, but it
   would not have the window memory then. Each start of a qube needs a new `qubes-guid`.
 
+The runner starts one `qubes-guid` for each qube with `"windows": true`:
+
+- **A qube that asks for windows does not run without them.** Without `DISPLAY`, `XAUTHORITY`, a
+  cookie or the program, or if the user of `qubes-guid` may not start it or read
+  `runner/guid.conf`, the qube does not start.
+- **If the windows have never worked, the runner stops the qube** as with Ctrl-C, and ends with an
+  error that says why. That is when `qubes-guid` ends before it has connected to the window program
+  of the qube, as with a screen that is not there, or has not connected within 300 seconds. Fedora
+  needed up to 110 seconds in CI until its first command. Before #112 its window program never
+  starts, so `"windows": true` is of no use with Fedora yet.
+- **In both cases the runner says how to go on**: `"windows": false` starts the qube without windows,
+  and `runner/command.py --terminal NAME` opens a terminal in it. A `label` may stay.
+- **If `qubes-guid` ends after that, the qube runs on**, because stopping it could lose work. The
+  runner says once that the windows are gone and does not start `qubes-guid` again.
+- **Such a qube gets a CID from 3 to 32751 and at most 4092 MiB of window memory**, because
+  `qubes-guid` takes no more. An offset in the X protocol has 32 bits.
+- **It has its own user and its own empty `/run/qubes`**, in a private mount namespace. The copy of
+  the X cookie is there, only for this screen, with mode 0400. It goes away with the process, also
+  after `SIGKILL`. The runner reads the cookie file once, at the start.
+- **It gets the window memory as a file opened read-only**, and its user cannot open it again.
+- **There is no copy and paste.** `runner/guid.conf` switches the keys off, and the files that
+  `qubes-guid` uses for it would be in its private directory. What is not drawn yet is grey.
+- **`zenity` is hidden from it**, so wrong values from the qube are ignored and no dialog appears.
+- **Its messages go to the console file**, because the qube can cause any number of them.
+
 **Decision of the owner, 31 December 2026:** for test qubes it is acceptable that a hijacked
 `qubes-guid` could spy on older (X11) programs on the Ubuntu desktop, or send keys to them. This is
 decided again before real data.
 
 Known limits:
 
-- `qubes-guid` takes only qube numbers (CIDs) below 32752, but the runner picks one up to 65535.
-  This must be solved when the runner starts `qubes-guid`.
-- It refuses a window memory of more than 4092 MiB, because an offset in the X protocol has 32 bits.
-  The runner allows up to 4096.
-- How the user of `qubes-guid` gets access to the X server of the desktop is not decided. The test
-  gives it a cookie of its own.
+- `qubes-guid` can open network and vsock connections, like passt and the daemons. If it is hijacked,
+  it could pose as the host to another qube.
+- If the window program of the qube ends some seconds before the VM, as when Fedora is shut down from
+  inside, the runner says that the windows are gone although the qube is only stopping.
 - 500 very large windows could use up the memory of the computer: Xwayland probably keeps a copy of
   each. This is not tested.
-- Some wrong values, such as a negative window size, make `qubes-guid` ask what to do with `zenity`.
-  Until the user answers, the windows of that qube freeze. Without `zenity` it ignores them.
 - When a qube stops in the middle of a message, `qubes-guid` waits and its windows freeze.
 
 ## Test levels
@@ -456,7 +477,7 @@ Known limits:
 | --- | --- | --- |
 | 1 | Build, unit tests, QubesDB and qrexec without a VM | Every pull request, and `main` |
 | 2 | Tiny VM on KVM | Every pull request, and `main` |
-| 3 | Windows of a pretended qube on a virtual screen | Every pull request, and `main` |
+| 3 | Windows of a pretended qube, and of the tiny VM, on a virtual screen | Every pull request, and `main` |
 | 4 | The official template | Every pull request, and `main` |
 | 5 | GPU, webcam, real USB | By hand, on reviewed code only |
 

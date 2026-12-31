@@ -29,6 +29,7 @@ import time
 import uuid
 
 import disks
+import guid
 import lockdown
 import network
 import qemu
@@ -79,7 +80,7 @@ def read_settings(path):
     disk_keys = {"template", "modules", "private"}
     paths = {"kernel", "initrd"} | (disk_keys if disk_keys & settings.keys() else set())
     wanted, optional = {"version", "memory"} | paths, {
-        "windows", "window_memory", "network"}
+        "windows", "window_memory", "label", "network"}
     wrong = [f"{what}: {', '.join(sorted(keys))}" for what, keys in (
         ("missing", wanted - settings.keys()),
         ("unknown", settings.keys() - wanted - optional)) if keys]
@@ -97,7 +98,10 @@ def read_settings(path):
         raise Refused(f"{path}: window_memory needs \"windows\": true")
     size = settings.get("window_memory", window_memory.DEFAULT)
     if type(size) is not int or size not in window_memory.SIZES:
-        raise Refused(f"{path}: window_memory must be an even number from 64 to 4096 (MiB)")
+        raise Refused(f"{path}: window_memory must be an even number from 64 to 4092 (MiB)")
+    if (windows or "label" in settings) and settings.get("label") not in list(guid.LABELS):
+        raise Refused(f"{path}: \"windows\": true needs a label, the colour of the border: "
+                      + ", ".join(guid.LABELS))
     for key in sorted(paths):
         value = settings[key]
         if not (isinstance(value, str) and os.path.isabs(value) and os.path.isfile(value)):
@@ -141,11 +145,11 @@ def take_lock(name):
     raise Refused(f"{name} is already running")
 
 
-def claim_cid():
+def claim_cid(last=65535):
     """Returns an open vhost-vsock device with a CID that no other VM has, and the CID."""
     vhost = open("/dev/vhost-vsock", "r+b", buffering=0)
     while True:
-        cid = random.randint(3, 65535)
+        cid = random.randint(3, last)
         try:
             fcntl.ioctl(vhost, VHOST_VSOCK_SET_GUEST_CID, struct.pack("Q", cid))
         except OSError as error:
@@ -158,10 +162,10 @@ def claim_cid():
 
 def spawner(lock, children):
     def spawn(arguments, fds=(), lock_down=None, daemon_of=None, qrexec_of=None,
-              passt_of=None, outlives=False, **options):
+              passt_of=None, guid_of=None, cookie=None, outlives=False, **options):
         """lock_down is the CID of the qube whose QEMU this is, daemon_of the CID of the
         qube whose QubesDB daemon this is, qrexec_of the same for qrexec-daemon, passt_of
-        for passt. One that outlives the runner must end by itself then."""
+        for passt, guid_of for qubes-guid, which gets the cookie. One that outlives the runner must end by itself then."""
         runner = os.getpid()
         if lock_down is not None:
             options.update(lockdown.identity(lock_down))
@@ -174,12 +178,14 @@ def spawner(lock, children):
 
         def tie():
             """Have the kernel kill this child when the runner ends in any way."""
+            if guid_of is not None:  # a change of user would undo the next call
+                lockdown.become_guid(guid_of, cookie)
             failed = libc.prctl(PR_SET_PDEATHSIG, ctypes.c_ulong(0 if outlives else signal.SIGKILL))
             if failed or os.getppid() != runner:  # or it ended before that call
                 os._exit(126)
             if lock_down is not None:
                 lockdown.apply()
-            if (daemon_of, qrexec_of, passt_of) != (None, None, None):
+            if (daemon_of, qrexec_of, passt_of, guid_of) != (None,) * 4:
                 lockdown.apply_to_daemon()
 
         children.append(subprocess.Popen(
@@ -241,8 +247,9 @@ def start_qrexec(spawn, program, name, cid):
 
 def run(name, settings, console):
     children, files, windows, signals = [], None, None, None
-    cards, connection = (None, None), None
+    cards, connection, desktop = (None, None), None, None
     program, zone = find_qubesdb(), host_zone()
+    screen = guid.find() if settings.get("windows") else None
     qrexec = shutil.which("qrexec-daemon")
     if "private" in settings and not qrexec:
         raise Refused("qrexec-daemon is not in PATH")
@@ -254,7 +261,8 @@ def run(name, settings, console):
     fcntl.flock(sockets, fcntl.LOCK_SH)
     lockdown.prepare_sockets()
     try:
-        vhost, cid = claim_cid()  # stays open, so the CID is ours until the daemon has ended
+        # It stays open, so the CID is ours until the daemon has ended.
+        vhost, cid = claim_cid(guid.LAST_CID) if settings.get("windows") else claim_cid()
         if settings.get("network"):
             programs, cards = network.find(cid), socket.socketpair()
         if "private" in settings:
@@ -276,6 +284,8 @@ def run(name, settings, console):
             connection = network.Connection(spawn, programs, cid, cards[1])
             for card in cards:  # when QEMU ends, passt must notice it
                 card.close()
+        if windows:
+            desktop = guid.Windows(spawn, screen, name, settings["label"], cid, windows, console)
         if files:
             daemons["qrexec-daemon"] = start_qrexec(spawn, qrexec, name, cid)
             # From here on the VM has something to lose.
@@ -284,7 +294,10 @@ def run(name, settings, console):
                 signal.signal(number, lambda *_: signals.append(time.monotonic()))
         resume()
         print(f"{name} is running with CID {cid}", flush=True)
-        return wait(daemons, signals, connection)
+        result = wait(daemons, signals, connection, desktop)
+        if desktop and desktop.told and not desktop.connected:
+            return f"{result}. {guid.advice(name, settings)}"
+        return result
     finally:
         for number in STOP_SIGNALS:
             signal.signal(number, signal.SIG_IGN)
@@ -317,7 +330,10 @@ def main():
     try:
         name = check_name(os.path.basename(options.file))
         with open(options.console, "ab") as console:
-            return run(name, read_settings(options.file), console)
+            settings = read_settings(options.file)
+            return run(name, settings, console)
+    except guid.NoWindows as error:
+        return f"{name} was not started: {error}. {guid.advice(name, settings)}"
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         return f"not started or stopped early: {error}"
     except KeyboardInterrupt:

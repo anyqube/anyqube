@@ -163,6 +163,9 @@ static int serve(void)
         printf("no /name from QubesDB\n");
         return 0;
     }
+    char *window[] = {"/bin/window", name, NULL}; /* only in the test of the windows */
+    if (!access(window[0], X_OK) && posix_spawn(&pid, window[0], NULL, NULL, window, none))
+        printf("cannot start %s\n", window[0]);
     while (!(stop = qdb_read(db, "/stop", NULL))) {
         if (qdb_read(db, "/disk", NULL)) {
             use_disk(db);
