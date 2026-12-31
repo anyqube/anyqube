@@ -154,11 +154,11 @@ findmnt -nro OPTIONS "$PWD"; findmnt -nro OPTIONS "$PWD/checkout"
 echo "command: $ANYQUBE_COMMAND"\n""", encoding="utf-8")
     probe.chmod(0o755)
     made = subprocess.check_output(["unshare", "--mount", "bash", TOP / "runner/enter.sh", TOP,
-                                    "one", "{}", "probe.sh"], text=True, umask=0o077).splitlines()
+                                    "one", "{}", "anyqube", "probe.sh"], text=True, umask=0o077).splitlines()
     probe.unlink()
     t.check(f"enter.sh sets the umask and the rights: {made}",
             made[:4] == ["0022", "755 root", "700 root", "644 root"])
-    t.check("  and tells the runner that ./bin/anyqube started it", made.pop() == "command: 1")
+    t.check("  and tells the runner how the user calls anyqube", made.pop() == "command: anyqube")
     options = [set(line.split(",")) for line in made[4:]]
     t.check("  and its mounts allow no device and no setuid, and the checkout no write",
             len(options) == 2 and all({"nosuid", "nodev"} <= found for found in options)
@@ -176,6 +176,11 @@ echo "command: $ANYQUBE_COMMAND"\n""", encoding="utf-8")
     one = start("one", cwd=USB)  # as from a folder on that disk
     # Nothing in between: xterm must work from the moment of this line.
     one[0].shows("one says when windows can open", b"can now open windows", 120)
+    # As after the step "Install" of the guide, from any folder.
+    found = subprocess.run(["anyqube", "run", "one", "echo", "by its name"], capture_output=True,
+                           timeout=60, check=False, **{**person, "cwd": "/", "env": {
+                               **person["env"], "PATH": f"{TOP}/bin:{person['env']['PATH']}"}})
+    t.check(f"anyqube works through the PATH: {found}", found.stdout == b"by its name\n")
     # Without this line the runner would say the same, but only after 30 seconds.
     t.check("  because the qube said so",
             b"\nANYQUBE-INIT SESSION" in (t.RUN / "one.log").read_bytes())

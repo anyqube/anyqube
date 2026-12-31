@@ -91,8 +91,8 @@ for the group `qubes` of the qube, whose only member is `user`.
 After each installation Fedora runs the scripts in `/etc/qubes/post-install.d`. The one of Qubes OS sends dom0
 the list of features that the qube supports. Our host has no use for it, and the policy refuses the call
 `qubes.FeaturesRequest`, so the user would see an error in the middle of a good installation. An empty script
-of ours takes its place. Known limit, not tried: an update of `qubes-core-agent` in a running qube may bring the
-old one back until the qube stops.
+of ours takes its place. Known limit: `sudo dnf upgrade qubes-core-agent` in a running qube brings the old one back.
+QA saw `Request refused` again after the upgrade from 4.3.46 to 4.3.48, until the qube stopped.
 
 ## Network programs
 
@@ -196,8 +196,9 @@ process, so Ctrl-C and the end of the terminal reach the runner through it.
   disk would stay in use until the qube stops.
 - **What it can check, it checks before `sudo` asks for a password:** a screen for the windows, the
   packages of Ubuntu (`runner/packages.py`) and KVM. The runner checks the screen again.
-- **`ANYQUBE_COMMAND` tells the runner that `./bin/anyqube` started it**, so that its advice names commands
-  that the user knows. It changes only texts.
+- **`ANYQUBE_COMMAND` tells the runner how the user calls `./bin/anyqube`**, so that its advice names commands
+  that work: `anyqube` if the `PATH` leads to this very file, else `./bin/anyqube`. `enter.sh` gets it as an
+  argument and accepts only these two. It changes only texts.
 - **Other users must be able to read `runner/` and `build/programs`.** With a strict umask they
   cannot. `./bin/anyqube` then shows the command that allows it, and does not run it.
 
