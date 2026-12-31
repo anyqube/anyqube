@@ -268,8 +268,11 @@ def run(name, settings, console):
                 child.wait()
         if files:
             lockdown.remove_qrexec(name)
-            if disks.needs_recovery(files["private"]):
-                qemu.say("the private disk was not stopped cleanly")
+            try:
+                if disks.needs_recovery(files["private"]):
+                    qemu.say("the private disk was not stopped cleanly")
+            except (OSError, IndexError) as error:  # this must not hide how the qube ended
+                qemu.say(f"the private disk can no longer be read: {error}")
         with contextlib.suppress(OSError):  # another runner still needs it
             fcntl.flock(sockets, fcntl.LOCK_EX | fcntl.LOCK_NB)
             lockdown.remove_sockets()

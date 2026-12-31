@@ -138,6 +138,27 @@ class Runner(unittest.TestCase):
             run.run("work", {}, None)
         self.assertEqual(found, [True])
 
+    def test_a_broken_private_disk_does_not_hide_the_result(self):
+        spawn = mock.Mock()
+        spawn.return_value.wait.return_value = 0
+        for broken in OSError(5, "Input/output error"), IndexError("too short"):
+            said, state = [], tempfile.TemporaryDirectory()
+            self.addCleanup(state.cleanup)
+            with self.subTest(broken), mock.patch.multiple(
+                    run, find_qubesdb=mock.Mock(), take_lock=mock.Mock(), STATE=state.name,
+                    host_zone=lambda: "Etc/UTC", spawner=lambda *_: spawn, lockdown=mock.Mock(),
+                    claim_cid=lambda: (None, 3), start_qubesdb=mock.Mock(),
+                    start_qrexec=mock.Mock()), \
+                    mock.patch.object(run.shutil, "which", return_value="/x"), \
+                    mock.patch.object(run.disks, "open_all", return_value={"private": None}), \
+                    mock.patch.object(run.disks, "needs_recovery", side_effect=[False, broken]), \
+                    mock.patch.object(qemu, "say", said.append), \
+                    mock.patch.object(qemu, "start", return_value=(
+                        None, mock.Mock(), lambda *_: "how it ended")), \
+                    mock.patch.object(signal, "signal"), mock.patch("builtins.print"):
+                self.assertEqual(run.run("work", {"private": "/x"}, None), "how it ended")
+                self.assertEqual(said, [f"the private disk can no longer be read: {broken}"])
+
     def test_qrexec_gets_no_rules_and_a_closed_directory(self):
         folder = self.sockets()
         spawn = mock.Mock()
