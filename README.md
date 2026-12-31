@@ -88,7 +88,8 @@ The tests that start such a qube refuse to run on a Qubes computer.
 also needs a `label`, the colour of the border of its windows: `red`, `orange`, `yellow`, `green`,
 `gray`, `blue`, `purple` or `black`. To show the windows, the runner needs `qubes-guid` in root's
 `PATH` and the variables `DISPLAY` and `XAUTHORITY` of your desktop; `sudo` passes them on. Otherwise
-the qube runs without windows, and the runner says why. Fedora does not open windows there yet.
+the qube runs without windows, and the runner says why. `qubes-guid`, its libraries and
+`runner/guid.conf` must be readable for everyone too. Fedora does not open windows there yet.
 
 `"network": true` gives a qube the internet over IPv4, and nothing else: not this computer, not the
 home network, no other qube. It needs `nft` and `passt` in root's `PATH`, `passt` from Ubuntu 26.04

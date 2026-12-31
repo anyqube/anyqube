@@ -144,7 +144,7 @@ The runner writes these before the VM runs. The settings file cannot change them
 | `/qubes-vm-type` | `AppVM` |
 | `/qubes-vm-persistence` | `rw-only`. With `full`, Fedora would relabel itself and power off |
 | `/qubes-service/meminfo-writer` | `0`, because it needs Xen |
-| `/qubes-gui-enabled` | `False`: nothing on the host works with the Qubes GUI agent yet. Our `30_anyqube.conf` starts it only with `True` |
+| `/qubes-gui-enabled` | `False`, also with `"windows": true`: Fedora does not open windows on the host yet. Our `30_anyqube.conf` starts it only with `True` |
 | `/qubes-random-seed` | New at each start |
 
 **Without all of them Fedora does not start.** `anyqube-settings.service` checks them, the zone
@@ -242,7 +242,7 @@ Known limits:
   uses the directory, as on a Qubes computer.
 - **The runner opens /dev/vhost-vsock and the console file.** It passes the device to QEMU, and the
   file only for a VM without disks. With disks, QEMU writes into a pipe and the runner copies that to
-  the file. QEMU opens /dev/kvm itself, through the group `kvm`.
+  the file. `qubes-guid` always gets the file, for its messages. QEMU opens /dev/kvm itself, through the group `kvm`.
 - **QEMU may not create sockets.** Every host process has CID 2, so a QEMU that was broken
   into could otherwise pose as the host to another qube. A seccomp filter of ours refuses
   it, and QEMU's own sandbox refuses new processes.
@@ -357,7 +357,7 @@ Known limits:
 ## Windows
 
 `qubes-guid` of Qubes OS shows the windows of a qube. One test uses it alone, with a program
-that plays the qube. The runner does not start it yet. Our changes are in `patches/qubes-gui-daemon`:
+that plays the qube, and the runner starts it, see below. Our changes are in `patches/qubes-gui-daemon`:
 
 - **All pictures are in the window memory of the qube** (see Runner), not in pages of a Xen
   domain. `qubes-guid` gets it as an open file; `ANYQUBE_WINDOWS` holds its number. It refuses a
