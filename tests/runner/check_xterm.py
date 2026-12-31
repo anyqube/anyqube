@@ -212,18 +212,21 @@ def run(base):  # pylint: disable=too-many-locals,too-many-statements
 
     def close(name, other, client):
         """Asks the window to close, as a desktop does."""
+        def xterm(qube):  # 0 if it runs, 1 if not. The template has no pgrep
+            return command(qube, "cat /proc/[0-9]*/comm 2>/dev/null | grep -qx xterm")[0]
+
         found = window(name)
         delete = screen.intern_atom("WM_DELETE_WINDOW")
         check(f"{name}: its window can be asked to close", delete in found.get_wm_protocols())
-        check("  and xterm runs", command(name, "pgrep -x xterm")[0] == 0)
+        check("  and xterm runs", xterm(name) == 0)
         found.send_event(event.ClientMessage(
             window=found, client_type=screen.intern_atom("WM_PROTOCOLS"),
             data=(32, [delete, X.CurrentTime, 0, 0, 0])))
         screen.sync()
         check("  and then xterm ends", wait_for(lambda: client.poll() is not None, 20)
-              and command(name, "pgrep -x xterm")[0] == 1)
+              and xterm(name) == 1)
         check("  and its window is gone", wait_for(lambda: not window(name), 10))
-        check(f"  and xterm of {other} runs on", command(other, "pgrep -x xterm")[0] == 0)
+        check(f"  and xterm of {other} runs on", xterm(other) == 0)
         looks_right(other, "its window stays")
 
     clients = [subprocess.Popen(["runner/command.py", name,
