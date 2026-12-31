@@ -166,8 +166,6 @@ process, so Ctrl-C and the end of the terminal reach the runner through it.
   There the users of the daemons can read their programs, and the rights of the home folder stay as
   they are. Root cannot leave a file in the checkout. The full settings file is there too, only for
   root. All of it is gone when the program ends, and an empty folder stays.
-- **`run --root` changes nothing on the host.** `command.py` gives up root as always, and only asks the
-  qube to run the command as its root.
 - **When Ubuntu unmounts a disk, it is unmounted there too** (`--propagation slave`). Otherwise a USB
   disk would stay in use until the qube stops.
 - **Other users must be able to read `runner/` and `build/programs`.** With a strict umask they

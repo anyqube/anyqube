@@ -59,11 +59,8 @@ While a qube runs, use it from another terminal:
 
 ```
 ./bin/anyqube run work ls -l "my file"   # one command, with its exit code
-./bin/anyqube run --root work dnf install -y htop   # the same as root in the qube
 ./bin/anyqube terminal work              # a terminal in the qube; needs tmux
 ```
-
-A program installed like this is gone after a restart of the qube, see [Why qubes](#why-qubes).
 
 Do not type `sudo` before any of these. `start`, `run` and `terminal` call it themselves, so they may
 ask for your password. Closing the terminal of `start` also stops the qube cleanly. Before you shut

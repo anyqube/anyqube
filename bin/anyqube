@@ -210,8 +210,6 @@ def use(options):
         words = ["--terminal", options.name]
     else:  # command.py takes one text, for the shell in the qube
         words = ["--", options.name, shlex.join(options.words)]
-        if options.root:
-            words.insert(0, "--root")
     as_root(options.name, "", "command.py", *words)
 
 
@@ -242,9 +240,7 @@ def main():
         command.set_defaults(function=function)
         if function is not show:
             command.add_argument("name", metavar="NAME", help="name of the qube")
-        if function is run:  # an option after NAME belongs to the command
-            command.add_argument("--root", action="store_true", help="run it as root in the qube, "
-                                 "for example to install a program; give it before NAME")
+        if function is run:
             command.add_argument("words", metavar="COMMAND", nargs=argparse.REMAINDER,
                                  help="the command and its arguments, passed on unchanged. "
                                  "For a pipe or a variable use: sh -c 'TEXT'")

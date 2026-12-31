@@ -317,8 +317,6 @@ class AnyQube(unittest.TestCase):
                     self.assertEqual(got[8:12], ["work", "", "command.py", "--"])
                     self.assertEqual((got[12], shlex.split(got[13])), ("work", words))
             self.assertEqual(json.loads(self.call("run", "work", "--", "ls", top=top))[13:], ["ls"])
-            got = json.loads(self.call("run", "--root", "work", "id", "--root", top=top))
-            self.assertEqual(got[10:], ["command.py", "--root", "--", "work", "id --root"])
             self.assertIn("needs a command", self.call("run", "work", works=False, top=top))
             got = json.loads(self.call("terminal", "work", top=top))
             self.assertEqual(got[10:], ["command.py", "--terminal", "work"])

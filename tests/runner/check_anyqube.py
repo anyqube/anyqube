@@ -91,10 +91,6 @@ def run(t):  # pylint: disable=too-many-statements,too-many-locals
     found = anyqube("run", "one", "cat", "a b")
     t.check(f"output arrives: {found}", found == (0, b"\0\xff\r\n", b""))
 
-    found = [anyqube("run", *options, "one", "id", "-un") for options in ((), ("--root",))]
-    t.check(f"--root, and only that, makes the command run as root: {found}",
-            found == [(0, b"user\n", b""), (0, b"root\n", b"")])
-
     screen, client = window("terminal", "one")
     screen.shows("a terminal opens", b"$ ", 30)
     screen.type(b"echo I am $(id -un).\r")
