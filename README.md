@@ -67,9 +67,7 @@ Still to do for version 0.1, a Fedora qube with network and windows:
   [#112](https://github.com/anyqube/anyqube/issues/112))
 - [ ] Test a real Fedora program in its window
   ([#113](https://github.com/anyqube/anyqube/issues/113))
-- [ ] Create, list and delete qubes with one command
-  ([#116](https://github.com/anyqube/anyqube/issues/116))
-- [ ] Start and use a qube with the same command
+- [ ] Start and use a qube with `./bin/anyqube`
   ([#117](https://github.com/anyqube/anyqube/issues/117))
 - [ ] A guide from a fresh Ubuntu to a Fedora window
   ([#118](https://github.com/anyqube/anyqube/issues/118))
