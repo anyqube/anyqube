@@ -2,6 +2,7 @@
 import json
 import os
 import pathlib
+import signal
 import socket
 import subprocess
 import sys
@@ -39,13 +40,13 @@ class Network(unittest.TestCase):
         """An nft that keeps the rule in a file and lists it, and a passt that only waits."""
         rule = self.folder / "rule"
         self.program("nft", f"""if [ "$1" = --interactive ]; then
-            read -r line; echo "$line" > {rule}; exec sleep 60
+            read -r line; echo "$line" > {rule}; exec cat > /dev/null
         fi
         {listed.format(rule=rule)}""")
         self.program("passt", f"""if [ "$1" = --version ]; then echo "passt {version}"; exit; fi
         cp {rule} {self.log}; echo "$@" >> {self.log}; exec sleep 60""")
 
-    def spawn(self, arguments, fds=(), passt_of=None, **options):
+    def spawn(self, arguments, fds=(), passt_of=None, outlives=False, **options):
         self.children.append(subprocess.Popen(arguments, pass_fds=fds, **options))
         return self.children[-1]
 
@@ -102,12 +103,12 @@ class Network(unittest.TestCase):
             self.assertFalse(self.log.exists())
 
     def test_the_other_ends_too(self):
-        for number, name in enumerate(("firewall rule", "passt")):
+        for number, name in enumerate(("firewall rule", "passt", "watcher")):
             self.programs()
             connection = self.connect()
             connection.look()
             self.assertEqual((connection.ended, connection.news()), (None, None))
-            pair = self.children[-2:]
+            pair = self.children[-3:]
             pair[number].kill()
             pair[number].wait()
             connection.look()
@@ -118,10 +119,39 @@ class Network(unittest.TestCase):
             self.assertIn(f"without network, because its {name} ended", connection.news())
             self.assertIsNone(connection.news())
 
+    def test_the_runner_is_killed(self):
+        """Here nothing ties passt to the runner, just as with AppArmor."""
+        self.programs()
+        ready, write = os.pipe()
+        with open(ready, encoding="ascii") as reports:
+            runner = os.fork()
+            if not runner:
+                try:
+                    self.connect()
+                    os.write(write, " ".join(str(child.pid) for child in self.children).encode())
+                    os.kill(os.getpid(), signal.SIGKILL)
+                finally:
+                    os._exit(1)
+            os.close(write)
+            self.assertEqual(os.waitpid(runner, 0)[1], signal.SIGKILL)
+            processes = [f"/proc/{pid}/cmdline" for pid in reports.read().split()]
+        self.assertEqual(len(processes), 3)
+
+        def alive(path):
+            try:
+                return bool(pathlib.Path(path).read_bytes())  # a zombie has none
+            except (FileNotFoundError, ProcessLookupError):
+                return False
+        end = time.monotonic() + 10
+        while any(map(alive, processes)):
+            self.assertLess(time.monotonic(), end)
+            time.sleep(0.01)
+
     def test_only_a_qube_with_network_gets_a_card(self):
         def arguments(card):
-            spawn = mock.Mock()
-            with open(os.devnull, "rb") as null:
+            spawn, (ours, theirs) = mock.Mock(), socket.socketpair()
+            with ours, theirs, open(os.devnull, "rb") as null, \
+                    mock.patch("socket.socketpair", return_value=(ours, theirs)):
                 qemu.start(spawn, {"memory": 64, "kernel": "", "initrd": ""}, null, 3, null,
                            card=card)
             return " ".join(spawn.call_args.args[0]), spawn.call_args.args[1]

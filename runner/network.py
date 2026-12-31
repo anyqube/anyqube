@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Gives a qube the internet, and nothing else, through passt. See docs/design.md."""
 import os
+import pathlib
 import re
 import shutil
 import subprocess
+import sys
 import time
 
 import lockdown
@@ -16,6 +18,7 @@ ADDRESS, GATEWAY, DNS = "10.137.0.10", "10.137.0.1", "10.139.1.1"
 SETTINGS = {"/qubes-mac": MAC, "/qubes-ip": ADDRESS, "/qubes-netmask": "255.255.255.255",
             "/qubes-gateway": GATEWAY, "/qubes-primary-dns": DNS,
             "/qubes-secondary-dns": DNS}  # passt forwards one address, and Fedora wants two
+WATCHER = pathlib.Path(__file__).resolve().with_name("passt_watcher.py")
 RESOLVER = "127.0.0.53"  # where Ubuntu's own resolver listens
 RESOLVER_PORTS = "udp dport 53"  # TCP is refused: many connections switch its TCP port off
 PRIVATE = ("0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, "
@@ -60,7 +63,7 @@ class Connection:
         table, user = f"anyqube_{cid}", lockdown.FIRST_PASST + cid
         # With a home directory, nft would keep the rule in a history file there.
         self.owner = spawn([nft, "--interactive"], stdin=subprocess.PIPE,
-                           stdout=subprocess.DEVNULL, env={"HOME": "/nonexistent"})
+                           stdout=subprocess.DEVNULL, env={"HOME": "/nonexistent"}, outlives=True)
         self.owner.stdin.write(rule(table, user).encode())
         self.owner.stdin.flush()
         self.wait_for_rule(nft, table, user)
@@ -73,8 +76,13 @@ class Connection:
             "--dns-forward", DNS, "--dns-host", RESOLVER,
             "--tcp-ports", "none", "--udp-ports", "none",
         ], (card.fileno(),), passt_of=cid, env={"PATH": os.environ.get("PATH", "")})
+        # AppArmor takes away the signal with which the kernel would end passt after the runner.
+        with open(os.pidfd_open(self.passt.pid), "rb", buffering=0) as passt_fd:
+            fds = passt_fd.fileno(), self.owner.stdin.fileno()
+            self.watcher = spawn([sys.executable, "-I", WATCHER, str(fds[0])],
+                                 fds, stdin=subprocess.PIPE, outlives=True)
         self.ended = self.since = None
-        self.watched = [os.pidfd_open(process.pid) for process in (self.owner, self.passt)]
+        self.watched = [os.pidfd_open(process.pid) for process in (self.owner, self.passt, self.watcher)]
 
     def wait_for_rule(self, nft, table, user):
         """nft goes on after an error, so look at the rule itself."""
@@ -89,15 +97,17 @@ class Connection:
             time.sleep(0.05)
 
     def look(self):
-        """If one of the two has ended, stop the other. Without the rule passt could reach
+        """If one of the three has ended, stop the others. Without the rule passt could reach
         everything, so this must be called as soon as one of watched is ready."""
         if self.ended:
             return
-        for name, process in ("firewall rule", self.owner), ("passt", self.passt):
+        for name, process in (("firewall rule", self.owner), ("passt", self.passt),
+                              ("watcher", self.watcher)):
             if process.poll() is not None:
                 self.ended, self.since = name, time.monotonic()
                 self.passt.kill()
                 self.passt.wait(5)
+                self.watcher.kill()
                 self.owner.kill()
                 for file in self.watched:
                     os.close(file)

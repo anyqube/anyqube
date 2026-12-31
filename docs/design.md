@@ -301,11 +301,13 @@ Without `"network": true` a qube has no network card, no `passt` and no firewall
 - **If the rule cannot be set, or `passt` is missing or older than 20260120, the qube does not
   start.** An older `passt` may let UDP from outside in. If the `nft` or `passt` ends later, the
   runner stops the other one and says so, and the qube runs on without network.
+- **If the runner is killed, a small watcher ends `passt`, and only then the `nft`.** The kernel
+  does not end `passt` with the runner, as it does QEMU: AppArmor switches that off.
 - **All qubes have the same addresses.** Each is alone with its `passt`.
 
 Known limits:
 
-- When the `nft` or the runner is killed, the rule can be gone some milliseconds before `passt` is.
+- When the `nft` is killed, the rule is gone some milliseconds before `passt` is: 19 in a trial.
 - A home or work network with public addresses is not recognised as private.
 - Through DNS a qube can ask for names of the home network, although it cannot reach them.
 - A hostile qube can use up free UDP ports of Ubuntu. A hijacked `passt` could reach other qubes

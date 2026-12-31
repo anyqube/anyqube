@@ -153,10 +153,10 @@ def claim_cid():
 
 def spawner(lock, children):
     def spawn(arguments, fds=(), lock_down=None, daemon_of=None, qrexec_of=None,
-              passt_of=None, **options):
+              passt_of=None, outlives=False, **options):
         """lock_down is the CID of the qube whose QEMU this is, daemon_of the CID of the
         qube whose QubesDB daemon this is, qrexec_of the same for qrexec-daemon, passt_of
-        for passt."""
+        for passt. One that outlives the runner must end by itself then."""
         runner = os.getpid()
         if lock_down is not None:
             options.update(lockdown.identity(lock_down))
@@ -169,7 +169,7 @@ def spawner(lock, children):
 
         def tie():
             """Have the kernel kill this child when the runner ends in any way."""
-            failed = libc.prctl(PR_SET_PDEATHSIG, ctypes.c_ulong(signal.SIGKILL))
+            failed = libc.prctl(PR_SET_PDEATHSIG, ctypes.c_ulong(0 if outlives else signal.SIGKILL))
             if failed or os.getppid() != runner:  # or it ended before that call
                 os._exit(126)
             if lock_down is not None:
