@@ -64,7 +64,7 @@ def run(base):  # pylint: disable=too-many-locals
         time.sleep(2)
     asked = time.monotonic() - began
     check(f"c: asked to stop during its check, after {asked:.0f} s", asked < REPAIR - SHORT)
-    check("  and the runner says what a second Ctrl-C does", "A disk check may be running. A second "
+    check("  and the runner says what the next Ctrl-C does", "A disk check may be running. The next "
           "Ctrl-C kills the qube at once and can lose files" in c.said())
     wrote = base.worked(a)[1]
     a.runner.send_signal(signal.SIGTERM)

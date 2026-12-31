@@ -134,7 +134,7 @@ def tiny():
     subprocess.run(["e2label", no_label, "other"], check=True)
     (DISKS / "empty").write_bytes(bytes(1 << 20))
 
-    def start():
+    def start(ready=True):
         qube = Qube("one", private=private, template=template)
         check("the tiny VM runs", wait_for(lambda: qube.runner.poll() is not None or subprocess.run(
             ["qubesdb-cmd", "-c", "read", "-d", "one", "/seen"], capture_output=True,
@@ -145,6 +145,8 @@ def tiny():
             held = {link for link in links if link.startswith((str(DISKS), "/var/tmp"))}
             check(f"{what} runs without root and holds {len(held)} disks",
                   os.stat(f"/proc/{process}").st_uid != 0 and len(held) == wanted)
+        if not ready:
+            return qube
         database(qube, "write", "/ready", "say so")  # the rules below are those of a ready qube
         check("  and says that it is ready", wait_for(
             lambda: b"ANYQUBE-INIT READY" in qube.log.read_bytes(), 10))
@@ -181,6 +183,25 @@ def tiny():
     check("one signal does not kill the VM", len(processes("one")) == 1 and processes())
     one.runner.send_signal(signal.SIGINT)
     one.ends("a second signal does", 1, "second signal", 10)
+
+    # Before it is ready, only the user kills it, and each message says what the next Ctrl-C does.
+    one = start(ready=False)
+    os.kill(processes("one")[-1], signal.SIGKILL)
+    check("the runner says that a helper ended", wait_for(
+        lambda: "its QubesDB ended, so the qube has to stop" in one.said(), 10))
+    for _ in range(2):  # as from a closed terminal
+        one.runner.send_signal(signal.SIGHUP)
+        time.sleep(2)
+    check(f"  and that the next Ctrl-C does not kill: {one.said()!r}", one.runner.poll() is None
+          and one.said().count("The next Ctrl-C does not kill the qube yet") == 1)
+    one.runner.send_signal(signal.SIGINT)
+    check("  and after that one, that the next one does", wait_for(
+        lambda: "The next Ctrl-C kills the qube at once" in one.said(), 10))
+    time.sleep(2)
+    check("  and it still runs", one.runner.poll() is None)
+    one.runner.send_signal(signal.SIGINT)
+    one.ends("a second Ctrl-C kills it", 1, "because of a second Ctrl-C. It had to stop because "
+             "its QubesDB ended", 10)
 
 
 def initrd(name, change=lambda etc: None):
@@ -751,14 +772,15 @@ class Screen:
     def type(self, data):
         os.write(self.ours, data)
 
+    def read(self):
+        while select.select([self.ours], [], [], 0)[0]:
+            data = os.read(self.ours, 65536)
+            self.seen, self.all = self.seen + data, self.all + data
+        return self.seen
+
     def shows(self, what, text, seconds=20):
         """Waits until the terminal received this. Forgets everything up to it."""
-        def found():
-            while select.select([self.ours], [], [], 0)[0]:
-                data = os.read(self.ours, 65536)
-                self.seen, self.all = self.seen + data, self.all + data
-            return text in self.seen
-        ok = wait_for(found, seconds)
+        ok = wait_for(lambda: text in self.read(), seconds)
         check(f"{what}: {text!r}" + ("" if ok else f" is not in {self.seen!r}"), ok)
         self.seen = self.seen.partition(text)[2]
 

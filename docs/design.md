@@ -333,7 +333,9 @@ Known limits:
   `ANYQUBE-INIT READY` when the disk is checked, labelled and mounted. That line can get lost, so an
   answer of the agent counts too. Before that, Fedora may not notice the power button, and a kill
   could cut off a repair. So no time limit runs, and only a second Ctrl-C kills. Other signals and
-  the end of a daemon ask for a stop, which can take until Fedora is ready. The limits for a stop, for
+  the end of a daemon ask for a stop, which can take until Fedora is ready. While a qube stops, the
+  runner says what the next Ctrl-C does, and again when that changes: after the end of a daemon, and
+  before the qube is ready also after another signal, the first Ctrl-C does not kill yet. The limits for a stop, for
   commands and for windows start then. The runner says every 60 seconds that the qube is still
   starting. The qube can fake the line, but only gets itself stopped.
   Known limit: a Fedora that hangs before it is ready is not stopped by itself. A second start
@@ -369,7 +371,8 @@ Known limits:
   error. Most programs then end. The X server and the others go on. Its log says so once, and
   again only after a quarter was free. Without the memory, the X server does not start.
 
-All of them share one lock per qube name, so a name is free only when all have ended. A qube
+The runner, QEMU and the daemons share one lock per qube name, so a name is free only when all of
+them have ended. passt closes it, but ends when QEMU does. A qube
 cannot be called `ro` or `*.ro`: its daemon would delete a socket of the computer itself
 or of another qube. Nor `dom0`, which means the host for qrexec.
 

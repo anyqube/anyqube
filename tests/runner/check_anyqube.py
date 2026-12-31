@@ -13,6 +13,30 @@ TOP = HOME / "checkout"
 USB = pathlib.Path("/run/usb")
 
 
+def keep_logs(t):
+    """In this copy the runner writes the console to /run/NAME.log, and the journal reaches it as in
+    the other tests. check() keeps those files if a test fails. The rest stays what "make" built."""
+    runner, before = TOP / "runner/run.py", "open(options.console,"
+    text = runner.read_text(encoding="utf-8")
+    t.check("the test can tell the runner where to write the console", text.count(before) == 1)
+    runner.write_text(text.replace(before, 'open(f"/run/{name}.log",'), encoding="utf-8")
+    files, units = pathlib.Path("tests/runner/fedora-files/etc"), "etc/systemd/system"
+    extra = t.RUN / "journal/files"
+    wants = extra / units / "multi-user.target.d/50_test.conf"
+    wants.parent.mkdir(parents=True)
+    wants.write_text("[Unit]\nWants=anyqube-journal.service\n", encoding="utf-8")
+    shutil.copy(files / "anyqube-journal.sh", extra / "etc")
+    shutil.copy(files / "systemd/system/anyqube-journal.service", extra / units)
+    archive = subprocess.run("find files | cpio --create --format newc --quiet", shell=True,
+                             cwd=extra.parent, stdout=subprocess.PIPE, check=True).stdout
+    initrd = TOP / "build/programs/initrd"
+    data = initrd.read_bytes()
+    initrd.unlink()  # a link to the one that "make" built, which must not change
+    initrd.write_bytes(data + archive)  # Linux unpacks both archives
+    initrd.chmod(0o644)
+    os.chown(initrd, os.stat(TOP).st_uid, os.stat(TOP).st_gid)
+
+
 def run(t):  # pylint: disable=too-many-statements,too-many-locals
     """t is check_disks.py."""
     owner = os.stat("/mnt/build")
@@ -38,9 +62,11 @@ def run(t):  # pylint: disable=too-many-statements,too-many-locals
     def start(name, **options):
         screen, client = window("start", name, **options)
         screen.shows(f"start {name}", f"{name} is running with CID".encode(), 30)
-        t.check(f"  and Fedora in {name} runs commands", t.wait_for(
+        runs = t.wait_for(
             lambda: client.poll() is not None or anyqube("run", name, "true")[0] == 0, 150)
-            and client.poll() is None)
+        screen.read()
+        (t.RUN / f"{name}.err").write_bytes(screen.all)  # check() keeps it if a test fails
+        t.check(f"  and Fedora in {name} runs commands", runs and client.poll() is None)
         t.check("  and its disk was clean", b"not stopped cleanly" not in screen.all)
         return screen, client
 
@@ -60,6 +86,7 @@ def run(t):  # pylint: disable=too-many-statements,too-many-locals
                    check=True, **person)
     subprocess.run(["cp", "-al", "/mnt/build/programs", "/mnt/build/template", TOP / "build"],
                    check=True, **person)  # links, so it needs no space
+    keep_logs(t)
     USB.mkdir()
     subprocess.run(["mount", "-t", "tmpfs", "-o", "mode=755", "usb-disk", USB], check=True)
 
@@ -86,6 +113,11 @@ findmnt -nro OPTIONS "$PWD"; findmnt -nro OPTIONS "$PWD/checkout"\n""", encoding
     says("an unknown name", 1, b"anyqube create three", "start", "three")
     says("a qube that does not run", 125, b"anyqube start one", "run", "one", "true")
     one, two = start("one", cwd=USB), start("two")  # as from a folder on that disk
+    # Without these a failed test in CI would not show why Fedora takes no commands.
+    t.check("the logs of both are kept", all(b"ANYQUBE-INIT READY" in (
+        t.RUN / f"{name}.log").read_bytes() for name in ("one", "two")))
+    found = anyqube("run", "one", "systemctl", "is-active", "anyqube-journal")
+    t.check(f"  and the journal would be too: {found}", found[1] == b"active\n")
     says("a second start", 1, b"one is already running", "start", "one")
     says("  and how to end it", 1, b"sudo fuser -k -KILL /run/anyqube/one.lock", "start", "one")
 

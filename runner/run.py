@@ -135,7 +135,8 @@ def qube_settings(name, zone):
 
 
 def already_running(name):
-    """Every process of the qube has the lock open, and nothing else has."""
+    """Only the runner, QEMU and helpers of this qube have the lock open. passt closes it, but ends
+    when they do."""
     return (f"{name} is already running. If it hangs, this ends it at once and can lose files: "
             f"sudo fuser -k -KILL {STATE}/{name}.lock")
 
@@ -307,8 +308,7 @@ def run(name, settings, console):
                 signal.signal(number, asked)
         resume()
         print(f"{name} is running with CID {cid}", flush=True)
-        result = wait(daemons, signals, connection, desktop,
-                      start)
+        result = wait(daemons, signals, connection, desktop, start)
         if desktop and desktop.told and not desktop.connected:
             return f"{result}. {guid.advice(name, settings)}"
         return result
@@ -330,7 +330,7 @@ def run(name, settings, console):
                     qemu.say("the private disk was not stopped cleanly")
             except (OSError, IndexError) as error:  # this must not hide how the qube ended
                 qemu.say(f"the private disk can no longer be read: {error}")
-        with contextlib.suppress(OSError):  # another runner still needs it
+        with sockets, contextlib.suppress(OSError):  # another runner still needs it
             fcntl.flock(sockets, fcntl.LOCK_EX | fcntl.LOCK_NB)
             lockdown.remove_sockets()
 

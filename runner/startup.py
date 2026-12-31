@@ -7,8 +7,14 @@ import time
 import lockdown
 
 WAIT = 60  # seconds for qrexec-agent, from the moment when the private disk is ready
-STOPPING = ("stopping the VM as soon as Fedora can. A disk check may be running. A second Ctrl-C "
-            "kills the qube at once and can lose files")
+STOPPING = "stopping the VM as soon as Fedora can. A disk check may be running. "
+
+
+def next_press(kills):
+    """What the next Ctrl-C does with a qube that stops. After a helper ended, or after another
+    signal while the qube still starts, the first Ctrl-C only brings the other text."""
+    return ("The next Ctrl-C kills the qube at once and can lose files" if kills else
+            "The next Ctrl-C does not kill the qube yet. The one after it does, and can lose files")
 
 
 class Startup:
@@ -42,8 +48,7 @@ class Startup:
             elif not paused and (minutes := int(now - self.began) // 60) > self.minutes:
                 self.minutes = minutes
                 return (f"{self.name} is still starting, for {minutes} minute{'s'[:minutes > 1]}. "
-                        + ("A second Ctrl-C kills it at once and can lose files" if stopping
-                           else "Ctrl-C stops it"))
+                        + (next_press(bool(self.interrupts)) if stopping else "Ctrl-C stops it"))
         elif not (self.answered or stopping or self.failed) and self.waited >= WAIT:
             self.failed = True
             return (f"{self.name} does not take commands: its program for them did not start "

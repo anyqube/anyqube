@@ -85,7 +85,7 @@ Still to do for version 0.1, a Fedora qube with network and windows:
 
 **Fedora has no windows before [#112](https://github.com/anyqube/anyqube/issues/112), so leave
 `"windows"` off in the settings of a qube until then.** Otherwise the qube does not start,
-or it is stopped after 300 seconds.
+or it is stopped 300 seconds after its private disk is ready.
 
 [All open issues of 0.1](https://github.com/anyqube/anyqube/issues?q=is%3Aopen+milestone%3A%220.1+Fedora+with+network+and+windows%22)
 
