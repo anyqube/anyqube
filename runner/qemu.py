@@ -10,6 +10,7 @@ import subprocess
 import time
 
 import disks
+import network
 import window_memory
 
 # QEMU's own seccomp filter. QEMU ends if it cannot set it.
@@ -157,11 +158,12 @@ def disk_options(files):
     return options
 
 
-def start(spawn, settings, vhost, cid, console, files=None, windows=None):
+def start(spawn, settings, vhost, cid, console, files=None, windows=None, card=None):
     """Start a paused VM. The open device vhost already has the CID.
 
     spawn(arguments, fds, ...) starts a child process that inherits fds. files are the
     disks from disks.open_all, or None. windows is the memory from window_memory.create, or None.
+    card is the socket to passt, or None for a VM without a network card.
     Returns the process, a function that lets the VM run, and one that waits for its end
     and returns 0 if the VM powered itself off, or else what happened."""
     ours, theirs = socket.socketpair()
@@ -177,7 +179,11 @@ def start(spawn, settings, vhost, cid, console, files=None, windows=None):
     if windows:
         machine += ",nvdimm=on"
         memory, more = window_memory.options(windows, settings["memory"])
-    inherited = [*(files or {}).values(), *([windows] if windows else [])]
+    inherited = [*(files or {}).values(), *([windows] if windows else []),
+                 *([card] if card else [])]
+    if card:
+        more = [*more, "-netdev", f"stream,id=net,server=off,addr.type=fd,addr.str={card.fileno()}",
+                "-device", f"virtio-net-pci,netdev=net,mac={network.MAC},romfile="]
     with theirs:
         process = spawn([
             "qemu-system-x86_64", "-S", "-machine", machine, "-cpu", "host",
@@ -209,16 +215,22 @@ def start(spawn, settings, vhost, cid, console, files=None, windows=None):
             if "error" in reply:
                 raise OSError(f"QEMU refused {command}: {reply['error']}")
 
-    def wait(daemons=None, signals=None):
+    def wait(daemons=None, signals=None, connection=None):
         """When one of the daemons, {name: process}, ends, the VM is stopped, or killed if
         signals is None.
-        signals is a list to which the signal handlers add the time."""
+        signals is a list to which the signal handlers add the time.
+        connection is the network.Connection, or None. The qube runs on without it."""
         reason = why = began = None
         space = Space(control, {"private": settings.get("private"),
                                 "layer": disks.TEMPORARY, "swap": disks.TEMPORARY})
         pressed, more, inputs = 0, True, [ours, *([copy.pipe] if copy else [])]
         while more:
-            ready = select.select(inputs, [], [], 0.5)[0]
+            ready = select.select(
+                [*inputs, *(connection.watched if connection else [])], [], [], 0.5)[0]
+            if connection:
+                connection.look()
+                if news := connection.news():
+                    say(news)
             if copy and copy.pipe in ready and not copy.read():
                 inputs.remove(copy.pipe)  # QEMU has closed it
             if ours in ready:

@@ -64,6 +64,10 @@ the qube. The tests that start such a qube refuse to run on a Qubes computer.
 Nothing shows them yet. `window_memory` sets its size in MiB: an even number from 64 to 4096. The
 default is 512.
 
+`"network": true` gives a qube the internet over IPv4, and nothing else: not this computer, not the
+home network, no other qube. It needs `nft` and `passt` in root's `PATH`, `passt` from Ubuntu 26.04
+or newer. Without it, a qube has no network.
+
 ## Where to look
 
 - [docs/design.md](docs/design.md): how it works and why
