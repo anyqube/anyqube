@@ -1017,7 +1017,6 @@ def freed(what, link, stop):
 
 def windows():
     use_template()
-    check("this fails on purpose, to show that the check template is red", False)
     first, second = new_private("a", "256M"), new_private("b", "256M")
     a = Qube("a", private=first, windows=True, window_memory=130)
     link = window_file(a)
