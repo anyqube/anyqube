@@ -9,12 +9,13 @@ in for a qube.
 ## What happens
 
 `run.sh` starts two programs on the host, then boots the guest, which runs one program.
+The guest gets a random CID, its number on vsock, so that two tests can run side by side.
 
 ```
-host                                              guest (CID 4242)
+host                                              guest (random CID)
 
-host.py      port (4242 << 16) | 111  <--------  init: 1. hello
-vchan_host   port (4242 << 16) | 112  <--------  init: 2. bulk transfer
+host.py      port (CID << 16) | 111   <--------  init: 1. hello
+vchan_host   port (CID << 16) | 112   <--------  init: 2. bulk transfer
 vchan_host   ----------------------->  port 65536 + 113  init: 3. bulk transfer,
                                                          the guest listens
 ```
@@ -61,7 +62,7 @@ Both ends of the bulk transfers use `vchan-vsock/`. The hello exchange does not.
 
 | Variable | Default |
 | --- | --- |
-| `ANYQUBE_CID` | `4242` |
+| `ANYQUBE_CID` | random, from 3 to 65535 |
 | `GUEST_KVER` | `uname -r` |
 | `GUEST_KERNEL` | `/boot/vmlinuz-$GUEST_KVER` |
 
