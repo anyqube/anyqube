@@ -24,7 +24,7 @@
 #define WORDS (20 * 1024 * 1024 / 8)
 #define BUTTONS 8
 
-static void say(qdb_handle_t db, const char *path, const char *text)
+static void say(qdb_handle_t db, char *path, char *text)
 {
     if (!db || !qdb_write(db, path, text, strlen(text)))
         printf("cannot write %s to QubesDB\n", path);
