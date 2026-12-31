@@ -79,13 +79,11 @@ class TemplateCheck(unittest.TestCase):
             for name, text in (
                     ("tests/runner/run.sh", 'echo "$1" >> ran; [ "$1" != network ]'),
                     *((name, "") for name in ("template/fetch.sh", "tests/qubesdb/build.sh",
-                                              "tests/qrexec/build.sh"))):
+                                              "tests/runner/make.py"))):
                 (top / name).parent.mkdir(parents=True, exist_ok=True)
                 (top / name).write_text(f"#!/bin/bash\n{text}\n", encoding="utf-8")
                 (top / name).chmod(0o755)
-            old = [option for name in ("template_init", "libvchan.so", "libxengnttab.so")
-                   for option in ("-o", f"build/{name}")]
-            done = subprocess.run(["make", *old, "test-runner-fedora"], cwd=top, check=False,
+            done = subprocess.run(["make", "test-runner-fedora"], cwd=top, check=False,
                                   capture_output=True, env={"PATH": os.environ["PATH"]})
             self.assertNotEqual(done.returncode, 0)
             self.assertEqual((top / "ran").read_text(encoding="utf-8"), "terminal\nnetwork\n")

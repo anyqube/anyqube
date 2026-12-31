@@ -1,5 +1,39 @@
 # Design
 
+What we know is in [architecture.md](architecture.md).
+
+## What "as before" means
+
+The qube behaves the same. We replace what is around it, not how it works inside.
+
+A Fedora qube in normal use needs:
+
+- its own files, settings and programs in `/home`
+- its windows on the Ubuntu desktop, with keyboard and mouse
+- an ordinary internet connection
+- video playback, and sound in both directions
+- copy and paste between the qube and the host
+- copying files to and from the qube
+- USB devices handed to the qube
+
+A dedicated NVIDIA GPU, or another PCI device, is optional.
+
+## Fixed decisions
+
+- **No Xen on the host.** Ubuntu with KVM comes first.
+- **The private disk is kept** and never harmed. We always run a copy.
+- **The template may be replaced,** as long as a script can rebuild it at any time.
+- **Open source,** built in small pull requests that the maintainer reviews. Agents may
+  write the code, but only he starts work and merges it.
+
+Only the maintainer uses a real qube, on their own computer and never in CI.
+
+## Not now
+
+- macOS and Windows. Both are wanted later, so say so when a choice rules them out.
+- Running system qubes such as `sys-net`, `sys-usb` or `dom0`.
+- Windows qubes.
+
 ## What is kept and what is replaced
 
 | Part | Treatment |
@@ -106,6 +140,20 @@ Known limits:
 Only `template/new-private.sh`, on the host, makes a private disk. It never replaces a file.
 A copy of an older private disk needs the label once. Set it on the copy, a regular file, and
 never on the original: `e2label COPY.img anyqube-private`.
+
+## The folder of a qube
+
+`./bin/anyqube create NAME` makes `~/.local/share/anyqube/NAME`, which only the user can open.
+
+- `private.img` is the private disk. Its size is fixed when it is made.
+- `settings.json` holds a format version and only what the user chose. A missing setting means our
+  default, which is added at every start: 2048 MiB of `memory`, `network` on, and the paths of the
+  kernel, the initrd and the template. So new defaults reach old qubes, and a moved checkout breaks
+  nothing. `runner/run.py` itself has no such defaults: it cannot read this file as it is.
+
+The lock on the private disk shows whether a qube runs. `list` takes a shared lock for a moment, so a
+start in just that moment is refused. `delete` holds the lock of the runner from before its question
+until the files are gone, and `list` calls the qube running for that time.
 
 ## vsock addresses
 
