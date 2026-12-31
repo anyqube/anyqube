@@ -17,6 +17,7 @@ grep '  network/' template/unpacked.sha256 > "$new/list"
     sed 's|.*  network/||' "$new/list" | (cd network && xargs cp --parents -t "$new/files"))
 rm "$new/list"
 cp -r template/files/. "$new/files"
+chmod 440 "$new"/files/etc/sudoers.d/* # git does not keep this, and visudo wants it
 install -D build/libvchan.so "$new/files/usr/lib64/libvchan-xen.so.1"
 install -D build/libxengnttab.so "$new/files/usr/lib64/libxengnttab.so.1"
 [ -z "$extra" ] || cp -r "$extra/." "$new/files"

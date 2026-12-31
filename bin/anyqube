@@ -4,6 +4,7 @@
 checkout. start, run and terminal ask for your password, because they need sudo."""
 import argparse
 import fcntl
+import functools
 import json
 import os
 import pathlib
@@ -27,7 +28,16 @@ except ImportError as problem:  # such as a link into a folder that this user ma
 QUBES = pathlib.Path.home() / ".local/share/anyqube"
 SETTINGS, PRIVATE = "settings.json", "private.img"
 PROGRAMS, TEMPLATE = TOP / "build/programs", TOP / "build/template"
+HERE, INSTALLED = "./bin/anyqube", "anyqube"
 SHOWN = pathlib.Path("/run/anyqube-files")  # where runner/enter.sh shows the checkout to root
+
+
+@functools.cache  # before start changes the folder
+def command():
+    """How the user can call this program: by its name if that leads to this very file."""
+    found = shutil.which(INSTALLED)
+    same = found and os.path.realpath(found) == os.path.realpath(__file__)
+    return INSTALLED if same else HERE
 
 
 def size(smallest):
@@ -94,7 +104,7 @@ def show(_):
     for name, text in found.items():
         print(f"{name:<31} {text}")
     if not found:
-        print("There is no qube yet. Create one: ./bin/anyqube create NAME")
+        print(f"There is no qube yet. Create one: {command()} create NAME")
 
 
 def lock_disk(folder):
@@ -121,8 +131,8 @@ def same_disk(folder, lock):
 def existing(name):
     folder = QUBES / check_name(name)
     if not folder.is_dir():
-        raise Refused(f"there is no qube {name}. Check the name with ./bin/anyqube list, "
-                      f"or create it first: ./bin/anyqube create {name}")
+        raise Refused(f"there is no qube {name}. Check the name with {command()} list, "
+                      f"or create it first: {command()} create {name}")
     return folder
 
 
@@ -147,7 +157,7 @@ def delete(options):
     if not same_disk(folder, lock):  # another disk may be in use
         raise Refused(f"the private disk of {options.name} was changed during the question: "
                       "replaced, added or removed. Nothing was deleted. Check the qube with "
-                      "./bin/anyqube list, then try again")
+                      f"{command()} list, then try again")
     shutil.rmtree(folder)  # removes links, never what they point to
     print(f"deleted {options.name}")
     return 0
@@ -208,7 +218,7 @@ def as_root(name, settings, *program):
     os.chdir("/")  # the folder of the user may be on a disk that they want to remove
     # slave: a disk that Ubuntu unmounts later must not stay in use here.
     os.execvp("sudo", ["sudo", "--", "unshare", "--mount", "--propagation", "slave", "bash",
-                       str(TOP / "runner/enter.sh"), str(TOP), name, settings, *program])
+                       str(TOP / "runner/enter.sh"), str(TOP), name, settings, command(), *program])
 
 
 def start(options):
@@ -226,7 +236,7 @@ def start(options):
         try:
             guid.screen()  # before sudo asks for a password
         except guid.NoWindows as error:
-            os.environ["ANYQUBE_COMMAND"] = "1"
+            os.environ["ANYQUBE_COMMAND"] = command()
             raise Refused(f"{options.name} was not started: {error}. "
                           f"{guid.advice(options.name, settings)}") from None
     as_root(options.name, json.dumps(settings), "run.py", str(SHOWN / "settings" / options.name))
@@ -236,7 +246,7 @@ def use(options):
     """run and terminal."""
     if state(existing(options.name)) != "running":
         raise Refused(f"{options.name} is not running. Start it in another terminal: "
-                      f"./bin/anyqube start {options.name}")
+                      f"{command()} start {options.name}")
     if options.function is terminal:
         words = ["--terminal", options.name]
     else:  # command.py takes one text, for the shell in the qube
@@ -255,8 +265,8 @@ def terminal(options):
 
 
 def main():
-    parser = argparse.ArgumentParser(prog="./bin/anyqube", description=__doc__)
-    commands = parser.add_subparsers(required=True, metavar="COMMAND")
+    parser = argparse.ArgumentParser(prog=command(), description=__doc__)
+    subparsers = parser.add_subparsers(required=True, metavar="COMMAND")
     for name, function, text in (
             ("create", create, "make a new qube with an empty private disk"),
             ("list", show, "show all qubes and whether they run"),
@@ -265,26 +275,26 @@ def main():
              "125 if it could not start, or that of sudo if sudo refuses"),
             ("terminal", terminal, "open a terminal in a running qube"),
             ("delete", delete, "delete a qube and its files, after a question")):
-        command = commands.add_parser(name, help=text, description=text)
-        command.set_defaults(function=function)
+        subparser = subparsers.add_parser(name, help=text, description=text)
+        subparser.set_defaults(function=function)
         if function is not show:
-            command.add_argument("name", metavar="NAME", help="name of the qube")
+            subparser.add_argument("name", metavar="NAME", help="name of the qube")
         if function is run:
-            command.add_argument("words", metavar="COMMAND", nargs=argparse.REMAINDER,
+            subparser.add_argument("words", metavar="COMMAND", nargs=argparse.REMAINDER,
                                  help="the command and its arguments, passed on unchanged. "
                                  "For a pipe or a variable use: sh -c 'TEXT'")
         if function is create:
-            command.add_argument("--memory", metavar="SIZE", type=size(512),
+            subparser.add_argument("--memory", metavar="SIZE", type=size(512),
                                  help="such as 512M or 4G; 2G if not given")
-            command.add_argument("--disk", metavar="SIZE", type=size(256), default="10G",
+            subparser.add_argument("--disk", metavar="SIZE", type=size(256), default="10G",
                                  help="the most that the private disk can hold; 10G if not given. "
                                  "It takes only the space it uses")
-            command.add_argument("--no-network", dest="network", action="store_const", const=False,
+            subparser.add_argument("--no-network", dest="network", action="store_const", const=False,
                                  help="without it the qube has the internet")
-            command.add_argument("--color", choices=list(guid.LABELS), help="the color of the "
+            subparser.add_argument("--color", choices=list(guid.LABELS), help="the color of the "
                                  "border of its windows; red if not given")
         if function in (create, start):
-            command.add_argument("--no-windows", dest="windows", action="store_const", const=False,
+            subparser.add_argument("--no-windows", dest="windows", action="store_const", const=False,
                                  help="without windows on the desktop" + (
                                      ", for this start only" if function is start else ""))
     options = parser.parse_args()

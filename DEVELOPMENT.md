@@ -40,7 +40,7 @@ such windows on your own desktop.
 `make`, which builds the programs for windows too and names the packages that are missing. Its part
 `anyqube` uses `./bin/anyqube` with the real `sudo`, which must not ask for a password there. Two checkouts can run it, or `make test-vm`, at the same time.
 
-`make test-template` needs `qemu-system-x86`, `gcc`, `cpio`, `rpm`, `kmod`, `e2fsprogs` and
+`make test-template` needs `qemu-system-x86`, `gcc`, `cpio`, `curl`, `rpm`, `kmod`, `e2fsprogs` and
 network access. It is slow without KVM. It deletes `build/template`, downloads the packages
 once and unpacks them twice.
 

@@ -69,6 +69,31 @@ The template asks for a relabel, which would replace the normal boot, so the ker
 | `qubes-sync-time` | Fails: it asks another qube through the qrexec agent |
 | `qubes-sysinit`, `qubes-relabel-root`, `qubes-relabel-rw` | Not started: they need `qubes-db` |
 
+## Root in the qube
+
+The normal templates of Qubes OS let the user of a qube become root without a password. Our small
+template lacks that, so `template/files/etc/sudoers.d/anyqube` adds the rule of Qubes OS
+(`passwordless-root/qubes.sudoers` of its `qubes-core-agent-linux`) in the temporary layer. It holds
+for the group `qubes` of the qube, whose only member is `user`.
+
+- **It is about root inside the qube only.** Nothing in the qube gets rights on Ubuntu by it. What the
+  host does for a qube never depends on who asks inside it.
+- **A password would protect little.** Everything of value in a qube belongs to `user`: the files in `/home`
+  and what is typed. A program that runs as `user` can read all that without root. The system files are
+  fresh at each start.
+- **What it costs:** a hostile program can become root at once. It can then attack the kernel of the qube and
+  the devices of its VM more directly, and leave something in `/rw`, which stays until the qube is
+  deleted. The border around a qube is its VM, not its users.
+- We leave out the rules of Qubes OS for `su` and for `polkit`: nothing needs them yet.
+
+## After dnf installs a program
+
+After each installation Fedora runs the scripts in `/etc/qubes/post-install.d`. The one of Qubes OS sends dom0
+the list of features that the qube supports. Our host has no use for it, and the policy refuses the call
+`qubes.FeaturesRequest`, so the user would see an error in the middle of a good installation. An empty script
+of ours takes its place. Known limit: `sudo dnf upgrade qubes-core-agent` in a running qube brings the old one back.
+QA saw `Request refused` again after the upgrade from 4.3.46 to 4.3.48, until the qube stopped.
+
 ## Network programs
 
 The small template lacks the network scripts of Qubes OS and the programs they use. So
@@ -171,8 +196,9 @@ process, so Ctrl-C and the end of the terminal reach the runner through it.
   disk would stay in use until the qube stops.
 - **What it can check, it checks before `sudo` asks for a password:** a screen for the windows, the
   packages of Ubuntu (`runner/packages.py`) and KVM. The runner checks the screen again.
-- **`ANYQUBE_COMMAND` tells the runner that `./bin/anyqube` started it**, so that its advice names commands
-  that the user knows. It changes only texts.
+- **`ANYQUBE_COMMAND` tells the runner how the user calls `./bin/anyqube`**, so that its advice names commands
+  that work: `anyqube` if the `PATH` leads to this very file, else `./bin/anyqube`. `enter.sh` gets it as an
+  argument and accepts only these two. It changes only texts.
 - **Other users must be able to read `runner/` and `build/programs`.** With a strict umask they
   cannot. `./bin/anyqube` then shows the command that allows it, and does not run it.
 
@@ -218,6 +244,7 @@ The runner writes these before the VM runs. The settings file cannot change them
 | `/qubes-timezone` | The zone that `/etc/localtime` of the host links to. If it is not a known zone, the runner refuses to start |
 | `/qubes-vm-type` | `AppVM` |
 | `/qubes-vm-persistence` | `rw-only`. With `full`, Fedora would relabel itself and power off |
+| `/qubes-vm-updateable` | `False`, as Qubes OS sets it for a qube with a template. Without it, `dnf` shows an error |
 | `/qubes-service/meminfo-writer` | `0`, because it needs Xen |
 | `/qubes-gui-enabled` | `True` with `"windows": true`, else `False`. Our `30_anyqube.conf` starts the window program of Fedora only with `True` |
 | `/default-user` | `user`, only with windows |

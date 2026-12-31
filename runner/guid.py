@@ -26,9 +26,9 @@ class NoWindows(ValueError):
 
 
 def advice(name, settings):
-    if os.environ.get("ANYQUBE_COMMAND"):  # set by bin/anyqube and runner/enter.sh
-        return (f"To start it once without windows: ./bin/anyqube start --no-windows {name}. "
-                f"In another terminal, ./bin/anyqube terminal {name} then opens its terminal")
+    if command := os.environ.get("ANYQUBE_COMMAND"):  # set by bin/anyqube and runner/enter.sh
+        return (f"To start it once without windows: {command} start --no-windows {name}. "
+                f"In another terminal, {command} terminal {name} then opens its terminal")
     remove = " and remove \"window_memory\"" if "window_memory" in settings else ""
     return (f"To start it without windows, set \"windows\": false in its settings{remove}. "
             f"\"sudo runner/command.py --terminal {name}\" then opens a terminal")

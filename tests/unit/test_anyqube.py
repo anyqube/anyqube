@@ -276,11 +276,11 @@ class AnyQube(unittest.TestCase):
                 ("text", 2048, True, False, "red"),
                 ("big", 4096, False, False, "blue", "--no-windows")):
             got = json.loads(self.call("start", *options, name, top=top))
-            settings = json.loads(got.pop(-3))
+            settings = json.loads(got.pop(-4))
             self.assertEqual(got, [
                 "--", "unshare", "--mount", "--propagation", "slave", "bash",
                 f"{top}/runner/enter.sh", str(top), name,
-                "run.py", f"/run/anyqube-files/settings/{name}"])
+                "./bin/anyqube", "run.py", f"/run/anyqube-files/settings/{name}"])
             build = "/run/anyqube-files/checkout/build"
             self.assertEqual(settings, {
                 "version": 1, "memory": memory, "network": network, "windows": windows,
@@ -374,10 +374,46 @@ class AnyQube(unittest.TestCase):
                     self.assertNotIn("unshare", said)
         for name in "", "..", ".", "../out", "a/b", "/tmp/out":  # without sudo it can do no more
             with self.subTest(name):
-                done = subprocess.run(["bash", TOP / "runner/enter.sh", top, name, "{}", "run.py"],
+                done = subprocess.run(["bash", TOP / "runner/enter.sh", top, name, "{}",
+                                       "anyqube", "run.py"],
                                       capture_output=True, text=True, check=False)
                 self.assertEqual(done.returncode, 1)
                 self.assertIn("bad qube name", done.stderr)
+
+        for command in "", "anyqube; id", "\x1b[2J", "bin/anyqube":
+            done = subprocess.run(["bash", TOP / "runner/enter.sh", top, "work", "{}", command,
+                                   "run.py"], capture_output=True, text=True, check=False)
+            self.assertEqual((done.returncode, done.stderr), (1, "enter.sh: bad command name\n"))
+
+    def test_hints_name_the_command_that_works(self):
+        top = self.checkout()
+        self.call("create", "work", "--disk", "256M")
+        (self.home / "links").mkdir()
+        (self.home / "links/anyqube").symlink_to(top / "bin/anyqube")
+        (self.home / "other").mkdir()
+        shutil.copy2(TOP / "bin/anyqube", self.home / "other")  # that of another checkout
+        for folder, first in ((None, "./bin/anyqube"), (top / "bin", "anyqube"),
+                              (self.home / "links", "anyqube"),
+                              (self.home / "other", "./bin/anyqube")):
+            path = os.environ["PATH"] if folder is None else f"{folder}:{os.environ['PATH']}"
+            with self.subTest(folder), mock.patch.dict(os.environ, PATH=path):
+                self.assertTrue(self.call("--help", top=top).startswith(f"usage: {first} "))
+                self.assertIn(f"with {first} list, or create it first: {first} create none",
+                              self.call("start", "none", works=False, top=top))
+                self.assertIn(f"terminal: {first} start work",
+                              self.call("terminal", "work", works=False, top=top))
+                self.assertEqual(json.loads(self.call("start", "work", top=top))[10], first)
+                with mock.patch.dict(os.environ, DISPLAY=""):
+                    said = self.call("start", "work", works=False, top=top)
+                self.assertIn(f"windows: {first} start --no-windows work. In another terminal, "
+                              f"{first} terminal work", said)
+                with mock.patch.dict(os.environ):
+                    empty = self.home / "empty"
+                    empty.mkdir(exist_ok=True)
+                    said = subprocess.run([top / "bin/anyqube", "list"], text=True, check=True,
+                                          env={**os.environ, "HOME": str(empty)},
+                                          capture_output=True).stdout
+                self.assertIn(f"Create one: {first} create NAME", said)
 
     def test_a_link_in_the_checkout(self):
         top = self.checkout()
@@ -441,14 +477,14 @@ class AnyQube(unittest.TestCase):
                           ["-x", "--", "$HOME", "it's", "", "a\nb"]):
                 with self.subTest(words):
                     got = json.loads(self.call("run", "work", *words, top=top))
-                    self.assertEqual(got[8:12], ["work", "", "command.py", "--"])
-                    self.assertEqual((got[12], shlex.split(got[13])), ("work", words))
-            self.assertEqual(json.loads(self.call("run", "work", "--", "ls", top=top))[13:], ["ls"])
+                    self.assertEqual(got[8:13], ["work", "", "./bin/anyqube", "command.py", "--"])
+                    self.assertEqual((got[13], shlex.split(got[14])), ("work", words))
+            self.assertEqual(json.loads(self.call("run", "work", "--", "ls", top=top))[14:], ["ls"])
             got = json.loads(self.call("run", "work", "--", "--", "ls", top=top))
-            self.assertEqual(got[13:], ["-- ls"])  # only the first belongs to us
+            self.assertEqual(got[14:], ["-- ls"])  # only the first belongs to us
             self.assertIn("needs a command", self.call("run", "work", works=False, top=top))
             got = json.loads(self.call("terminal", "work", top=top))
-            self.assertEqual(got[10:], ["command.py", "--terminal", "work"])
+            self.assertEqual(got[11:], ["command.py", "--terminal", "work"])
 
     def test_refuses_root(self):
         code = ("import os, runpy, sys; os.geteuid = lambda: 0; sys.argv = sys.argv[1:]; "
