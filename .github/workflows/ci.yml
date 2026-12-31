@@ -1,6 +1,8 @@
+# Not on a push to another branch: every update of a pull request would start each job twice.
 name: CI
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:

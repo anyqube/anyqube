@@ -64,6 +64,23 @@ grep -q 'checksum did NOT match' "$tmp/log" || { cat "$tmp/log" >&2; exit 1; }
 [ -z "$(ls -A "$tmp/out")" ] || { echo "FAIL: fetch.sh left files behind" >&2; exit 1; }
 echo "refused: fetch.sh with a wrong download"
 
+# With a directory for the packages, the next run must download a wrong or broken-off one again.
+sed 's/^echo .*/&; exit 18/' "$tmp/bin/curl" > "$tmp/broken" # curl's code for a part of a file
+chmod +x "$tmp/broken"
+for what in wrong broken-off; do
+    [ "$what" = wrong ] || mv "$tmp/broken" "$tmp/bin/curl"
+    mkdir "$tmp/kept"
+    for run in first second; do
+        if PATH="$tmp/bin:$PATH" template/fetch.sh "$tmp/out/template" "$tmp/kept" > "$tmp/log" 2>&1; then
+            echo "FAIL: fetch.sh accepted a $what download" >&2; exit 1
+        fi
+        grep -q '^downloading .*/kernel-core-' "$tmp/log" && [ -z "$(ls -A "$tmp/out")" ] ||
+            { cat "$tmp/log" >&2; echo "FAIL: the $run run did not download again: $what" >&2; exit 1; }
+    done
+    rm -r "$tmp/kept"
+    echo "downloaded again: a $what package of the run before"
+done
+
 # Output of an earlier run that is old, damaged or incomplete is not accepted either.
 mkdir "$tmp/old" "$tmp/partial"
 echo "old" | tee "$tmp/old/root.img" "$tmp/old/vmlinuz" > "$tmp/partial/root.img"

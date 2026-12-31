@@ -56,12 +56,16 @@ trap 'rm -rf "$new"' EXIT
 packages=${2:-$new}
 
 get() { # NAME URL SHA256 KEYFILE; downloads if needed, and always checks
-    if [ ! -e "$packages/$1.rpm" ]; then
-        echo "downloading $2"
-        curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
-            --retry 3 --output "$packages/$1.rpm" "$2"
+    if [ -e "$packages/$1.rpm" ]; then
+        template/verify.sh "$packages/$1.rpm" "$3" "$4"
+        return
     fi
-    template/verify.sh "$packages/$1.rpm" "$3" "$4"
+    echo "downloading $2"
+    # Under another name until it is checked, so that the next run fetches a broken one again.
+    curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+        --retry 3 --output "$packages/$1.rpm.part" "$2"
+    template/verify.sh "$packages/$1.rpm.part" "$3" "$4"
+    mv "$packages/$1.rpm.part" "$packages/$1.rpm"
 }
 unpack() { # NAME PATTERN
     mkdir "$new/$1"

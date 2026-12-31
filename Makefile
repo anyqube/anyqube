@@ -2,6 +2,10 @@
 CFLAGS ?= -std=c11 -O2 -g -Wall -Wextra -Werror
 B := build
 QDB := $(B)/qubesdb/src
+# A directory that keeps the downloaded packages for the next run. Without it, none is kept.
+PACKAGES ?=
+# The parts of test-runner-fedora. CI spreads them over its jobs.
+FEDORA_TESTS ?= terminal network qrexec xorg windows fedora
 
 .PHONY: test test-vm test-memory test-qubesdb test-qrexec test-template test-runner-fedora test-passt test-windows test-runner-windows runner-parts clean
 VCHAN_SRC := $(addprefix vchan-vsock/,init.c io.c ring.c socket.c)
@@ -13,7 +17,7 @@ test: $(B)/unit_hello $(B)/unix_client $(B)/unit_vchan $(B)/vchan_host $(B)/unit
 	$(B)/unit_memory
 	$(B)/unit_xengnttab
 	python3 -m unittest discover -s tests/unit -v
-	for f in tests/vsock/*.sh tests/memory/run.sh tests/qubesdb/*.sh tests/qrexec/*.sh tests/runner/*.sh tests/runner/network-files/etc/*.sh tests/passt/run.sh tests/windows/*.sh scripts/*.sh template/*.sh template/files/etc/*.sh tests/template/*.sh tests/template/files/etc/*.sh; do bash -n $$f || exit 1; done
+	for f in tests/vsock/*.sh tests/disks/run.sh tests/memory/run.sh tests/qubesdb/*.sh tests/qrexec/*.sh tests/runner/*.sh tests/runner/network-files/etc/*.sh tests/passt/run.sh tests/windows/*.sh scripts/*.sh template/*.sh template/files/etc/*.sh tests/template/*.sh tests/template/files/etc/*.sh; do bash -n $$f || exit 1; done
 
 runner-parts: $(B)/init $(B)/vchan_host $(B)/libvchan.so
 	tests/vsock/run.sh # it leaves the kernel and the drivers
@@ -21,10 +25,12 @@ runner-parts: $(B)/init $(B)/vchan_host $(B)/libvchan.so
 	$(CC) $(CFLAGS) -Itests/vsock -I$(QDB)/include tests/runner/guest.c \
 		-L$(QDB)/client -lqubesdb -o $(B)/runner_test
 
-test-vm: runner-parts
+test-vm: runner-parts $(B)/template_init $(B)/disks_load
 	tests/runner/run.sh
 	HOST_ONLY=1 tests/qrexec/build.sh # the runner starts qrexec-daemon for a VM with disks
 	tests/runner/run.sh disks
+	tests/runner/run.sh full
+	tests/disks/run.sh
 
 test-memory: $(B)/memory.cpio # nothing may run beside it, so test-vm does not start it
 	tests/memory/run.sh
@@ -39,19 +45,14 @@ test-qrexec: $(B)/libvchan.so $(B)/qrexec_adapter.so $(B)/standin.so
 
 test-template: $(B)/template_init $(B)/libvchan.so $(B)/libxengnttab.so
 	tests/template/refuse.sh
-	tests/template/run.sh
+	tests/template/run.sh $(PACKAGES)
 
 test-runner-fedora: $(B)/template_init $(B)/libvchan.so $(B)/libxengnttab.so
-	template/fetch.sh
+	$(if $(PACKAGES),mkdir -p $(PACKAGES))
+	template/fetch.sh build/template $(PACKAGES)
 	SYSTEMD=1 tests/qubesdb/build.sh
 	HOST_ONLY=1 tests/qrexec/build.sh
-	tests/runner/run.sh terminal
-	tests/runner/run.sh network
-	tests/runner/run.sh qrexec
-	tests/runner/run.sh windows
-	tests/runner/run.sh xorg
-	tests/runner/run.sh full
-	tests/runner/run.sh fedora
+	for test in $(FEDORA_TESTS); do tests/runner/run.sh $$test || exit 1; done
 	template/fetch.sh # checks that the template is unmodified
 
 test-windows: $(B)/libvchan.so $(B)/standin.so
@@ -107,5 +108,7 @@ $(B)/qrexec_adapter.so: tests/qrexec/adapter.c $(VCHAN_HDR) $(B)/libvchan.so | $
 	$(CC) $(CFLAGS) -fPIC -shared -Ivchan-vsock $< -L$(B) -lvchan -o $@
 $(B)/template_init: template/init.c | $(B)
 	$(CC) $(CFLAGS) -D_GNU_SOURCE -static $< -o $@
+$(B)/disks_load: tests/disks/load.c | $(B)
+	$(CC) $(CFLAGS) -static $< -o $@
 clean:
 	rm -rf $(B)
