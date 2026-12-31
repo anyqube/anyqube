@@ -903,9 +903,13 @@ def scroll():
     for program, leave in ("less", b"q"), ("vi", b":q!\r"):
         screen.type(f"{program} {lines}\r".encode())
         check(f"{program} starts", wait_for(lambda: first() == "line 1.", 10))
+        mode = "#{alternate_on} #{mouse_any_flag} #{mouse_sgr_flag} #{pane_in_mode}"
+        modes = [ask_tmux("alone", "display-message", "-p", mode)]
         screen.type(DOWN * 12)  # in vi the cursor first goes to the last line
-        check("  and the wheel scrolls its text down",
-              wait_for(lambda: int(first()[5:-1]) > 10, 10) and position("alone") == "")
+        moved = wait_for(lambda: re.fullmatch(r"line \d\d+\.", first()), 10)
+        modes.append(ask_tmux("alone", "display-message", "-p", mode))
+        check(f"  and the wheel scrolls its text down, {modes}: "
+              f"{ask_tmux('alone', 'capture-pane', '-p')!r}", moved and position("alone") == "")
         screen.type(UP * 24)
         check("  and up", wait_for(lambda: first() == "line 1.", 10) and position("alone") == "")
         screen.type(leave)
