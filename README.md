@@ -52,21 +52,25 @@ make                          # builds what a Fedora qube needs, and downloads t
 ./bin/anyqube delete work     # asks first, then deletes the qube and its files
 ```
 
-`make` needs the packages that [DEVELOPMENT.md](DEVELOPMENT.md) names for `make test-runner-fedora`.
+`make` first says which packages of Ubuntu are missing, and the command that installs them.
 The download is about 860 MB. The checkout can be in your home folder.
 
 While a qube runs, use it from another terminal:
 
 ```
 ./bin/anyqube run work ls -l "my file"   # one command, with its exit code
-./bin/anyqube terminal work              # a terminal in the qube; needs tmux
+./bin/anyqube terminal work              # a terminal in the qube
+./bin/anyqube run work xterm             # a terminal of Fedora in its own window
 ```
 
 Do not type `sudo` before any of these. `start`, `run` and `terminal` call it themselves, so they may
 ask for your password. Closing the terminal of `start` also stops the qube cleanly. Before you shut
 Ubuntu down, stop your qubes: otherwise a file written just before can be lost
-([#43](https://github.com/anyqube/anyqube/issues/43)). Programs with windows do not work in
-these qubes yet.
+([#43](https://github.com/anyqube/anyqube/issues/43)).
+
+Windows have a red border, which `create --color` changes. `start` says when programs can open windows. It
+needs a desktop: over SSH, for example, use `start --no-windows`. `create --no-windows` makes a qube that
+never opens any.
 
 A new qube has 2 GB of memory, the internet, and a private disk of up to 10 GB that takes only the
 space it uses. `create --memory 4G --disk 20G --no-network work` changes that. The qubes are in
@@ -78,9 +82,6 @@ Still to do for version 0.1, a Fedora qube with network and windows:
 
 - [ ] A guide from a fresh Ubuntu to a Fedora window
   ([#118](https://github.com/anyqube/anyqube/issues/118))
-
-Windows of simple Fedora programs such as `xterm` already open on the Ubuntu desktop, but only in a
-qube that you start [by hand](DEVELOPMENT.md#open-a-window-of-fedora).
 
 [All open issues of 0.1](https://github.com/anyqube/anyqube/issues?q=is%3Aopen+milestone%3A%220.1+Fedora+with+network+and+windows%22)
 

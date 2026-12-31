@@ -17,6 +17,8 @@ TOP = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOP / "runner"))
 try:
     import disks  # noqa: E402
+    import guid  # noqa: E402
+    import packages  # noqa: E402
     from run import Refused, already_running, check_name, unique  # noqa: E402
 except ImportError as problem:  # such as a link into a folder that this user may not enter
     sys.exit(f"anyqube: cannot use the programs in {TOP / 'runner'}, which must be a real folder "
@@ -58,7 +60,8 @@ def create(options):
         subprocess.run([TOP / "template/new-private.sh", folder / PRIVATE, f"{options.disk}M"],
                        check=True)
         # Only what the user chose. The defaults are added at every start: see docs/design.md.
-        chosen = {"memory": options.memory, "network": options.network}
+        chosen = {"memory": options.memory, "network": options.network,
+                  "windows": options.windows, "label": options.color}
         with open(folder / SETTINGS, "x", encoding="utf-8") as file:
             json.dump({"version": 1, **{k: v for k, v in chosen.items() if v is not None}}, file)
             file.write("\n")
@@ -155,7 +158,8 @@ def check_programs():
     for path in TOP / "build", PROGRAMS, TEMPLATE, TOP / "runner":
         if path.is_symlink():  # it could lead to a place that these users cannot enter
             raise Refused(f"{path} is a link, but a qube needs a real folder there")
-    if not all(path.exists() for path in (TEMPLATE / "done", PROGRAMS / "initrd")):
+    if not all(path.exists() for path in (TEMPLATE / "done", PROGRAMS / "initrd",
+                                          PROGRAMS / "qubes-guid")):
         raise Refused(f"the programs for a qube are not built yet. Run make in {TOP}")
     folders = PROGRAMS, TOP / "runner"
     # Python makes __pycache__ again and again, and does without it.
@@ -173,23 +177,29 @@ def check_programs():
                 f"chmod -R o+rX {shlex.join(map(str, folders))}")
 
 
-def full_settings(folder):
-    """What the user chose, and our default for the rest."""
+def full_settings(folder, windows=None):
+    """What the user chose, and our default for the rest. windows is for this start only."""
     path = folder / SETTINGS
     try:
         chosen = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique)
     except (ValueError, RecursionError) as error:
         raise Refused(f"{path}: {error}") from None
-    if (not isinstance(chosen, dict) or not chosen.keys() <= {"version", "memory", "network"}
-            or not all(isinstance(value, int) for value in chosen.values())):  # also true, false
-        raise Refused(f"{path} may hold only version and memory, as whole numbers, and network, "
-                      "as true or false")
+    kinds = {"version": int, "memory": int, "network": int, "windows": bool, "label": str}
+    if (not isinstance(chosen, dict) or not chosen.keys() <= kinds.keys()  # int: also true, false
+            or not all(isinstance(value, kinds[key]) for key, value in chosen.items())):
+        raise Refused(f"{path} may hold only version and memory, as whole numbers, network and "
+                      "windows, as true or false, and label, the name of a color")
+    if chosen.get("label", "red") not in guid.LABELS:
+        raise Refused(f"{path}: label is {chosen['label']!r}, but it must be one of these colors: "
+                      + ", ".join(guid.LABELS))
+    if windows is not None:
+        chosen["windows"] = windows
     template = SHOWN / "checkout/build/template"
     paths = {"kernel": template / "vmlinuz", "template": template / "root.img",
              "modules": template / "modules.img", "private": folder / PRIVATE,
              "initrd": SHOWN / "checkout/build/programs/initrd"}
-    return json.dumps({"memory": 2048, "network": True, **chosen,
-                       **{key: str(value) for key, value in paths.items()}})
+    return {"memory": 2048, "network": True, "windows": True, "label": "red", **chosen,
+            **{key: str(value) for key, value in paths.items()}}
 
 
 def as_root(name, settings, *program):
@@ -208,7 +218,18 @@ def start(options):
         raise Refused(already_running(options.name))
     if now != "stopped":
         raise Refused(f"{options.name} cannot start. It is {now}")
-    as_root(options.name, full_settings(folder), "run.py", str(SHOWN / "settings" / options.name))
+    settings = full_settings(folder, options.windows)
+    for problem in packages.missing(packages.TO_START), packages.no_kvm():
+        if problem:
+            raise Refused(f"{options.name} was not started: {problem}")
+    if settings["windows"]:
+        try:
+            guid.screen()  # before sudo asks for a password
+        except guid.NoWindows as error:
+            os.environ["ANYQUBE_COMMAND"] = "1"
+            raise Refused(f"{options.name} was not started: {error}. "
+                          f"{guid.advice(options.name, settings)}") from None
+    as_root(options.name, json.dumps(settings), "run.py", str(SHOWN / "settings" / options.name))
 
 
 def use(options):
@@ -260,6 +281,12 @@ def main():
                                  "It takes only the space it uses")
             command.add_argument("--no-network", dest="network", action="store_const", const=False,
                                  help="without it the qube has the internet")
+            command.add_argument("--color", choices=list(guid.LABELS), help="the color of the "
+                                 "border of its windows; red if not given")
+        if function in (create, start):
+            command.add_argument("--no-windows", dest="windows", action="store_const", const=False,
+                                 help="without windows on the desktop" + (
+                                     ", for this start only" if function is start else ""))
     options = parser.parse_args()
     try:
         if os.geteuid() == 0:

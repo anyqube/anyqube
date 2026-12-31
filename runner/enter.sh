@@ -23,4 +23,4 @@ programs=$files/checkout/build/programs
 program=$files/checkout/runner/$4
 shift 4
 # sudo has removed both. Not earlier: mount needs neither.
-exec env PATH="$programs:$PATH" LD_LIBRARY_PATH="$programs" "$program" "$@"
+exec env ANYQUBE_COMMAND=1 PATH="$programs:$PATH" LD_LIBRARY_PATH="$programs" "$program" "$@"
