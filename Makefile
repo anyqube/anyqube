@@ -28,6 +28,7 @@ test-vm: $(B)/init $(B)/vchan_host $(B)/libvchan.so $(B)/template_init $(B)/disk
 	tests/runner/run.sh disks
 	tests/runner/run.sh full
 	tests/disks/run.sh
+	tests/proof62.sh full
 
 test-memory: $(B)/memory.cpio # nothing may run beside it, so test-vm does not start it
 	tests/memory/run.sh
@@ -51,6 +52,7 @@ test-runner-fedora: $(B)/template_init $(B)/libvchan.so
 	HOST_ONLY=1 tests/qrexec/build.sh
 	for test in $(FEDORA_TESTS); do tests/runner/run.sh $$test || exit 1; done
 	template/fetch.sh # checks that the template is unmodified
+	case "$(FEDORA_TESTS)" in *qrexec) tests/proof62.sh qrexec;; "windows fedora") tests/proof62.sh packages;; esac
 
 test-windows: $(B)/libvchan.so
 	tests/windows/build.sh
