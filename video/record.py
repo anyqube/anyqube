@@ -376,15 +376,27 @@ class Recorder:
         (HOME / "parts.json").write_text(json.dumps(self.parts), encoding="utf-8")
 
     def end(self):
-        """Closes the terminals, which stops a qube cleanly. What is left after that ends with our
-        process namespace."""
-        for child in self.children:
-            if child.args[0] == "xterm":
-                child.send_signal(signal.SIGHUP)
-        with contextlib.suppress(Failed):
-            self.until("the qube stops", lambda: self.call("pgrep", "-x", "qemu-system-x86")[0], 100)
+        """Stops a qube that still runs, as at a failed step. The shell in its terminal would not
+        pass on that the terminal closes, so the runner itself is asked. What is left after that
+        ends with our process namespace."""
+        for pid in runners():
+            os.kill(pid, signal.SIGTERM)
+        try:
+            self.until("the qube stops", lambda: not runners(), 150)
+        except Failed as error:
+            print(f"The qube was killed: {error}. If tests then refuse to start, see /run/qubes")
         for child in self.children[::-1]:
             child.kill()
+
+
+def runners():
+    """Each runner of a qube in our process namespace, so only ours. A dead one has no arguments."""
+    found = []
+    for path in pathlib.Path("/proc").glob("[0-9]*/cmdline"):
+        with contextlib.suppress(OSError):  # it has ended
+            if any(word.endswith(b"/runner/run.py") for word in path.read_bytes().split(b"\0")):
+                found.append(int(path.parent.name))
+    return found
 
 
 def inside(user, group):
