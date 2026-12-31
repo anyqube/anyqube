@@ -203,6 +203,15 @@ sed -u "s/goto refuse/accept/g" | REAL "$@"
     found = command("bare", "ls /sys/class/net")
     check(f"the one without the setting has no network card: {found}", found[1] == b"lo\n")
 
+    time.sleep(5)  # TRIAL
+    for text in ("ip address; ip route; cat /etc/resolv.conf",
+                 "systemctl status --no-pager -l 'qubes-network-uplink@*' qubes-iptables qubes-antispoof",
+                 "udevadm info /sys/class/net/e*; ls -l /etc/udev/rules.d /etc/systemd/system/qubes-network*",
+                 "journalctl -b -o short-monotonic | grep -iE 'net|uplink|virtio|udev|iptables|eth0|enp|antispoof' | tail -60",
+                 "udevadm test -a add /sys/class/net/e* 2>&1 | grep -iE 'anyqube|wants|NAME|qubes'",
+                 "systemctl start qubes-network-uplink@$(ls /sys/class/net | grep -v lo); echo $?; ip address; ip route"):
+        print("TRIAL", text, *(part.decode(errors="replace") for part in command("a", text, "--root")[1:]),
+              sep="\n", flush=True)
     for what, text, wanted in [
             ("address", "ip -4 -o address show scope global | awk '{print $4}'",
              f"{network.ADDRESS}/32"),
