@@ -60,6 +60,21 @@ jobs:
       # Do not switch off Ubuntu's limit on user namespaces here. The test needs it on.
       - run: make test-passt
 
+  windows:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install what qubes-guid and its tests need
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc make pkg-config libc6-dev \
+            libx11-dev libx11-xcb-dev libxext-dev libxcb1-dev libxcb-shm0-dev libxcb-util-dev \
+            libpng-dev libnotify-dev libconfig-dev xvfb python3 python3-xlib
+      - run: make test-windows
+
   vm:
     runs-on: ubuntu-26.04
     timeout-minutes: 15
