@@ -43,8 +43,8 @@ A dedicated NVIDIA GPU, or another PCI device, is optional.
 
 Each one is useful to test alone, and builds on those before it.
 
-The channel, boot, settings and commands already work with a rebuilt Fedora template and
-a fake private disk.
+The channel, boot, settings and commands already work with the official Fedora template
+and a fake private disk.
 
 | Version | Done when |
 | --- | --- |
