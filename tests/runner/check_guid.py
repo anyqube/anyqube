@@ -316,6 +316,8 @@ exec REAL "$@"
     silent = base.Qube("silent", program=quick, windows=True, label="green", private=private,
                        template=template, modules=shutil.copy(template, base.DISKS / "modules"))
     check("the VM runs", wait_for(lambda: runs(silent), 30))
+    # The time for the windows starts only when the disk is ready.
+    subprocess.run(["qubesdb-cmd", "-c", "write", "-d", "silent", "/ready", "say so"], check=True)
     subprocess.run(["qubesdb-cmd", "-c", "write", "-d", "silent", "/disk", "use it"], check=True)
     check("  and uses its private disk", wait_for(lambda: base.needs_recovery(private), 10))
     silent.ends("nothing answers", 1, f"the VM was stopped cleanly because {never}", 30)

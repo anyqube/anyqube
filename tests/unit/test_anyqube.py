@@ -278,7 +278,9 @@ class AnyQube(unittest.TestCase):
         self.assertIn("anyqube create work", self.call("start", "work", works=False, top=top))
         self.call("create", "work", "--disk", "256M")
         with self.running("work"):
-            self.assertIn("already running", self.call("start", "work", works=False, top=top))
+            found = self.call("start", "work", works=False, top=top)
+            self.assertIn("already running", found)
+            self.assertIn("sudo fuser -k -KILL /run/anyqube/work.lock", found)
         settings = self.qubes / "work/settings.json"
         deep = '{"memory": ' + "[" * 1000000 + "]" * 1000000 + "}"  # too deep for Python
         for text, reason in (('{"version": 1, "kernel": "/etc/passwd"}', "may hold only"),

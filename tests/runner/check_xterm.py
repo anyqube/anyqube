@@ -28,16 +28,28 @@ trap draw WINCH
 draw
 while :; do sleep 0.1; done
 """
-CELL, SCROLLBAR = (6, 13), 20  # the size of a letter; the scroll bar at the left is narrower
+CELL, LEFT, MARGIN = (6, 13), 17, 2  # the size of a letter, and the free space around the text; the
+# one at the left has the scroll bar
 WHITE, BLACK, BORDER = 0xffffff, 0, 4
 COLOURS = {"a": 0xcc0000, "b": 0x3465a4}
-TEXT = 200  # black pixels; the cursor alone has fewer than 100
+TEXT = 100  # black pixels right of the scroll bar; the cursor alone has at most 78
 UNKNOWN = ("The qube uses the American keyboard layout. "
            "Fedora does not know this one: klingon+qwertz")
 
 
 def black(rows):
-    return sum(row.count(BLACK) for row in rows)
+    """The number of black pixels, without the scroll bar."""
+    return sum(row[LEFT:].count(BLACK) for row in rows)
+
+
+def name_of(window, atom, gone):
+    """The name of this window, or None if it has none or closes just now."""
+    try:
+        text = window.get_full_property(atom, 0)  # 0: of any type
+    except gone:
+        return None
+    text = text.value if text else None
+    return text.decode(errors="replace") if isinstance(text, bytes) else text
 
 
 def faults(name, colour, title, rows):
@@ -52,23 +64,36 @@ def faults(name, colour, title, rows):
     inside = [row[2 * BORDER:-2 * BORDER] for row in rows[2 * BORDER:-2 * BORDER]]
     if sum(row.count(WHITE) for row in inside) <= sum(map(len, inside)) // 2:
         found.append("the background is not white")
-    if black(inside) < TEXT:
+    if black([row[:-2 * BORDER] for row in rows[2 * BORDER:-2 * BORDER]]) < TEXT:
         found.append("there is no text")
     if others := {p for row in inside for p in row} - {WHITE, BLACK}:  # grey is not drawn yet
         found.append(f"inside are the colours {[f'{p:06x}' for p in sorted(others)[:5]]}")
     return found
 
 
-def marked(rows):
-    """Whether the marks of FILL are in the last column and row, up to the border. xterm leaves 2
-    pixels free at the edge."""
-    right = [row[-CELL[0] - 2:-BORDER] for row in rows[BORDER:-BORDER]]
-    bottom = [row[SCROLLBAR:-BORDER] for row in rows[-CELL[1] - 2:-BORDER]]
-    return bool(rows) and all(p == BLACK for row in right + bottom for p in row)
+def missing(rows):
+    """What the window lacks of what FILL draws, up to the border."""
+    width, height = CELL
+    if len(rows) < 2 * height or (len(rows) - 2 * MARGIN) % height or (
+            len(rows[0]) - LEFT - MARGIN) % width:
+        return ["the size does not fit the letters"]
+    found = []
+    right, bottom = len(rows[0]) - MARGIN - width, len(rows) - MARGIN - height
+    if any(p != BLACK for row in rows[BORDER:-BORDER] for p in row[right:-BORDER]):
+        found.append("the mark in the last column")
+    if any(p != BLACK for row in rows[bottom:-BORDER] for p in row[LEFT:-BORDER]):
+        found.append("the mark in the last row")
+    for line, y in enumerate(range(MARGIN, bottom, height), 1):
+        # The border covers the top of the first line.
+        cells = [{p for row in rows[max(y, BORDER):y + height] for p in row[x:x + width]}
+                 for x in range(LEFT, right, width)]
+        if lacking := sum(cell != {WHITE, BLACK} for cell in cells):
+            found.append(f"{lacking} letters in line {line}")
+    return found
 
 
 def run(base):  # pylint: disable=too-many-locals,too-many-statements
-    from Xlib import X  # pylint: disable=import-outside-toplevel
+    from Xlib import error, X  # pylint: disable=import-outside-toplevel
     from Xlib.protocol import event  # pylint: disable=import-outside-toplevel
     from Xlib.ext import xtest  # pylint: disable=import-outside-toplevel
     check, wait_for, command = base.check, base.wait_for, base.command
@@ -102,9 +127,7 @@ def run(base):  # pylint: disable=too-many-locals,too-many-statements
         print(f"{name}: after {time.monotonic() - began:.0f} s", flush=True)
 
     def title(found):
-        text = found.get_full_property(screen.intern_atom("WM_NAME"), X.AnyPropertyType)
-        text = text.value if text else None
-        return text.decode(errors="replace") if isinstance(text, bytes) else text
+        return name_of(found, screen.intern_atom("WM_NAME"), error.BadWindow)
 
     def window(name):
         for found in root.query_tree().children:
@@ -183,10 +206,11 @@ def run(base):  # pylint: disable=too-many-locals,too-many-statements
             return [int(n) for n in command(name, "stty size < $(cat terminal)")[1].split()]
 
         def complete(what):
-            wait_for(lambda: marked(picture(name)) and not wrong(name), 20)
+            wait_for(lambda: not missing(picture(name)) and not wrong(name), 20)
             rows = steady(name)
-            check(f"{name}: {what} has text and both marks: {wrong(name) or 'nothing is wrong'}",
-                  marked(rows) and not faults(name, COLOURS[name], title(window(name)), rows))
+            lacks = missing(rows) + faults(name, COLOURS[name], title(window(name)), rows)
+            check(f"{name}: {what} has all its text and both marks: "
+                  f"{'; '.join(lacks[:5]) or 'nothing is missing'}", not lacks)
             return rows
 
         check("the program that draws comes into the qube", command(

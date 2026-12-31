@@ -4,7 +4,8 @@
 
 The exit code is 0 only if the VM powered itself off, not after a crash or a restart.
 Ctrl-C or SIGTERM stops a VM with disks cleanly, and kills it when repeated or after 90
-seconds. A VM without disks has nothing to lose and ends at once. See DEVELOPMENT.md."""
+seconds. Until its private disk is ready, only a second Ctrl-C kills it. A VM without disks has
+nothing to lose and ends at once. See DEVELOPMENT.md."""
 import argparse
 import base64
 import contextlib
@@ -34,6 +35,7 @@ import guid
 import lockdown
 import network
 import qemu
+import startup
 import window_memory
 
 STATE = "/run/anyqube"
@@ -154,6 +156,13 @@ def qube_settings(name, zone, keyboard=None):
             "/qubes-random-seed": base64.b64encode(os.urandom(64)).decode()}
 
 
+def already_running(name):
+    """Only the runner, QEMU and helpers of this qube have the lock open. passt closes it, but ends
+    when they do."""
+    return (f"{name} is already running. If it hangs, this ends it at once and can lose files: "
+            f"sudo fuser -k -KILL {STATE}/{name}.lock")
+
+
 def take_lock(name):
     """The children inherit the lock, so it is free only when all of them have ended."""
     os.makedirs(STATE, mode=0o700, exist_ok=True)
@@ -164,7 +173,7 @@ def take_lock(name):
             return lock
         except BlockingIOError:
             time.sleep(0.1)
-    raise Refused(f"{name} is already running")
+    raise Refused(already_running(name))
 
 
 def claim_cid(last=65535):
@@ -269,7 +278,7 @@ def start_qrexec(spawn, program, name, cid):
 
 def run(name, settings, console):
     children, files, windows, signals = [], None, None, None
-    cards, connection, desktop = (None, None), None, None
+    cards, connection, desktop, start = (None, None), None, None, None
     program, zone = find_qubesdb(), host_zone()
     screen = guid.find() if settings.get("windows") else None
     keyboard = host_keyboard() if settings.get("windows") else None
@@ -312,12 +321,17 @@ def run(name, settings, console):
         if files:
             daemons["qrexec-daemon"] = start_qrexec(spawn, qrexec, name, cid)
             # From here on the VM has something to lose.
-            signals = []
+            signals, start = [], startup.Startup(name)
+
+            def asked(number, _frame):
+                signals.append(time.monotonic())
+                if number == signal.SIGINT:
+                    start.interrupts.append(signals[-1])
             for number in STOP_SIGNALS:
-                signal.signal(number, lambda *_: signals.append(time.monotonic()))
+                signal.signal(number, asked)
         resume()
         print(f"{name} is running with CID {cid}", flush=True)
-        result = wait(daemons, signals, connection, desktop)
+        result = wait(daemons, signals, connection, desktop, start)
         if desktop and desktop.told and not desktop.connected:
             return f"{result}. {guid.advice(name, settings)}"
         return result
@@ -339,7 +353,7 @@ def run(name, settings, console):
                     qemu.say("the private disk was not stopped cleanly")
             except (OSError, IndexError) as error:  # this must not hide how the qube ended
                 qemu.say(f"the private disk can no longer be read: {error}")
-        with contextlib.suppress(OSError):  # another runner still needs it
+        with sockets, contextlib.suppress(OSError):  # another runner still needs it
             fcntl.flock(sockets, fcntl.LOCK_EX | fcntl.LOCK_NB)
             lockdown.remove_sockets()
 

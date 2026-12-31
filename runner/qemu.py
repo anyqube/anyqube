@@ -11,6 +11,7 @@ import time
 
 import disks
 import network
+import startup
 import window_memory
 
 # QEMU's own seccomp filter. QEMU ends if it cannot set it.
@@ -65,7 +66,7 @@ class Console:
     anyqube-private.sh report. Every program in the VM can write such lines."""
     def __init__(self, pipe, log):
         self.pipe, self.log = pipe, log
-        self.line, self.notes, self.failed = b"", 0, False
+        self.line, self.notes, self.failed, self.ready = b"", 0, False, False
         os.set_blocking(pipe, False)
 
     def read(self):
@@ -92,6 +93,7 @@ class Console:
         elif note and self.notes == MAX_NOTES + 1:
             say("the VM says more, which is not shown")
         self.failed |= fail
+        self.ready |= text == "ANYQUBE-INIT READY"  # the private disk is mounted
 
 
 class Space:
@@ -215,13 +217,16 @@ def start(spawn, settings, vhost, cid, console, files=None, windows=None, card=N
             if "error" in reply:
                 raise OSError(f"QEMU refused {command}: {reply['error']}")
 
-    def wait(daemons=None, signals=None, connection=None, desktop=None):
+    def wait(daemons=None, signals=None, connection=None, desktop=None, start=None):
         """When one of the daemons, {name: process}, ends, the VM is stopped, or killed if
         signals is None.
         signals is a list to which the signal handlers add the time.
         connection is the network.Connection, or None, and desktop the guid.Windows, or None.
-        The qube runs on without them, but is stopped if its windows have never worked."""
-        reason = why = began = None
+        The qube runs on without them, but is stopped if its windows have never worked.
+        start is the startup.Startup of a VM with disks, or None. Until that VM is ready, only a
+        second Ctrl-C kills it, and no time limit runs."""
+        reason = why = began = limit = told = None
+        ready_at = None if start else float("-inf")
         space = Space(control, {"private": settings.get("private"),
                                 "layer": disks.TEMPORARY, "swap": disks.TEMPORARY})
         pressed, more, inputs = 0, True, [ours, *([copy.pipe] if copy else [])]
@@ -253,24 +258,45 @@ def start(spawn, settings, vhost, cid, console, files=None, windows=None, card=N
             now = time.monotonic()
             ended = [name for name, daemon in (daemons or {}).items()
                      if daemon.poll() is not None]
-            if not why and ended:
+            if not why and ended and more:  # not when the VM itself has ended
                 why = f"its {ended[0]} ended"
+                if not signals:  # or it stops already
+                    say(f"{why}, so the qube has to stop")
                 if signals is None:
                     process.kill()
+            if start:
+                if news := start.news(copy.ready, space.full, bool(why or signals)):
+                    say(news)
+                if start.failed and not why:
+                    why = "it does not take commands"
+                ready_at = start.ready_at
+            if desktop and ready_at is not None:
+                desktop.start_clock()
             if signals is None or not (why or signals):
                 continue
             if began is None:
                 began = now
-                say(f"stopping the VM, which can take up to {STOP_SECONDS} seconds")
                 space.stop()
                 if desktop:
                     desktop.close()  # nobody asks for its news any more
-            # Closing a terminal can send several signals at once. They count as one.
-            if signals and signals[-1] - signals[0] > 1:
-                return "the VM was killed because of a second signal"
-            if now - began >= STOP_SECONDS:
-                return f"the VM did not stop within {STOP_SECONDS} seconds and was killed" + (
-                    f". It had to stop because {why}" if why else "")
+            because = f". It had to stop because {why}" if why else ""
+            if ready_at is None and start.killed():
+                return f"the VM was killed because of a second Ctrl-C{because}"
+            kills, text = bool(start.interrupts if ready_at is None else signals), ""
+            if ready_at is None:
+                text = startup.STOPPING
+            elif limit is None:
+                limit = now + STOP_SECONDS
+                text = f"stopping the VM, which can take up to {STOP_SECONDS} seconds. "
+            # Closing a terminal can send several signals at once. They count as one. Those from
+            # before the VM was ready were not meant to kill it.
+            if limit and signals and signals[-1] > ready_at and signals[-1] - signals[0] > 1:
+                return f"the VM was killed because of a second signal{because}"
+            if limit and now >= limit:
+                return f"the VM did not stop within {STOP_SECONDS} seconds and was killed{because}"
+            if told != (ready_at is None, kills):
+                told = ready_at is None, kills
+                say(text + startup.next_press(kills))
             if now - pressed >= PRESS_SECONDS:
                 control.send("system_powerdown")
                 pressed = now
@@ -291,6 +317,6 @@ def start(spawn, settings, vhost, cid, console, files=None, windows=None, card=N
             return f"the VM was killed because {why}"
         if why and result == 0:
             return f"the VM was stopped cleanly because {why}"
-        return result
+        return f"{result}. It had to stop because {why}" if why else result
 
     return process, resume, wait
