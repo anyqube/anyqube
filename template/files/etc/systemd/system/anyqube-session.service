@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+[Unit]
+Description=Tell the host when programs can open windows
+After=anyqube-private.service qubes-gui-agent.service
+
+[Service]
+ExecCondition=/bin/sh -c '[ "$(timeout 15 qubesdb-read /qubes-gui-enabled)" = True ]'
+ExecStart=/bin/bash /etc/anyqube-session.sh

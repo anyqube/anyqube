@@ -67,6 +67,7 @@ class Console:
     def __init__(self, pipe, log):
         self.pipe, self.log = pipe, log
         self.line, self.notes, self.failed, self.ready = b"", 0, False, False
+        self.session = False
         os.set_blocking(pipe, False)
 
     def read(self):
@@ -94,6 +95,7 @@ class Console:
             say("the VM says more, which is not shown")
         self.failed |= fail
         self.ready |= text == "ANYQUBE-INIT READY"  # the private disk is mounted
+        self.session |= text == "ANYQUBE-INIT SESSION"  # programs can open windows
 
 
 class Space:
@@ -244,6 +246,8 @@ def start(spawn, settings, vhost, cid, console, files=None, windows=None, card=N
                     why = news
                     if signals is None:
                         process.kill()
+            elif desktop and not why and began is None and desktop.ready(copy and copy.session):
+                say("programs of the qube can now open windows")
             if copy and copy.pipe in ready and not copy.read():
                 inputs.remove(copy.pipe)  # QEMU has closed it
             if ours in ready:

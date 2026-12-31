@@ -146,8 +146,8 @@ never on the original: `e2label COPY.img anyqube-private`.
 
 - `private.img` is the private disk. Its size is fixed when it is made.
 - `settings.json` holds a format version and only what the user chose. A missing setting means our
-  default, which is added at every start: 2048 MiB of `memory`, `network` on, and the paths of the
-  kernel, the initrd and the template. So new defaults reach old qubes, and a moved checkout breaks
+  default, which is added at every start: 2048 MiB of `memory`, `network` and `windows` on, the `label`
+  `red`, and the paths of the kernel, the initrd and the template. So new defaults reach old qubes, and a moved checkout breaks
   nothing. `runner/run.py` itself has no such defaults: it cannot read this file as it is.
 
 The lock on the private disk shows whether a qube runs. `list`, `start`, `run` and `terminal` take a
@@ -168,6 +168,10 @@ process, so Ctrl-C and the end of the terminal reach the runner through it.
 - **It starts in `/`**, because the folder of the user may be on a USB disk.
 - **When Ubuntu unmounts a disk, it is unmounted there too** (`--propagation slave`). Otherwise a USB
   disk would stay in use until the qube stops.
+- **What it can check, it checks before `sudo` asks for a password:** a screen for the windows, the
+  packages of Ubuntu (`runner/packages.py`) and KVM. The runner checks the screen again.
+- **`ANYQUBE_COMMAND` tells the runner that `./bin/anyqube` started it**, so that its advice names commands
+  that the user knows. It changes only texts.
 - **Other users must be able to read `runner/` and `build/programs`.** With a strict umask they
   cannot. `./bin/anyqube` then shows the command that allows it, and does not run it.
 
@@ -478,12 +482,17 @@ The runner starts one `qubes-guid` for each qube with `"windows": true`:
 - **A qube that asks for windows does not run without them.** Without `DISPLAY`, `XAUTHORITY`, a
   cookie or the program, or if the user of `qubes-guid` may not start it or read
   `runner/guid.conf`, the qube does not start.
+- **It says once when programs can open windows.** The window program answers some time before Fedora has
+  started the session of the user, and a program in between would say `Can't open display`. So
+  `anyqube-session.sh` prints `ANYQUBE-INIT SESSION` when the session is there. That line can get
+  lost, so 30 seconds after the answer count too. The qube can fake the line, which changes only this text.
 - **If the windows have never worked, the runner stops the qube** as with Ctrl-C, and ends with an
   error that says why. That is when `qubes-guid` ends before it has connected to the window program
   of the qube, as with a screen that is not there, or has not connected within 300 seconds after
   the qube was ready. Fedora needed up to 110 seconds in CI until its first command.
 - **In both cases the runner says how to go on**: `"windows": false` starts the qube without windows,
-  and `runner/command.py --terminal NAME` opens a terminal in it. A `label` may stay.
+  and `runner/command.py --terminal NAME` opens a terminal in it. A `label` may stay. After
+  `./bin/anyqube` it names `start --no-windows NAME` and `terminal NAME`.
 - **If `qubes-guid` ends after that, the qube runs on**, because stopping it could lose work. The
   runner says once that the windows are gone and does not start `qubes-guid` again.
 - **Such a qube gets a CID from 3 to 32751 and at most 4092 MiB of window memory**, because
@@ -516,8 +525,8 @@ Known limits:
 - A layout that is changed only in the settings of the desktop does not reach the qube. If AltGr is
   a normal Alt key there, but not in the qube, programs in the qube see AltGr and Alt together.
 - A program that is opened while `qubes-guid` is not there gets a tiny window. Resizing repairs it.
-- A command in the first seconds of a qube can run before the session of Fedora is ready. A program
-  with windows then says `Can't open display`.
+- A command from before the runner says that programs can open windows runs at once. A program with
+  windows then says `Can't open display`.
 - When a qube stops in the middle of a message, `qubes-guid` waits and its windows freeze.
 
 ## Test levels

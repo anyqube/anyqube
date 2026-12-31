@@ -35,10 +35,10 @@ such windows on your own desktop.
 
 `make test-runner-windows` needs what `make test-vm` and `make test-windows` need, except `gdb`.
 
-`make test-runner-fedora` starts the template with the runner. It needs what `make test-vm` and
-`make test-template` need, and `passt`, `nftables`, `iproute2` and `tmux`. Its part `anyqube` uses
-`./bin/anyqube` with the real `sudo`, which must not ask for a password there. Its part `xterm` also
-needs what `make test-windows` needs. Two checkouts can run it, or `make test-vm`, at the same time.
+`make test-runner-fedora` starts the template with the runner. It needs what `make test-vm`,
+`make test-template` and `make test-windows` need, and `passt`, `nftables`, `iproute2` and `tmux`: it runs
+`make`, which builds the programs for windows too and names the packages that are missing. Its part
+`anyqube` uses `./bin/anyqube` with the real `sudo`, which must not ask for a password there. Two checkouts can run it, or `make test-vm`, at the same time.
 
 `make test-template` needs `qemu-system-x86`, `gcc`, `cpio`, `rpm`, `kmod`, `e2fsprogs` and
 network access. It is slow without KVM. It deletes `build/template`, downloads the packages
@@ -126,7 +126,7 @@ have worked, the qube runs on without windows, and the runner says so; a new sta
 Start a qube from the template with `"windows": true` and a `label`, from a terminal of your desktop.
 Its first start can take a minute or more. Then `sudo runner/command.py NAME xterm`, with the `PATH` and
 `LD_LIBRARY_PATH` from above, opens a terminal of Fedora in a window. The command ends when you close it.
-If it says `Can't open display`, Fedora is not ready yet: try again some seconds later.
+Wait until the runner says that programs can open windows; before that, xterm can say `Can't open display`.
 
 The qube has the keyboard layout from `/etc/default/keyboard` of this computer, with its variant and
 options, as it was when the qube started. Another layout in the settings of the desktop does not
