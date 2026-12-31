@@ -3,3 +3,5 @@
 # Ours are virtio disks. Another type with the same serial is not ours.
 SUBSYSTEM=="block", KERNEL=="vd*", ENV{DEVTYPE}=="disk", ATTR{serial}=="anyqube-swap", SYMLINK+="xvdc1"
 SUBSYSTEM=="block", KERNEL=="vd*", ENV{DEVTYPE}=="disk", ATTR{serial}=="anyqube-private", SYMLINK+="xvdb"
+# The rule of Qubes OS wants a Xen card. Ours starts the same service. Without a card nothing starts.
+SUBSYSTEM=="net", ACTION=="add", DRIVERS=="virtio_net", TAG+="systemd", ENV{SYSTEMD_WANTS}+="qubes-network-uplink@$name.service"
