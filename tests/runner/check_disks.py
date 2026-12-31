@@ -21,7 +21,7 @@ import termios
 import time
 
 sys.path.insert(0, "runner")
-import check_network  # noqa: E402
+import check_network as with_network  # noqa: E402
 import lockdown  # noqa: E402
 import window_memory  # noqa: E402
 
@@ -997,7 +997,7 @@ exec REAL "$@"
 DISKS.mkdir()
 temporary = set(os.listdir("/var/tmp"))
 {"disks": tiny, "fedora": fedora, "full": full, "qrexec": qrexec,
- "network": lambda: check_network.run(sys.modules[__name__]),
+ "network": lambda: with_network.run(sys.modules[__name__]),
  "terminal": terminal, "windows": windows}[sys.argv[1]]()
 left = processes(), set(os.listdir("/var/tmp")) - temporary
 check(f"nothing is left: {left}", not any(left))
