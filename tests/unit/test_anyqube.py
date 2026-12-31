@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """./bin/anyqube with a home folder of its own and real, empty private disks."""
+import contextlib
 import fcntl
 import json
 import os
@@ -8,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 TOP = pathlib.Path(__file__).parents[2]
@@ -143,6 +145,66 @@ class AnyQube(unittest.TestCase):
         self.call("delete", "work", answer="yes\n")
         self.assertFalse((self.qubes / "work").exists())
         self.assertEqual((outside / "private.img").read_text(encoding="utf-8"), "mine")
+
+    def test_delete_notices_another_disk(self):
+        for name in "other", "work":
+            self.call("create", name, "--disk", "256M")
+        (self.qubes / "half").mkdir()
+        for name in "work", "half":  # a disk is replaced, and one appears
+            with self.subTest(name), self.start("delete", name) as process:
+                self.assertIn("Delete the qube", process.stdout.readline())
+                shutil.copy(self.qubes / "other/private.img", self.home / "new")
+                disk = (self.home / "new").rename(self.qubes / name / "private.img")
+                with self.running(name):
+                    self.assertIn("changed", process.communicate("yes\n", 30)[0])
+                self.assertNotEqual(process.returncode, 0)
+                self.assertTrue(disk.exists())
+
+    def test_delete_names_what_is_wrong_with_the_disk(self):
+        for name, make in ("pipe", os.mkfifo), ("folder", os.mkdir):
+            (self.qubes / name).mkdir(parents=True)
+            make(self.qubes / name / "private.img")
+            with self.subTest(name):
+                said = self.call("delete", name, answer="yes\n", works=False)
+                self.assertIn("not a regular file", said)
+                self.assertNotIn("stop the qube", said)
+
+    def test_failed_create_spares_a_newer_qube(self):
+        top = self.home / "checkout"
+        for name in "bin", "runner", "template":
+            shutil.copytree(TOP / name, top / name)
+        (top / "template/new-private.sh").write_text(
+            '#!/bin/bash\ncd "$HOME"; touch began\n'
+            'for _ in {1..200}; do [ ! -e go ] || exit 1; sleep 0.1; done\n', encoding="utf-8")
+        with self.start("create", "work", top=top) as first:
+            while not (self.home / "began").exists() and first.poll() is None:
+                time.sleep(0.05)
+            others = []
+            for arguments in ("delete", "work"), ("create", "work", "--disk", "256M"):
+                others.append(self.start(*arguments))
+                others[-1].stdin.write("yes\n")
+                others[-1].stdin.flush()
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    others[-1].wait(1)  # they may have to wait for the first one
+            (self.home / "go").touch()
+            first.communicate(timeout=30)
+        for process in others:
+            with process:
+                process.communicate(timeout=30)
+        self.assertEqual((first.returncode, others[1].returncode), (1, 0))
+        self.assertTrue((self.qubes / "work/private.img").exists())
+
+    def test_refuses_root(self):
+        code = ("import os, runpy, sys; os.geteuid = lambda: 0; sys.argv = sys.argv[1:]; "
+                "runpy.run_path(sys.argv[0], run_name='__main__')")
+        for arguments in ("create", "work"), ("list",), ("delete", "work"):
+            with self.subTest(arguments):
+                done = subprocess.run(
+                    [sys.executable, "-c", code, TOP / "bin/anyqube", *arguments], text=True,
+                    env={**os.environ, "HOME": str(self.home)}, capture_output=True, check=False)
+                self.assertEqual(done.returncode, 1)
+                self.assertIn("without sudo", done.stderr)
+        self.assertFalse(self.qubes.exists())
 
     def test_qubes_outlive_the_checkout(self):
         top = self.home / "checkout"

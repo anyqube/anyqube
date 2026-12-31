@@ -32,10 +32,16 @@ def size(smallest):
     return parse
 
 
+def wait_for_turn():
+    """Until this program ends, no other create or delete changes files."""
+    fcntl.flock(os.open(QUBES, os.O_RDONLY | os.O_DIRECTORY), fcntl.LOCK_EX)
+
+
 def create(options):
     folder = QUBES / check_name(options.name)
     QUBES.mkdir(mode=0o700, parents=True, exist_ok=True)
     QUBES.chmod(0o700)  # it may be older
+    wait_for_turn()
     try:
         folder.mkdir(mode=0o700)  # from here on the name is ours
     except FileExistsError:
@@ -82,12 +88,23 @@ def show(_):
 
 def lock_disk(folder):
     """While we hold this lock, the runner refuses to start the qube."""
+    if (folder / PRIVATE).exists() and not (folder / PRIVATE).is_file():
+        raise Refused(f"{folder / PRIVATE} is not a regular file. Nothing was deleted")
     try:
         return disks.open_locked(folder / PRIVATE, "r+b", fcntl.LOCK_EX)
     except FileNotFoundError:  # create or delete was killed halfway
         return None
     except ValueError as error:
         raise Refused(f"{error}; stop the qube first. Nothing was deleted") from None
+
+
+def same_disk(folder, lock):
+    """Whether the qube still has the disk that we locked, or still none."""
+    try:
+        now = os.stat(folder / PRIVATE)
+    except FileNotFoundError:
+        return lock is None
+    return lock is not None and os.path.samestat(now, os.fstat(lock.fileno()))
 
 
 def delete(options):
@@ -106,7 +123,9 @@ def delete(options):
         answer = ""
     if answer != "yes":
         return f"kept {options.name}"
-    lock = lock or lock_disk(folder)  # the disk may have come while the question was open
+    wait_for_turn()
+    if not same_disk(folder, lock):  # another disk may be in use
+        raise Refused(f"{options.name} was changed during the question. Nothing was deleted")
     shutil.rmtree(folder)  # removes links, never what they point to
     print(f"deleted {options.name}")
     return 0
