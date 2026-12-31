@@ -50,8 +50,11 @@ class Runner(unittest.TestCase):
         disks = {key: __file__ for key in ("template", "modules", "private")}
         self.assertEqual(read(json.dumps({**good, **disks})), {**good, **disks})
         for key in disks:
-            with self.subTest(key), self.assertRaisesRegex(run.Refused, f"missing: {key}"):
+            with self.subTest(key), self.assertRaisesRegex(run.Refused, f"x: missing: {key}$"):
                 read(json.dumps({**good, **{k: v for k, v in disks.items() if k != key}}))
+        with self.assertRaisesRegex(run.Refused, "x: missing: memory; unknown: cid, name$"):
+            read(json.dumps({"cid": 5, "name": "x", **good} | {"memory": 1}).replace(
+                '"memory": 1, ', ""))
         path.unlink()
         os.mkfifo(path)
         signal.alarm(10)  # opening a pipe must not hang; this ends the test if it does
@@ -116,7 +119,8 @@ class Runner(unittest.TestCase):
                          {f"qubesdb.{name}.{end}" for name in ("work.x", "work-2") for end in ends})
 
     def test_policy_socket_is_taken_before_the_daemon_starts(self):
-        folder = self.sockets()
+        folder, state = self.sockets(), tempfile.TemporaryDirectory()
+        self.addCleanup(state.cleanup)
         found = []
 
         def spawn(_arguments, daemon_of=None, **_options):
@@ -124,7 +128,7 @@ class Runner(unittest.TestCase):
                 found.append((folder / "policy.sock").is_file())
             raise run.Refused("stop here")
         with mock.patch.multiple(
-                run, find_qubesdb=mock.Mock(), take_lock=mock.Mock(),
+                run, find_qubesdb=mock.Mock(), take_lock=mock.Mock(), STATE=state.name,
                 spawner=lambda *_: spawn, claim_cid=lambda: (None, 3)), \
                 mock.patch.object(lockdown, "prepare_sockets",
                                   functools.partial(lockdown.prepare_sockets, str(folder))), \
@@ -133,6 +137,27 @@ class Runner(unittest.TestCase):
                 self.assertRaisesRegex(run.Refused, "stop here"):
             run.run("work", {}, None)
         self.assertEqual(found, [True])
+
+    def test_a_broken_private_disk_does_not_hide_the_result(self):
+        spawn = mock.Mock()
+        spawn.return_value.wait.return_value = 0
+        for broken in OSError(5, "Input/output error"), IndexError("too short"):
+            said, state = [], tempfile.TemporaryDirectory()
+            self.addCleanup(state.cleanup)
+            with self.subTest(broken), mock.patch.multiple(
+                    run, find_qubesdb=mock.Mock(), take_lock=mock.Mock(), STATE=state.name,
+                    host_zone=lambda: "Etc/UTC", spawner=lambda *_: spawn, lockdown=mock.Mock(),
+                    claim_cid=lambda: (None, 3), start_qubesdb=mock.Mock(),
+                    start_qrexec=mock.Mock()), \
+                    mock.patch.object(run.shutil, "which", return_value="/x"), \
+                    mock.patch.object(run.disks, "open_all", return_value={"private": None}), \
+                    mock.patch.object(run.disks, "needs_recovery", side_effect=[False, broken]), \
+                    mock.patch.object(qemu, "say", said.append), \
+                    mock.patch.object(qemu, "start", return_value=(
+                        None, mock.Mock(), lambda *_: "how it ended")), \
+                    mock.patch.object(signal, "signal"), mock.patch("builtins.print"):
+                self.assertEqual(run.run("work", {"private": "/x"}, None), "how it ended")
+                self.assertEqual(said, [f"the private disk can no longer be read: {broken}"])
 
     def test_qrexec_gets_no_rules_and_a_closed_directory(self):
         folder = self.sockets()
@@ -145,17 +170,24 @@ class Runner(unittest.TestCase):
             self.assertEqual(list((folder / "qrexec/work").iterdir()), [])
             self.assertEqual((folder / "qrexec/work").stat().st_mode & 0o777, 0o700)
             os.chown.assert_called_once_with(f"{folder}/qrexec/work", *[0x70020003] * 2)
-            # A directory that is left keeps its CID from another qube.
-            with mock.patch.object(lockdown, "FIRST_QREXEC", os.getuid() - 3):
+            # A directory that is left keeps its CID from another qube, also without a process.
+            glob = pathlib.Path.glob
+            with mock.patch.object(lockdown, "FIRST_QREXEC", os.getuid() - 3), mock.patch.object(
+                    pathlib.Path, "glob", lambda path, pattern:
+                    [] if str(path) == "/proc" else glob(path, pattern)):
                 self.assertTrue(lockdown.in_use(3))
+                lockdown.remove_qrexec("work")
+                self.assertFalse(lockdown.in_use(3))
         self.assertLessEqual(spawn.call_args.kwargs["env"].keys(),
                              {"PATH", "LD_LIBRARY_PATH", "QREXEC_STARTUP_NOWAIT",
                               "QUBES_RPC_CONFIG_PATH"})
         self.assertEqual(spawn.call_args.kwargs["qrexec_of"], 3)
 
     def test_only_a_qrexec_user_is_taken(self):
-        for user in 0, 1000, lockdown.FIRST_DAEMON + 3, lockdown.FIRST_QREXEC:
-            with self.subTest(user), self.assertRaises(OSError):
+        for user in (0, 1000, lockdown.FIRST_DAEMON + 3, lockdown.FIRST_QREXEC,
+                     lockdown.FIRST_QREXEC + 65536):
+            # Without the check, giving up root would fail here with another text.
+            with self.subTest(user), self.assertRaisesRegex(OSError, "still starting"):
                 lockdown.become_qrexec(user)
 
     def test_user_in_use(self):

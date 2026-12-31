@@ -33,7 +33,7 @@ QubesDB from `build/` by hand on a Qubes computer: it would replace the real soc
 the PAM headers and Python's `psutil`.
 
 `make test-runner-fedora` starts the template with the runner. It needs what `make test-vm` and
-`make test-template` need. Two checkouts can run it, or `make test-vm`, at the same time.
+`make test-template` need, and `passt`, `nftables` and `iproute2`. Two checkouts can run it, or `make test-vm`, at the same time.
 
 `make test-template` needs `qemu-system-x86`, `gcc`, `cpio`, `rpm`, `kmod`, `e2fsprogs` and
 network access. It is slow without KVM. It deletes `build/template`, downloads the packages
@@ -63,6 +63,10 @@ the qube. The tests that start such a qube refuse to run on a Qubes computer.
 `"windows": true` gives a qube memory that it shares with the host, for the pictures of its windows.
 An X server in Fedora can draw there, but nothing on the host shows it yet. `window_memory` sets its
 size in MiB: an even number from 64 to 4096. The default is 512.
+
+`"network": true` gives a qube the internet over IPv4, and nothing else: not this computer, not the
+home network, no other qube. It needs `nft` and `passt` in root's `PATH`, `passt` from Ubuntu 26.04
+or newer. Without it, a qube has no network.
 
 ## Where to look
 

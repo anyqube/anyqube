@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Usage: run.sh [disks|fedora|full|qrexec|terminal|windows|xorg]
+# Usage: run.sh [disks|fedora|full|network|qrexec|terminal|windows|xorg]
 # Builds a tiny VM with QubesDB in it and runs check.py, which starts it with the runner.
 # With an argument it runs check_disks.py instead; only "disks" needs the tiny VM too.
 # The runner then also starts qrexec-daemon, so these refuse to run on a Qubes computer.
@@ -8,6 +8,7 @@
 # The daemons get private /run and /var/log. See tests/qubesdb/guard.sh.
 # Tests in two checkouts can run at the same time: a private network hides their sockets from
 # each other. guard.sh must look before that, or it would not see those of this computer.
+# The inner one belongs to the root of the test, which may set firewall rules only there.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -35,8 +36,8 @@ if [ -z "$mode" ] || [ "$mode" = disks ]; then
 fi
 
 as_root=(); [ "$(id -u)" = 0 ] || as_root=(sudo)
-# The users of the VMs, those of the daemons and the group kvm must exist in the namespace, not only root.
-vms="$((0x70000000)) $((0x70000000)) 196608"
+# The users of the VMs, of the daemons and of passt and the group kvm must exist in the namespace, not only root.
+vms="$((0x70000000)) $((0x70000000)) 262144"
 kvm=$(getent group kvm | cut -d: -f3)
 before=$(own_sockets)
 status=0
@@ -52,13 +53,19 @@ chmod 1777 build/var-tmp # like the real one: the root of the test is not its ow
     # The kernel accepts only one write. The printf of Ubuntu 26.04 makes one for each line.
     # guard.sh wants the line with only root first.
     lines() { python3 -Ic "import os, sys; os.write(1, \"\n\".join(sys.argv[1:]).encode())" "$@"; }
-    (
-        until lines "0 0 1" "$5 $5 1" "$4" > /proc/$$/gid_map; do sleep 0.01; done
-        lines "0 0 1" "$4" > /proc/$$/uid_map
-    ) 2>/dev/null &
+    map() { # FILE LINES...; fails until the new namespace exists
+        for _ in {1..500}; do
+            if error=$({ lines "${@:2}" > "/proc/$$/$1"; } 2>&1); then return; fi
+            sleep 0.01
+        done
+        echo "FAIL: cannot write $1: $error" >&2
+        kill $$
+        exit 1
+    }
+    (map gid_map "0 0 1" "$5 $5 1" "$4"; map uid_map "0 0 1" "$4") &
     exec unshare --user \
         bash -c "until grep -q . /proc/self/uid_map; do sleep 0.01; done; exec \"\$@\"" - \
-        unshare --mount --pid --fork --kill-child --mount-proc \
+        unshare --mount --net --pid --fork --kill-child --mount-proc \
         env PATH="/mnt/$2/daemon:/mnt/$2/client:/mnt/$7/daemon:$3" \
             LD_LIBRARY_PATH="/mnt/build:/mnt/$2/client:/mnt/$7/libqrexec" bash -euc "
         for dir in /run /var/log; do

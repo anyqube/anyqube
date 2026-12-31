@@ -39,8 +39,9 @@ The template asks for a relabel, which would replace the normal boot, so the ker
 
 The small template lacks the network scripts of Qubes OS and the programs they use. So
 `template/fetch.sh` takes the needed files, listed in `template/unpacked.sha256`, from six signed
-packages, and they are copied into the temporary layer with our own files. The services are there,
-but nothing starts them yet, and a qube has no network card. When the template changes,
+packages, and they are copied into the temporary layer with our own files. Our udev rule starts
+the firewall of Qubes OS and then its service that sets the address, only if there is a virtio
+network card. When the template changes,
 `qubes-core-agent-networking` must get the version of its `qubes-core-agent`.
 
 Left out, although the packages name them:
@@ -67,7 +68,8 @@ Left out, although the packages name them:
 `template/fetch.sh` makes the modules disk from Fedora's signed packages. The same tools give
 the same file, but other versions of them may not, so its checksum is stored next to it and not
 in this repository. `fetch.sh` refuses a damaged or outdated one. The runner does not check
-the checksum at each start. Ten files from the packages keep rare, risky network protocols from
+the checksum at each start. With damage inside a file, Fedora starts and a driver may be missing.
+Ten files from the packages keep rare, risky network protocols from
 loading by themselves; `template/init.c` copies them to `/etc/modprobe.d` in the layer.
 
 The Qubes scripts format `/dev/xvdb` if its start is empty, and repair it at every boot. A
@@ -130,7 +132,8 @@ it had before, a running qube keeps the old value.
 
 In Fedora, our vchan library lies in the temporary layer in place of the Xen one, and the
 template's own QubesDB program uses it. `anyqube-sysinit.sh` runs a copy of `qubes-sysinit`
-without its wait for a Xen device. It fails if that wait is not there exactly once.
+without its wait for a Xen device. It fails if that wait is not there exactly once. If it has not
+ended after 60 seconds, perhaps because of another wait, it counts as failed and the VM stops.
 
 The runner writes these before the VM runs. The settings file cannot change them:
 
@@ -195,12 +198,19 @@ free, a second daemon starts, and the qube moves to it when the first one stops.
 Known limits:
 
 - A hostile qube can call again and again, and so fill the log.
+- If the host cannot store the output of a command, for example on a full disk, the output is cut
+  off, but the command still ends with 0. Only a message of `qrexec-client` shows it.
+- A command that is cut off because Fedora stops normally ends with 129, not 0. This depends on the
+  order in which Fedora ends its processes, so it is not guaranteed.
+- After `kill -9` of `command.py --terminal` the terminal keeps the screen of tmux until `reset`, and
+  an empty directory stays until the qube ends. After `kill -9` of `sudo` it also stays raw.
 - Each refusal also logs "connection to socket failed". That is `policy.sock`, see Runner, and
   harmless.
 - A hijacked daemon of one qube could perhaps run commands in another qube while that one
   starts: it can connect to the port of the agent before the right daemon does.
 - `tmux` has the same user as the `qrexec-daemon` of its qube. The qube cannot change the last line,
-  but a hijacked daemon could. In a terminal with only one row, tmux does not show that line.
+  but a hijacked daemon could. With only one row, tmux does not show that line. `command.py` refuses
+  such a terminal, but the owner can make it that small later.
 - Once a rule exists: if the runner is killed, a host service that is running then lives on.
 
 ## Runner
@@ -212,19 +222,24 @@ Known limits:
   runner dies, even by `SIGKILL`. A QubesDB daemon built without systemd support would
   leave the runner, so the runner refuses it.
 - **QEMU and the daemons never run as root, and each running qube has its own user numbers:**
-  0x70000000 + CID for QEMU, 0x70010000 + CID for QubesDB and 0x70020000 + CID for qrexec.
+  0x70000000 + CID for QEMU, 0x70010000 + CID for QubesDB, 0x70020000 + CID for qrexec
+  and 0x70030000 + CID for passt.
   The runner does not take a CID while any process still has one of them. QEMU's user must be able to read the
   kernel and the initramfs, and the users of the daemons their programs and libraries.
 - **Only root and the QubesDB daemons can enter /var/run/qubes.** It belongs to root and
   to the group 0x70010000, which they share, with mode 1770. The sticky bit keeps a daemon from
   removing the files of others. The socket that accepts changes has mode 0600. The runner
-  removes what a killed daemon of the same qube left. It refuses to start if something else
+  removes what a killed daemon of the same qube left. The last runner that ends removes the
+  directory, unless a killed daemon left files there. It refuses to start if something else
   uses the directory, as on a Qubes computer.
-- **The runner opens /dev/vhost-vsock and the console file and passes them to QEMU.** QEMU
-  opens /dev/kvm itself, through the group `kvm`.
+- **The runner opens /dev/vhost-vsock and the console file.** It passes the device to QEMU, and the
+  file only for a VM without disks. With disks, QEMU writes into a pipe and the runner copies that to
+  the file. QEMU opens /dev/kvm itself, through the group `kvm`.
 - **QEMU may not create sockets.** Every host process has CID 2, so a QEMU that was broken
   into could otherwise pose as the host to another qube. A seccomp filter of ours refuses
   it, and QEMU's own sandbox refuses new processes.
+- **The kernel does not merge the memory of a VM with that of others** (`mem-merge=off`). Ubuntu's
+  QEMU package turns such merging (KSM) on. A qube could measure it and learn what another one holds.
 - **Every limit is required.** If one cannot be set, the VM does not start. A control message
   from QEMU that is malformed or longer than 64 KiB ends the qube.
 
@@ -238,9 +253,10 @@ Known limits:
 - **The layer and the swap disk are files without a name in `/var/tmp`.** They are gone when
   QEMU ends, whatever the cause. The runner needs 2 GiB free there to start.
 - **When the host's disk is full, the qube pauses.** QEMU keeps the write that
-  failed. The runner says so and lets the qube continue every 3 seconds; QEMU pauses it again at
-  once while there is still no space. It says when the qube runs again. This holds for the
-  private disk, the layer and the swap disk. A pause for any other reason is not ended.
+  failed. The runner names the full disk, and lets the qube continue every 3 seconds and at the
+  start of a stop. QEMU pauses it again at once while there is still no space. The runner says when
+  the qube runs again. This holds for the private disk, and for the layer and the swap disk in
+  `/var/tmp`. A pause for any other reason is not ended.
 - **The runner shows the repairs and refusals that the VM reports**, marked as said by the VM.
   The VM can write such lines itself, so only printable ASCII, 200 characters per line and
   100 repair lines are shown. A refusal can turn success into an error, and nothing else
@@ -277,6 +293,8 @@ Known limits, accepted for now:
   seconds of a stop, the runner kills it, and what it had not written yet is lost.
 - While a qube is paused, its clock stands still. Nothing corrects it afterwards.
 - The runner still runs as root.
+- If its standard output is closed, the runner cannot say that the qube runs, and kills the VM that
+  has just started.
 - **A hijacked QubesDB daemon can still reach other qubes over vsock.** It needs vsock, and
   every host process has CID 2. It can connect to the ports of another qube. It can also listen
   on another qube's settings port while that is free, and give false settings to a qube that
@@ -289,6 +307,44 @@ Known limits, accepted for now:
 - The group `kvm` also opens /dev/vhost-vsock and /dev/vhost-net. A hostile QEMU could take
   many free CIDs, so that new qubes cannot start. It cannot take CID 2.
 - A bug in KVM or in the kernel's vsock code is not covered.
+
+## Network
+
+Without `"network": true` a qube has no network card, no `passt` and no firewall table. With it:
+
+- **`passt` turns the traffic of the qube into ordinary connections of Ubuntu.** Each qube has its
+  own. QEMU reaches it only through a socket pair, so nothing on the host needs a bridge, NAT or
+  forwarding. It has no rights, uses IPv4 only and opens no port to others.
+- **A firewall rule for the user of this `passt` lets it reach only the internet.** Refused are
+  the computer itself, private, link-local and multicast addresses, and IPv6. The one exception is
+  DNS by UDP to Ubuntu's own resolver, 127.0.0.53. DNS by TCP is refused.
+- **The rule belongs to a running `nft`, in a table named after the CID.** So `nft flush ruleset`
+  does not remove it, and it cannot be left over. It is there before `passt` starts, because what
+  `passt` opens earlier would stay open.
+- **If the rule cannot be set, or `passt` is missing or older than 20260120, the qube does not
+  start.** An older `passt` may let UDP from outside in. If the `nft` or `passt` ends later, the
+  runner stops the other one and says so, and the qube runs on without network.
+- **If the runner is killed, a small watcher ends `passt`, and only then the `nft`.** The kernel
+  does not end `passt` with the runner, as it does QEMU: AppArmor switches that off.
+- **All qubes have the same addresses.** Each is alone with its `passt`.
+
+Known limits:
+
+- **A gap when the `nft` is killed.** The rule is gone at once, and `passt` until the runner has
+  ended it: 7 to 39 ms in 30 trials on Ubuntu 26.04 while other VMs ran. In that time a qube can
+  reach the computer and the home network.
+- **That gap has no fixed limit.** Only the main loop of the runner watches the `nft`. If the runner
+  hangs or is stopped and the `nft` is killed too, `passt` runs on without the rule: in a test with
+  SIGSTOP still after 6 seconds. It ended when the runner continued. This needs two faults at once.
+- When the runner is killed there is no such gap: in 30 trials the rule was still there when
+  `passt` had ended, 4 to 9 ms after the kill. If the watcher is killed at the same moment, there
+  is one.
+- Very long DNS answers fail, because they need DNS by TCP. Ubuntu's resolver switches off its TCP
+  port when it has very many connections, so a hostile qube could cause that. (read)
+- A home or work network with public addresses is not recognised as private.
+- Through DNS a qube can ask for names of the home network, although it cannot reach them.
+- A hostile qube can use up free UDP ports of Ubuntu. A hijacked `passt` could reach other qubes
+  over vsock, like a hijacked QubesDB daemon.
 
 ## Test levels
 

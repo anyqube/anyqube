@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -63,3 +64,43 @@ class Settings(unittest.TestCase):
                 self.assertEqual((done.returncode, done.stdout),
                                  (0, "a\nb\n") if works else (1, ""))
                 self.assertEqual(copy.exists(), works)
+
+    def test_missing_setting_stops_fedora(self):
+        good = run.qube_settings("a", "Area/City")
+        commands, zones, console = (self.folder / name for name in ("bin", "zones", "console"))
+        (zones / "Area").mkdir(parents=True)
+        (zones / "Area/City").touch()
+        commands.mkdir()
+        for name, text in (("systemctl", "exit 0"), ("dmesg", "exit 0"),
+                           ("qubesdb-read", f'cat "{self.folder}/db$1"')):
+            (commands / name).write_text(f"#!/bin/sh\n{text}\n", encoding="utf-8")
+            (commands / name).chmod(0o755)
+        script = (ROOT / "template/files/etc/anyqube-settings.sh").read_text(encoding="utf-8")
+        # By their full paths: this computer may have real ones, and bash can change PATH.
+        for real, ours in (("/dev/console", console), ("/usr/share/zoneinfo", zones),
+                           *((name, commands / name) for name in (
+                               "systemctl", "dmesg", "qubesdb-read"))):
+            self.assertIn(real, script)
+            script = script.replace(real, str(ours))
+
+        def start(settings):
+            console.write_text("", encoding="utf-8")
+            shutil.rmtree(self.folder / "db", ignore_errors=True)
+            for key, value in settings.items():
+                file = self.folder / f"db{key}"
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text(value, encoding="utf-8")
+            code = subprocess.run(["bash", "--norc", "-c", script], timeout=10, check=False,
+                                  stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
+            return code, console.read_text(encoding="utf-8")
+
+        self.assertEqual(start(good), (0, ""))
+        for key in good:
+            for bad in {k: v for k, v in good.items() if k != key}, {**good, key: ""}:
+                with self.subTest(key, empty=key in bad):
+                    code, said = start(bad)
+                    self.assertEqual(code, 1)
+                    self.assertIn(f"ANYQUBE-INIT FAIL the setting {key} is missing.", said)
+        code, said = start({**good, "/qubes-timezone": "Mars/Base"})
+        self.assertEqual(code, 1)
+        self.assertIn("FAIL Fedora does not know the time zone of the host.", said)

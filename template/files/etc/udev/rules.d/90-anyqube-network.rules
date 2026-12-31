@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The rule of Qubes OS wants a Xen card. Ours starts the same service. Without a card nothing starts.
+# Not only "add": Fedora renames the card, and the event for that would drop the wish again.
+SUBSYSTEM=="net", ACTION!="remove", DRIVERS=="virtio_net", TAG+="systemd", ENV{SYSTEMD_WANTS}+="qubes-network-uplink@$name.service"

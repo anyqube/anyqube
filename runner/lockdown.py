@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Takes rights away from the QEMU and the daemons of a qube before they start.
 See docs/design.md."""
+import contextlib
 import ctypes
 import grp
 import os
@@ -13,6 +14,7 @@ import struct
 FIRST_USER = 0x70000000
 FIRST_DAEMON = 0x70010000  # also the group that all daemons share: no qube has CID 0
 FIRST_QREXEC = 0x70020000
+FIRST_PASST = 0x70030000
 SOCKETS = "/var/run/qubes"  # fixed in QubesDB
 QREXEC = "/run/anyqube-qrexec"  # one directory per running qube
 PR_SET_SECCOMP, SECCOMP_MODE_FILTER = 22, 2
@@ -58,6 +60,12 @@ def daemon_identity(cid):
 def qrexec_identity(cid):
     """Options for Popen: a user and group of its own, and no other group."""
     return {"user": FIRST_QREXEC + cid, "group": FIRST_QREXEC + cid, "extra_groups": []}
+
+
+def passt_identity(cid):
+    """Options for Popen: a user and group of its own, and no other group. The firewall rule
+    of the qube holds for this user."""
+    return {"user": FIRST_PASST + cid, "group": FIRST_PASST + cid, "extra_groups": []}
 
 
 def prepare_qrexec(name, cid):
@@ -113,12 +121,24 @@ def prepare_sockets(path=SOCKETS):
         os.close(folder)
 
 
+def remove_sockets(path=SOCKETS):
+    """Remove the directory if nothing of a daemon is left in it. Only for the last runner.
+    While it exists, our tests take this computer for one with Qubes OS and do not run."""
+    found = os.lstat(path)
+    if (found.st_uid, found.st_gid, stat.S_IMODE(found.st_mode)) != (
+            0, FIRST_DAEMON, 0o1770) or os.listdir(path) != ["policy.sock"]:
+        return
+    os.unlink(f"{path}/policy.sock")
+    with contextlib.suppress(OSError):  # in our tests it is a mount
+        os.rmdir(path)
+
+
 def in_use(cid):
     """Whether a process has a user of this CID. A hijacked QEMU can give its CID back and
     live on. The next qube with that CID would have the same user and be open to it.
     A killed runner leaves the directory of its qrexec-daemon. Another qube with that user
     could enter it, and would then get the commands for the qube that was killed."""
-    ours = {str(first + cid) for first in (FIRST_USER, FIRST_DAEMON, FIRST_QREXEC)}
+    ours = {str(first + cid) for first in (FIRST_USER, FIRST_DAEMON, FIRST_QREXEC, FIRST_PASST)}
     for folder in pathlib.Path(QREXEC).glob("*"):
         try:
             if folder.lstat().st_uid == FIRST_QREXEC + cid:
@@ -151,5 +171,5 @@ def apply():
 
 
 def apply_to_daemon():
-    """The same for both daemons. They need sockets, so they get no filter."""
+    """The same for both daemons and passt. They need sockets, so they get no filter."""
     prctl(PR_SET_NO_NEW_PRIVS, 1)

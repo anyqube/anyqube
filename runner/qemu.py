@@ -10,6 +10,7 @@ import subprocess
 import time
 
 import disks
+import network
 import window_memory
 
 # QEMU's own seccomp filter. QEMU ends if it cannot set it.
@@ -96,32 +97,47 @@ class Console:
 class Space:
     """QEMU pauses the VM when the host has no space for a write, and keeps the write. This
     lets the VM continue again and again. While there is no space, QEMU pauses it at once."""
-    def __init__(self, control):
-        self.control, self.full, self.tried, self.next = control, False, False, 0
+    def __init__(self, control, places):
+        """places: what the owner knows each disk by."""
+        self.control, self.places, self.place = control, places, None
+        self.full, self.tried, self.next, self.named, self.warned = False, False, 0, set(), False
 
     def read(self, message, stopping):
-        if message.get("event") == "STOP":
+        event, data = message.get("event"), message.get("data")
+        if event == "BLOCK_IO_ERROR" and isinstance(data, dict):  # comes before STOP
+            self.place = self.places.get(str(data.get("node-name")))
+        elif event == "STOP":
             self.tried, self.next = False, time.monotonic() + RETRY_SECONDS
             self.control.send("query-status")
+        elif event == "SHUTDOWN" and self.full and self.tried:
+            self.runs()  # it could only shut down because it went on
         status = message.get("return")
         if not isinstance(status, dict) or "status" not in status:
             return
         # Any other pause, such as an error of KVM, is not ours to end.
-        was, self.full = self.full, status["status"] == "io-error"
-        if self.full and not was:
-            say("the disk of this computer is full. The qube is paused until there is space")
-            if stopping:
-                self.warn()
+        self.full = status["status"] == "io-error"
+        if self.full and self.place not in self.named:
+            self.named.add(self.place)
+            say(f"the disk with {self.place or 'a file of the qube'} is full. "
+                "The qube is paused until there is space")
+        if self.full and stopping and not self.warned:
+            self.warned = True
+            say("the qube cannot stop cleanly before there is space")
 
-    def warn(self):
-        say("the qube cannot stop cleanly before there is space")
+    def stop(self):
+        """Try at once. Space may be back since the last time."""
+        if self.full and not self.tried:
+            self.next = 0
+
+    def runs(self):
+        self.full, self.named, self.warned = False, set(), False
+        say("there is space again. The qube continues")
 
     def retry(self):
         if not self.full or time.monotonic() < self.next:
             return
         if self.tried:  # and not paused since then
-            self.full = False
-            say("there is space again. The qube continues")
+            self.runs()
         else:
             self.control.send("cont")
             self.tried, self.next = True, time.monotonic() + RETRY_SECONDS
@@ -142,11 +158,12 @@ def disk_options(files):
     return options
 
 
-def start(spawn, settings, vhost, cid, console, files=None, windows=None):
+def start(spawn, settings, vhost, cid, console, files=None, windows=None, card=None):
     """Start a paused VM. The open device vhost already has the CID.
 
     spawn(arguments, fds, ...) starts a child process that inherits fds. files are the
     disks from disks.open_all, or None. windows is the memory from window_memory.create, or None.
+    card is the socket to passt, or None for a VM without a network card.
     Returns the process, a function that lets the VM run, and one that waits for its end
     and returns 0 if the VM powered itself off, or else what happened."""
     ours, theirs = socket.socketpair()
@@ -158,11 +175,15 @@ def start(spawn, settings, vhost, cid, console, files=None, windows=None):
         extra, words = disk_options(files), disks.kernel_options()
         pipe, output = os.pipe()
         copy = Console(pipe, console)
-    machine, memory, more = "q35,accel=kvm", str(settings["memory"]), []
+    machine, memory, more = "q35,accel=kvm,mem-merge=off", str(settings["memory"]), []
     if windows:
         machine += ",nvdimm=on"
         memory, more = window_memory.options(windows, settings["memory"])
-    inherited = [*(files or {}).values(), *([windows] if windows else [])]
+    inherited = [*(files or {}).values(), *([windows] if windows else []),
+                 *([card] if card else [])]
+    if card:
+        more = [*more, "-netdev", f"stream,id=net,server=off,addr.type=fd,addr.str={card.fileno()}",
+                "-device", f"virtio-net-pci,netdev=net,mac={network.MAC},romfile="]
     with theirs:
         process = spawn([
             "qemu-system-x86_64", "-S", "-machine", machine, "-cpu", "host",
@@ -194,15 +215,22 @@ def start(spawn, settings, vhost, cid, console, files=None, windows=None):
             if "error" in reply:
                 raise OSError(f"QEMU refused {command}: {reply['error']}")
 
-    def wait(daemons=None, signals=None):
+    def wait(daemons=None, signals=None, connection=None):
         """When one of the daemons, {name: process}, ends, the VM is stopped, or killed if
         signals is None.
-        signals is a list to which the signal handlers add the time."""
+        signals is a list to which the signal handlers add the time.
+        connection is the network.Connection, or None. The qube runs on without it."""
         reason = why = began = None
-        space = Space(control)
+        space = Space(control, {"private": settings.get("private"),
+                                "layer": disks.TEMPORARY, "swap": disks.TEMPORARY})
         pressed, more, inputs = 0, True, [ours, *([copy.pipe] if copy else [])]
         while more:
-            ready = select.select(inputs, [], [], 0.5)[0]
+            ready = select.select(
+                [*inputs, *(connection.watched if connection else [])], [], [], 0.5)[0]
+            if connection:
+                connection.look()
+                if news := connection.news():
+                    say(news)
             if copy and copy.pipe in ready and not copy.read():
                 inputs.remove(copy.pipe)  # QEMU has closed it
             if ours in ready:
@@ -226,8 +254,7 @@ def start(spawn, settings, vhost, cid, console, files=None, windows=None):
             if began is None:
                 began = now
                 say(f"stopping the VM, which can take up to {STOP_SECONDS} seconds")
-                if space.full:
-                    space.warn()
+                space.stop()
             # Closing a terminal can send several signals at once. They count as one.
             if signals and signals[-1] - signals[0] > 1:
                 return "the VM was killed because of a second signal"

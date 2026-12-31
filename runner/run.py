@@ -7,6 +7,7 @@ Ctrl-C or SIGTERM stops a VM with disks cleanly, and kills it when repeated or a
 seconds. A VM without disks has nothing to lose and ends at once. See README.md."""
 import argparse
 import base64
+import contextlib
 import ctypes
 import errno
 import fcntl
@@ -29,6 +30,7 @@ import uuid
 
 import disks
 import lockdown
+import network
 import qemu
 import window_memory
 
@@ -76,16 +78,21 @@ def read_settings(path):
         raise Refused(f"{path}: not a JSON object")
     disk_keys = {"template", "modules", "private"}
     paths = {"kernel", "initrd"} | (disk_keys if disk_keys & settings.keys() else set())
-    wrong = settings.keys() - {"windows", "window_memory"} ^ {"version", "memory"} ^ paths
+    wanted, optional = {"version", "memory"} | paths, {
+        "windows", "window_memory", "network"}
+    wrong = [f"{what}: {', '.join(sorted(keys))}" for what, keys in (
+        ("missing", wanted - settings.keys()),
+        ("unknown", settings.keys() - wanted - optional)) if keys]
     if wrong:
-        raise Refused(f"{path}: unknown or missing: {', '.join(sorted(wrong))}")
+        raise Refused(f"{path}: {'; '.join(wrong)}")
     if type(settings["version"]) is not int or settings["version"] != 1:
         raise Refused(f"{path}: version must be 1")
     if type(settings["memory"]) is not int or not 64 <= settings["memory"] <= 1 << 20:
         raise Refused(f"{path}: memory must be 64 to {1 << 20} (MiB)")
     windows = settings.get("windows", False)
-    if type(windows) is not bool:
-        raise Refused(f"{path}: windows must be true or false")
+    for key in "windows", "network":
+        if type(settings.get(key, False)) is not bool:
+            raise Refused(f"{path}: {key} must be true or false")
     if "window_memory" in settings and not windows:
         raise Refused(f"{path}: window_memory needs \"windows\": true")
     size = settings.get("window_memory", window_memory.DEFAULT)
@@ -151,9 +158,10 @@ def claim_cid():
 
 def spawner(lock, children):
     def spawn(arguments, fds=(), lock_down=None, daemon_of=None, qrexec_of=None,
-              **options):
+              passt_of=None, outlives=False, **options):
         """lock_down is the CID of the qube whose QEMU this is, daemon_of the CID of the
-        qube whose QubesDB daemon this is, qrexec_of the same for qrexec-daemon."""
+        qube whose QubesDB daemon this is, qrexec_of the same for qrexec-daemon, passt_of
+        for passt. One that outlives the runner must end by itself then."""
         runner = os.getpid()
         if lock_down is not None:
             options.update(lockdown.identity(lock_down))
@@ -161,20 +169,22 @@ def spawner(lock, children):
             options.update(lockdown.daemon_identity(daemon_of))
         if qrexec_of is not None:
             options.update(lockdown.qrexec_identity(qrexec_of))
+        if passt_of is not None:
+            options.update(lockdown.passt_identity(passt_of))
 
         def tie():
             """Have the kernel kill this child when the runner ends in any way."""
-            failed = libc.prctl(PR_SET_PDEATHSIG, ctypes.c_ulong(signal.SIGKILL))
+            failed = libc.prctl(PR_SET_PDEATHSIG, ctypes.c_ulong(0 if outlives else signal.SIGKILL))
             if failed or os.getppid() != runner:  # or it ended before that call
                 os._exit(126)
             if lock_down is not None:
                 lockdown.apply()
-            if daemon_of is not None or qrexec_of is not None:
+            if (daemon_of, qrexec_of, passt_of) != (None, None, None):
                 lockdown.apply_to_daemon()
 
         children.append(subprocess.Popen(
             arguments, pass_fds=(lock.fileno(), *fds), preexec_fn=tie,
-            stdin=subprocess.DEVNULL, start_new_session=True, **options))
+            start_new_session=True, **{"stdin": subprocess.DEVNULL, **options}))
         return children[-1]
     return spawn
 
@@ -231,6 +241,7 @@ def start_qrexec(spawn, program, name, cid):
 
 def run(name, settings, console):
     children, files, windows, signals = [], None, None, None
+    cards, connection = (None, None), None
     program, zone = find_qubesdb(), host_zone()
     qrexec = shutil.which("qrexec-daemon")
     if "private" in settings and not qrexec:
@@ -238,9 +249,14 @@ def run(name, settings, console):
     for number in STOP_SIGNALS:
         signal.signal(number, signal.default_int_handler)
     spawn = spawner(take_lock(name), children)
+    # Every runner holds this while it needs the directory of the sockets.
+    sockets = open(f"{STATE}/.sockets", "w")
+    fcntl.flock(sockets, fcntl.LOCK_SH)
     lockdown.prepare_sockets()
-    vhost, cid = claim_cid()  # stays open, so the CID is ours until the daemon has ended
     try:
+        vhost, cid = claim_cid()  # stays open, so the CID is ours until the daemon has ended
+        if settings.get("network"):
+            programs, cards = network.find(cid), socket.socketpair()
         if "private" in settings:
             files = disks.open_all(settings)
             if disks.needs_recovery(files["private"]):
@@ -250,11 +266,16 @@ def run(name, settings, console):
                                            lockdown.identity(cid)["group"])
         _, resume, wait = qemu.start(
             functools.partial(spawn, lock_down=cid), settings, vhost, cid, console, files,
-            windows)
+            windows, cards[0])
         daemons = {"QubesDB": start_qubesdb(spawn, program, name, cid)}
         if spawn(["qubesdb-cmd", "-c", "write", "-d", name,
-                  *itertools.chain(*qube_settings(name, zone).items())]).wait(10):
+                  *itertools.chain(*qube_settings(name, zone).items()),
+                  *(itertools.chain(*network.SETTINGS.items()) if cards[0] else ())]).wait(10):
             raise Refused("could not write the settings to QubesDB")
+        if cards[0]:
+            connection = network.Connection(spawn, programs, cid, cards[1])
+            for card in cards:  # when QEMU ends, passt must notice it
+                card.close()
         if files:
             daemons["qrexec-daemon"] = start_qrexec(spawn, qrexec, name, cid)
             # From here on the VM has something to lose.
@@ -263,11 +284,12 @@ def run(name, settings, console):
                 signal.signal(number, lambda *_: signals.append(time.monotonic()))
         resume()
         print(f"{name} is running with CID {cid}", flush=True)
-        return wait(daemons, signals)
+        return wait(daemons, signals, connection)
     finally:
         for number in STOP_SIGNALS:
             signal.signal(number, signal.SIG_IGN)
-        for child in children:  # the VM first
+        # The VM first, and the firewall rule after passt.
+        for child in children[:1] + children[:0:-1]:
             child.send_signal(signal.SIGKILL if child is children[0] else signal.SIGTERM)
             try:
                 child.wait(5)
@@ -276,8 +298,14 @@ def run(name, settings, console):
                 child.wait()
         if files:
             lockdown.remove_qrexec(name)
-            if disks.needs_recovery(files["private"]):
-                qemu.say("the private disk was not stopped cleanly")
+            try:
+                if disks.needs_recovery(files["private"]):
+                    qemu.say("the private disk was not stopped cleanly")
+            except (OSError, IndexError) as error:  # this must not hide how the qube ended
+                qemu.say(f"the private disk can no longer be read: {error}")
+        with contextlib.suppress(OSError):  # another runner still needs it
+            fcntl.flock(sockets, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            lockdown.remove_sockets()
 
 
 def main():

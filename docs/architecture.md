@@ -46,7 +46,8 @@ right to left is hostile input.
 | QubesDB | upstream, unchanged | Runs in a tiny VM and in the template in CI; not in a real qube |
 | qrexec and policy | upstream, unchanged; `runner/qrexec_policy.py` | Runs commands in the template in CI; not in a real qube |
 | Runner | `runner/` | Starts and stops a tiny VM with QubesDB, and the template with a fake private disk, in CI |
-| Network, display, sound, devices | open | No issue yet |
+| Network | `runner/network.py`, with `passt` and `nft` of Ubuntu | Gives the template a made-up internet in CI. By hand, Fedora opened a page of the real one, through the private network of the test with a relay to Ubuntu's resolver. The runner directly in the computer's own network is not tested |
+| Display, sound, devices | open | No issue yet |
 
 ## Parts of a qube
 
@@ -151,4 +152,4 @@ Settle these with a small test before building on top of them.
 2. How does the qube start without `/dev/xen/xenbus`: a patch, or a stand-in?
 3. Is the shared memory fast enough for video, with a real X server on it?
 4. Does `qubes-guid` behave well under XWayland?
-5. Which part of the host creates the network card and enforces the firewall rules?
+5. Settled: QEMU makes the network card, and the runner sets the rule. See [design.md](design.md#network).

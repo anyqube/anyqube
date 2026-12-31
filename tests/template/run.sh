@@ -176,17 +176,23 @@ mkdir -p "$tmp/rules/etc/udev/rules.d"
 sed 's/ATTR{serial}/ENV{ID_SERIAL_SHORT}/' template/files/etc/udev/rules.d/90-anyqube.rules \
     > "$tmp/rules/etc/udev/rules.d/91-test.rules"
 grep -q 'ENV{ID_SERIAL_SHORT}=="anyqube-private", SYMLINK+="xvdb"' "$tmp/rules/etc/udev/rules.d/91-test.rules"
+grep -q 'ENV{ID_SERIAL_SHORT}=="anyqube-swap", SYMLINK+="xvdc1"' "$tmp/rules/etc/udev/rules.d/91-test.rules"
 others=(-device virtio-scsi-pci -device qemu-xhci)
 for type in nvme scsi-hd usb-storage; do
     cp "$tmp/bare.img" "$tmp/$type.img"
     others+=(-drive "if=none,id=$type,format=raw,file=$tmp/$type.img"
         -device "$type,drive=$type,serial=anyqube-private")
 done
+cp "$tmp/bare.img" "$tmp/nvme-swap.img" # the same for the rule of the swap disk
+others+=(-drive "if=none,id=swap2,format=raw,file=$tmp/nvme-swap.img"
+    -device "nvme,drive=swap2,serial=anyqube-swap")
 FILES=$tmp/rules DISK_ORDER="private swap modules layer root" boot_expected 2 "${others[@]}"
 check_kept 2 /dev/vda
 [ "$(grep -cE '^ANYQUBE-OTHER-DISK [^ ]+ anyqube-private no name of ours$' "$tmp/2.all")" = 3 ] ||
     { cat "$tmp/2.all"; echo "FAIL: not three other disks, or one has a name of ours" >&2; exit 1; }
-for type in nvme scsi-hd usb-storage; do
+grep -q '^ANYQUBE-OTHER-DISK [^ ]* anyqube-swap no name of ours$' "$tmp/2.all" ||
+    { cat "$tmp/2.all"; echo "FAIL: no other swap disk, or it has a name of ours" >&2; exit 1; }
+for type in nvme scsi-hd usb-storage nvme-swap; do
     cmp "$tmp/bare.img" "$tmp/$type.img" || { echo "FAIL: $type was changed" >&2; exit 1; }
 done
 echo "Fedora sees an NVMe, a SCSI and a USB disk with our serial, and leaves them unchanged"
