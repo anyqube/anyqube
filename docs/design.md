@@ -66,7 +66,6 @@ The template asks for a relabel, which would replace the normal boot, so the ker
 | --- | --- |
 | `qubes-db` | Fails: there is no daemon on the host |
 | `qubes-qrexec-agent` | Fails: this VM has no vsock device |
-| `qubes-sync-time` | Fails: it asks another qube through the qrexec agent |
 | `qubes-sysinit`, `qubes-relabel-root`, `qubes-relabel-rw` | Not started: they need `qubes-db` |
 
 ## Network programs
