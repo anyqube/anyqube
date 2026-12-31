@@ -46,7 +46,7 @@ right to left is hostile input.
 | QubesDB | upstream, unchanged | Runs in a tiny VM and in the template in CI; not in a real qube |
 | qrexec and policy | upstream, unchanged; `runner/qrexec_policy.py` | Runs commands in the template in CI; not in a real qube |
 | Runner | `runner/` | Starts and stops a tiny VM with QubesDB, and the template with a fake private disk, in CI |
-| Network | `runner/network.py`, with `passt` and `nft` of Ubuntu | Written; not yet tested with a VM in CI |
+| Network | `runner/network.py`, with `passt` and `nft` of Ubuntu | Gives the template a made-up internet in CI. By hand, Fedora opened a page of the real one, through the private network of the test with a relay to Ubuntu's resolver. The runner directly in the computer's own network is not tested |
 | Display, sound, devices | open | No issue yet |
 
 ## Parts of a qube

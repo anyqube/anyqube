@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Starts qubes with disks. Called by run.sh: "disks" uses the tiny VM, which ignores the
-power button, and "fedora", "full", "qrexec", "terminal" and "windows" the template. All private
-disks are fake and made here."""
+power button, and "fedora", "full", "network", "qrexec", "terminal" and
+"windows" the template. All private disks are fake and made here."""
 import contextlib
 import errno
 import fcntl
@@ -21,6 +21,7 @@ import termios
 import time
 
 sys.path.insert(0, "runner")
+import check_network as with_network  # noqa: E402
 import lockdown  # noqa: E402
 import reports  # noqa: E402
 import window_memory  # noqa: E402
@@ -1045,6 +1046,7 @@ exec REAL "$@"
 DISKS.mkdir()
 temporary = set(os.listdir("/var/tmp"))
 {"disks": tiny, "fedora": fedora, "full": full, "qrexec": qrexec,
+ "network": lambda: with_network.run(sys.modules[__name__]),
  "terminal": terminal, "windows": windows}[sys.argv[1]]()
 left = processes(), set(os.listdir("/var/tmp")) - temporary
 check(f"nothing is left: {left}", not any(left))
