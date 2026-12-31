@@ -7,6 +7,7 @@ Ctrl-C or SIGTERM stops a VM with disks cleanly, and kills it when repeated or a
 seconds. A VM without disks has nothing to lose and ends at once. See README.md."""
 import argparse
 import base64
+import contextlib
 import ctypes
 import errno
 import fcntl
@@ -76,9 +77,12 @@ def read_settings(path):
         raise Refused(f"{path}: not a JSON object")
     disk_keys = {"template", "modules", "private"}
     paths = {"kernel", "initrd"} | (disk_keys if disk_keys & settings.keys() else set())
-    wrong = settings.keys() - {"windows", "window_memory"} ^ {"version", "memory"} ^ paths
+    wanted, optional = {"version", "memory"} | paths, {"windows", "window_memory"}
+    wrong = [f"{what}: {', '.join(sorted(keys))}" for what, keys in (
+        ("missing", wanted - settings.keys()),
+        ("unknown", settings.keys() - wanted - optional)) if keys]
     if wrong:
-        raise Refused(f"{path}: unknown or missing: {', '.join(sorted(wrong))}")
+        raise Refused(f"{path}: {'; '.join(wrong)}")
     if type(settings["version"]) is not int or settings["version"] != 1:
         raise Refused(f"{path}: version must be 1")
     if type(settings["memory"]) is not int or not 64 <= settings["memory"] <= 1 << 20:
@@ -237,9 +241,12 @@ def run(name, settings, console):
     for number in STOP_SIGNALS:
         signal.signal(number, signal.default_int_handler)
     spawn = spawner(take_lock(name), children)
+    # Every runner holds this while it needs the directory of the sockets.
+    sockets = open(f"{STATE}/.sockets", "w")
+    fcntl.flock(sockets, fcntl.LOCK_SH)
     lockdown.prepare_sockets()
-    vhost, cid = claim_cid()  # stays open, so the CID is ours until the daemon has ended
     try:
+        vhost, cid = claim_cid()  # stays open, so the CID is ours until the daemon has ended
         if "private" in settings:
             files = disks.open_all(settings)
             if disks.needs_recovery(files["private"]):
@@ -275,8 +282,14 @@ def run(name, settings, console):
                 child.wait()
         if files:
             lockdown.remove_qrexec(name)
-            if disks.needs_recovery(files["private"]):
-                qemu.say("the private disk was not stopped cleanly")
+            try:
+                if disks.needs_recovery(files["private"]):
+                    qemu.say("the private disk was not stopped cleanly")
+            except (OSError, IndexError) as error:  # this must not hide how the qube ended
+                qemu.say(f"the private disk can no longer be read: {error}")
+        with contextlib.suppress(OSError):  # another runner still needs it
+            fcntl.flock(sockets, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            lockdown.remove_sockets()
 
 
 def main():

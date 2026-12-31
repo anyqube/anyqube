@@ -43,8 +43,8 @@ timeout 600 unshare --user --map-root-user --mount --net --pid --fork --kill-chi
         done
         # The tests of qrexec expect that sh is bash, as on Fedora. Ubuntu has dash.
         mount -n --bind /bin/bash "$(readlink -f /bin/sh)"
-        # mount_setattr(AT_FDCWD, "/", AT_RECURSIVE, MOUNT_ATTR_RDONLY): the mount
-        # program of Ubuntu 24.04 cannot make every mount read-only at once.
+        # mount_setattr(AT_FDCWD, "/", AT_RECURSIVE, MOUNT_ATTR_RDONLY): older mount
+        # programs, such as that of Ubuntu 24.04, cannot make every mount read-only at once.
         python3 -Ic "import ctypes, struct
 rdonly = struct.pack(\"4Q\", 1, 0, 0, 0)
 assert not ctypes.CDLL(None).syscall(442, -100, b\"/\", 0x8000, rdonly, 32)"

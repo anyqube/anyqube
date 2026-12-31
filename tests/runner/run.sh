@@ -52,10 +52,16 @@ chmod 1777 build/var-tmp # like the real one: the root of the test is not its ow
     # The kernel accepts only one write. The printf of Ubuntu 26.04 makes one for each line.
     # guard.sh wants the line with only root first.
     lines() { python3 -Ic "import os, sys; os.write(1, \"\n\".join(sys.argv[1:]).encode())" "$@"; }
-    (
-        until lines "0 0 1" "$5 $5 1" "$4" > /proc/$$/gid_map; do sleep 0.01; done
-        lines "0 0 1" "$4" > /proc/$$/uid_map
-    ) 2>/dev/null &
+    map() { # FILE LINES...; fails until the new namespace exists
+        for _ in {1..500}; do
+            if error=$({ lines "${@:2}" > "/proc/$$/$1"; } 2>&1); then return; fi
+            sleep 0.01
+        done
+        echo "FAIL: cannot write $1: $error" >&2
+        kill $$
+        exit 1
+    }
+    (map gid_map "0 0 1" "$5 $5 1" "$4"; map uid_map "0 0 1" "$4") &
     exec unshare --user \
         bash -c "until grep -q . /proc/self/uid_map; do sleep 0.01; done; exec \"\$@\"" - \
         unshare --mount --pid --fork --kill-child --mount-proc \
