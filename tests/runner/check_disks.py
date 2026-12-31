@@ -19,6 +19,7 @@ import time
 
 sys.path.insert(0, "runner")
 import lockdown  # noqa: E402
+import reports  # noqa: E402
 
 RUN = pathlib.Path("/run")
 DISKS = RUN / "disks"
@@ -177,9 +178,8 @@ def initrd(name, change=lambda etc: None):
 
 def worked(qube):
     """Waits for the file in /home. Returns what it held before and what it holds now."""
-    found = wait_for(lambda: qube.runner.poll() is not None or qube.log.exists() and re.search(
-        r"^ANYQUBE-WORK (nothing|[0-9a-f-]{36}) ([0-9a-f-]{36})\s",
-        qube.log.read_text(errors="replace"), re.MULTILINE), 150)
+    found = wait_for(lambda: qube.runner.poll() is not None or qube.log.exists() and
+                     reports.work(qube.log), 150)
     check(f"{qube.name}: Fedora runs and wrote a file in /home", isinstance(found, re.Match)
           and found[1] != found[2])  # the same twice: it could not write the new one
     return found.groups()
@@ -203,10 +203,7 @@ def check_settings(qube, zone):
 
 
 def check_line(qube, what, line):
-    """Fedora repeats its report, because one of them can be cut off in the middle."""
-    def found():
-        return line in qube.log.read_text(errors="replace").replace("\r", "").split("\n")
-    check(f"{qube.name}: {what}: {line}", wait_for(found, 10))
+    check(f"{qube.name}: {what}: {line}", reports.has_line(qube.log, line))
 
 
 def replaced(program, script):
