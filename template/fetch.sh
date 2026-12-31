@@ -3,7 +3,8 @@
 # Usage: fetch.sh [OUTPUT [PACKAGES]]
 # Downloads the pinned Qubes template and Fedora kernel, checks them, and unpacks
 # root.img and vmlinuz into OUTPUT, build/template by default. Needs no root rights.
-# Also makes modules.img there, the disk with all modules of that kernel.
+# Also makes modules.img there, the disk with all modules of that kernel, and the
+# directory network with the network programs of Qubes OS, which the template lacks.
 # With the directory PACKAGES, the packages stay there, and one that is already there is
 # checked again but not downloaded again. Otherwise no package is left behind.
 # The files are untrusted data: nothing from them runs on this computer.
@@ -21,6 +22,23 @@ modules=(modules-core modules modules-extra)
 modules_sums=(97c409946fa6eeaf5d026bdb214a709d40a7a9204a3efb38ff23a59f518239d3
     94045c641cc0edda2987dbe5a3468265c38383589a280e2adc106a3c05bee039
     62047ba3ab7e928209c212cecbf23ffe170e709f3f7fdca5f489ecc9367b059a)
+# Package, checksum and URL. The first one must have the version of the template's qubes-core-agent.
+# What they name too but do not need here, such as a proxy, is left out: see docs/design.md.
+fedora=${kernel_url%/k/*}
+network=(
+    "qubes-core-agent-networking 01fad4253f39f31637e2e2baa91220177f78070b5bb03081c10889fc01283c2b
+        https://yum.qubes-os.org/r4.3/current/vm/fc44/rpm/qubes-core-agent-networking-4.3.46-1.fc44.noarch.rpm"
+    "iproute 756b149f3d89a8a1dfb1d91abbb85fc2c9f0775283e4db6848aec356b1c73517
+        $fedora/i/iproute-6.17.0-2.fc44.x86_64.rpm"
+    "nftables c90f4fec4e9056df3cb086658bb6a140ba06e5e10eb575b3db3928b8050922a7
+        $fedora/n/nftables-1.1.6-2.fc44.x86_64.rpm"
+    "libmnl 58147320637f46f579e9daca75b454f16856bc3ef9107843a6f5d043c634020f
+        $fedora/l/libmnl-1.0.5-9.fc44.x86_64.rpm"
+    "libnftnl 0e32e03ca1d7d157e3eba5c8e1e2bf7f978ebf38aeda2ad86829337c841b76ed
+        $fedora/l/libnftnl-1.3.1-2.fc44.x86_64.rpm"
+    "iptables-libs b0a1fe5daf139d5ebe3e27a4f6423f794bcd72545830fc4d6f17112a45efe79f
+        $fedora/i/iptables-libs-1.8.11-13.fc44.x86_64.rpm"
+)
 from=$(echo "$kernel_sum ${modules_sums[*]}" | sha256sum | cut -c1-64)
 
 out=${1:-build/template}
@@ -58,6 +76,12 @@ for i in "${!modules[@]}"; do
     get "${modules[i]}" "$modules_url/kernel-${modules[i]}-$kver.rpm" "${modules_sums[i]}" \
         template/keys/fedora-44.asc
 done
+for entry in "${network[@]}"; do
+    read -r -d '' name sum url <<< "$entry" || true
+    key=fedora-44
+    [[ $url != https://yum.qubes-os.org/* ]] || key=qubes-4.3
+    get "$name" "$url" "$sum" "template/keys/$key.asc"
+done
 get template "$template_url" "$template_sum" template/keys/qubes-4.3.asc
 
 unpack kernel "./lib/modules/$kver/[mv]*" # vmlinuz, and two lists that depmod needs
@@ -68,6 +92,22 @@ for name in "${modules[@]}"; do
     trees+=("$new/$name")
 done
 template/modules.sh "$new/modules.img" "$from" "$kver" "${trees[@]}"
+rm -r "${trees[@]}"
+
+# Only the files named in unpacked.sha256. A link becomes a copy of its file.
+trees=()
+for entry in "${network[@]}"; do
+    unpack "${entry%% *}" './[eu]*' # /etc and /usr
+    trees+=("$new/${entry%% *}")
+done
+mkdir "$new/all"
+for tree in "${trees[@]}"; do cp -r "$tree/." "$new/all"; done
+sed -n 's|.*  network/||p' "$sums" | while read -r file; do
+    mkdir -p "$new/network/${file%/*}"
+    cp -L "$new/all/$file" "$new/network/$file"
+    chmod u=rwX,go=rX "$new/network/$file" # the test of the runner reads them as another user
+done
+rm -r "${trees[@]}" "$new/all"
 
 unpack template '*/root.img.part.*'
 # The image is 20 GB with about 2.5 GB of data. --sparse keeps the holes.
@@ -77,8 +117,8 @@ cat "$new"/template/var/lib/qubes/vm-templates/fedora-44-minimal/root.img.part.*
 chmod 444 "$new/root.img"
 unpacked_ok "$new"
 
-rm -r "${trees[@]}" "$new/template"
+rm -r "$new/template"
 chmod 755 "$new"
 mv "$new" "$out"
 trap - EXIT
-du -h "$out"/*
+du -sh "$out"/*

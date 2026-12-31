@@ -230,7 +230,20 @@ for package in "$packages"/*.rpm; do
     last < "$tmp/byte"
     echo "refused before unpacking: ${package##*/} was changed after the download"
 done
-rm "$tmp/bin/rpm2cpio"
+# The new packages are the first ones that need the key of Qubes OS. Give them another key.
+cat > "$tmp/bin/rpmkeys" <<STUB
+#!/bin/bash
+exec $(command -v rpmkeys) "\${@/%qubes-4.3.asc/fedora-44.asc}"
+STUB
+chmod +x "$tmp/bin/rpmkeys"
+if refetch "$tmp/out/template"; then
+    echo "FAIL: fetch.sh accepted a package signed by another key" >&2; exit 1
+fi
+grep -q 'qubes-core-agent-networking.rpm:.* NOT OK' "$tmp/fetch.log" &&
+    ! grep -q '^FAIL' "$tmp/fetch.log" && [ -z "$(ls -A "$tmp/out")" ] ||
+    { cat "$tmp/fetch.log"; echo "FAIL: a wrong signature was not refused before unpacking" >&2; exit 1; }
+echo "refused before unpacking: a package signed by another key"
+rm "$tmp/bin/rpmkeys" "$tmp/bin/rpm2cpio"
 refetch build/template || { cat "$tmp/fetch.log"; echo "FAIL: no second unpacking" >&2; exit 1; }
 cat "$tmp/fetch.log"
 for package in "$packages"/*.rpm; do

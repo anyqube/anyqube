@@ -206,6 +206,27 @@ def check_line(qube, what, line):
     check(f"{qube.name}: {what}: {line}", reports.has_line(qube.log, line))
 
 
+def check_network(disk):
+    """The network services start when asked, and give a qube without a card no network."""
+    report = subprocess.check_output(
+        ["debugfs", "-R", "cat /home/user/anyqube-network", disk], text=True, errors="replace")
+    print(report, flush=True)
+    lines = report.splitlines()
+    for what, line in [
+            ("ip, ss and nft run", "programs: run"),
+            ("no network service starts by itself", "at boot:" + 5 * " inactive"),
+            ("the network services start", "started:" + 5 * " active"),
+            ("  and the firewall service did not start again", "restarts: 0"),
+            ("  and miss no file or program", "missing:"),
+            ("  and open no port", "new ports:"),
+            ("the only network card is the loopback", "cards: lo"),
+            ("  with only its own addresses", "addresses: lo 127.0.0.1/8 lo ::1/128"),
+            ("  and no route leads elsewhere", "routes:")]:
+        check(what, line in lines)
+    check("the firewall rules are loaded", re.search("^tables: .*table ip qubes( |$)", report,
+                                                     re.MULTILINE))
+
+
 def replaced(program, script):
     """A directory with a script in place of this program. REAL in it is the real one."""
     folder = RUN / f"{program}-{len(list(RUN.iterdir()))}"
@@ -476,7 +497,11 @@ def fedora():
     subprocess.run(["debugfs", "-w", "-f", "-", second], check=True, capture_output=True,
                    input=b"write AGENTS.md lost-file\nclri lost-file\n")
 
-    a, b = Qube("a", private=first), Qube("b", private=second)
+    def network(etc):
+        shutil.copytree("tests/runner/network-files/etc", etc, dirs_exist_ok=True)
+
+    a = Qube("a", private=first, initrd=initrd("network", network))
+    b = Qube("b", private=second)
     (found, wrote), _ = worked(a), worked(b)
     check("both run at once from one template", found == "nothing" and len(processes()) == 4)
     for qube in a, b:
@@ -493,6 +518,7 @@ def fedora():
     b.runner.send_signal(signal.SIGINT)
     a.ends("SIGTERM", 0, "stopping")
     b.ends("Ctrl-C", 0, "stopping")
+    check_network(first)
     check("both disks were stopped cleanly", not (
         needs_recovery(first) or needs_recovery(second) or "not stopped" in a.said() + b.said()))
 

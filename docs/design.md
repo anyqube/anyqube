@@ -36,6 +36,22 @@ The template asks for a relabel, which would replace the normal boot, so the ker
 | `qubes-sync-time` | Fails: it asks another qube through the qrexec agent |
 | `qubes-sysinit`, `qubes-relabel-root`, `qubes-relabel-rw` | Not started: they need `qubes-db` |
 
+## Network programs
+
+The small template lacks the network scripts of Qubes OS and the programs they use. So
+`template/fetch.sh` takes the needed files, listed in `template/unpacked.sha256`, from six signed
+packages, and they are copied into the temporary layer with our own files. The services are there,
+but nothing starts them yet, and a qube has no network card. When the template changes,
+`qubes-core-agent-networking` must get the version of its `qubes-core-agent`.
+
+Left out, although the packages name them:
+
+| Left out | Why |
+| --- | --- |
+| `tinyproxy`, `qubes-updates-proxy.service` and its files | A proxy for other qubes, which opens port 8082 |
+| `conntrack-tools`, the `vif-*` scripts for Xen | Only for a qube that gives network to others |
+| `psmisc`, `nftables-services` | `ip`, `ss` and `nft` do not use them |
+
 ## Disks
 
 **Disks are recognised by their serial, never by their order.** The kernel names, such as
