@@ -49,8 +49,9 @@ class WindowMemory(unittest.TestCase):
             for bad in {}, {"label": "pink"}, {"label": 1}, {"label": ["red"]}, {"label": None}:
                 with self.subTest(bad), self.assertRaisesRegex(run.Refused, "colour of the border"):
                     read(windows=True, **bad)
-            with self.assertRaisesRegex(run.Refused, "label needs"):
-                read(label="red")
+            self.assertEqual(read(windows=False, label="red")["label"], "red")
+            with self.assertRaisesRegex(run.Refused, "colour of the border"):
+                read(label="pink")
             for bad in {}, {"windows": False}:
                 with self.subTest(bad), self.assertRaisesRegex(run.Refused, "needs"):
                     read(window_memory=64, **bad)

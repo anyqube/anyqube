@@ -376,9 +376,17 @@ that plays the qube, and the runner starts it, see below. Our changes are in `pa
 
 The runner starts one `qubes-guid` for each qube with `"windows": true`:
 
-- **The qube runs on without it.** If it ends, the runner says once that the windows are gone and
-  does not start it again. Without `DISPLAY`, `XAUTHORITY`, a cookie or the program, or if nothing in
-  the qube answers within 120 seconds, the qube runs without windows and the runner says so.
+- **A qube that asks for windows does not run without them.** Without `DISPLAY`, `XAUTHORITY`, a
+  cookie or the program, or if the user of `qubes-guid` may not start it, the qube does not start.
+- **If the windows have never worked, the runner stops the qube** as with Ctrl-C, and ends with an
+  error that says why. That is when `qubes-guid` ends before it has connected to the window program
+  of the qube, as with a screen that is not there, or has not connected within 300 seconds. Fedora
+  needed up to 110 seconds in CI until its first command. Before #112 its window program never
+  starts, so `"windows": true` is of no use with Fedora yet.
+- **In both cases the runner says how to go on**: `"windows": false` starts the qube without windows,
+  and `runner/command.py --terminal NAME` opens a terminal in it. A `label` may stay.
+- **If `qubes-guid` ends after that, the qube runs on**, because stopping it could lose work. The
+  runner says once that the windows are gone and does not start `qubes-guid` again.
 - **Such a qube gets a CID from 3 to 32751 and at most 4092 MiB of window memory**, because
   `qubes-guid` takes no more. An offset in the X protocol has 32 bits.
 - **It has its own user and its own empty `/run/qubes`**, in a private mount namespace. The copy of

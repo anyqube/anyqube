@@ -305,6 +305,24 @@ exec REAL "$1" $(($2 > 3 ? $2 - 1 : 4)) "$3"
           and not pathlib.Path("/run/anyqube/mars.lock").exists())  # made before QEMU starts
 
 
+def pretend_windows():
+    """A program in place of qubes-guid, and a screen that does not exist: Fedora has no windows
+    yet, and the job has no X server. check_guid.py tests the real one. It says that it has
+    connected in the same way."""
+    folder = RUN / "pretended"
+    folder.mkdir()
+    (folder / "qubes-guid").write_text("""#!/bin/bash
+while [ "$1" != -d ]; do shift; done
+exec {ANYQUBE_WINDOWS}>&-  # the real one also closes it when the X server has it
+touch "/run/qubes/guid-running.$2"
+exec sleep infinity
+""", encoding="utf-8")
+    (folder / "qubes-guid").chmod(0o755)
+    (folder / "cookies").write_bytes(with_guid.entry(with_guid.guid.LOCAL, b"7", b"invented"))
+    os.environ.update(PATH=f"{folder}:{os.environ['PATH']}", DISPLAY=":7",
+                      XAUTHORITY=str(folder / "cookies"))
+
+
 def use_template():
     FIX.update(kernel=f"{BUILD}/template/vmlinuz", template=f"{BUILD}/template/root.img",
                initrd=str(initrd("good")), memory=2048,
@@ -1018,6 +1036,7 @@ def freed(what, link, stop):
 
 def windows():
     use_template()
+    pretend_windows()
     first, second = new_private("a", "256M"), new_private("b", "256M")
     a = Qube("a", private=first, windows=True, label="red", window_memory=130)
     link = window_file(a)
@@ -1139,6 +1158,7 @@ print(start(None, 0))"""
 
 def xorg():
     use_template()
+    pretend_windows()
     FIX["initrd"] = str(initrd("xorg", lambda etc: shutil.copytree(
         "tests/runner/xorg-files/etc", etc, dirs_exist_ok=True)))
     a = Qube("a", private=new_private("a", "256M"), windows=True, label="red", window_memory=64)

@@ -72,7 +72,7 @@ class Guid(unittest.TestCase):
         return found, spawn.call_args
 
     def test_news(self):
-        for connected, text in (False, "without windows: qubes-guid ended"), (True, "are gone"):
+        for connected, text in (False, "do not work: .* screen :1 and ended"), (True, "are gone"):
             windows, call = self.windows()
             self.assertIn("0x3465a4", call.args[0])
             self.assertEqual((call.kwargs["guid_of"], call.kwargs["cookie"]), (5, b"c"))
@@ -84,11 +84,12 @@ class Guid(unittest.TestCase):
             windows.since -= 1
             self.assertRegex(windows.news(), f"^[^\n]*{text}[^\n]*$")
             self.assertIsNone(windows.news())
+            self.assertEqual(windows.connected, connected)
 
     def test_time_limit(self):
         windows, _ = self.windows()
         windows.limit = 0
-        self.assertIn("answered within 120 seconds", windows.news())
+        self.assertIn("answered within 300 seconds", windows.news())
         self.assertLess(windows.process.wait(5), 0)
         windows, _ = self.windows()
         windows.limit, windows.connected = 0, True

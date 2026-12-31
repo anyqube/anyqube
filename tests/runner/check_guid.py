@@ -11,6 +11,7 @@ import struct
 import subprocess
 import sys
 import time
+from unittest import mock
 
 import guid
 import lockdown
@@ -19,6 +20,7 @@ DISPLAY, WIDTH, HEIGHT = ":7", 1000, 500
 PICTURE, GREY = 0x20a060, 0x808080
 KEY, COPY, PASTE = "guid sent 124\r\n", "guid sent 139\r\n", "guid sent 140\r\n"
 GONE = "its windows are gone, and unsaved work in them may be lost. A new start"
+ADVICE = "set \"windows\": false in its settings. \"sudo runner/command.py --terminal "
 XSERVER = lockdown.FIRST_USER  # no qube has CID 0
 OPEN = """import os, sys
 for path in sys.argv[1:]:
@@ -101,14 +103,30 @@ def run(base):  # pylint: disable=too-many-locals,too-many-statements
         qube.runner.terminate()
         qube.ends("SIGTERM", 1, "")
 
-    dark = base.Qube("dark", windows=True, label="red")
-    check("without a display the qube runs, and the runner says why it has no windows", wait_for(
-        lambda: runs(dark)) and "runs without windows: DISPLAY" in dark.said() and not guids())
-    stop(dark)
+    def refused(what, text, **options):
+        qube = base.Qube("dark", windows=True, label="red", **options)
+        qube.ends(what, 1, "dark was not started: " + text, 20)
+        check("  and the runner says how to go on", ADVICE + "dark" in qube.said())
+        check("  and neither the VM nor qubes-guid ran",
+              not guids() and not qube.log.read_bytes())
+
+    refused("no display", "DISPLAY")
+    os.environ["DISPLAY"] = DISPLAY
+    refused("no cookie file", "XAUTHORITY is not set")
     screen, own = start_screen(base)
     root = screen.screen().root
+    with mock.patch.dict(os.environ, DISPLAY=":6"):
+        refused("no cookie for this screen", "/run/cookies has no cookie for the screen :6")
+    paths = [path for path in os.environ["PATH"].split(":")
+             if not os.path.exists(f"{path}/qubes-guid")]
+    with mock.patch.dict(os.environ, PATH=":".join(paths)):
+        refused("no qubes-guid", "qubes-guid is not in PATH")
+    closed = base.replaced("qubes-guid", "exec REAL \"$@\"\n")
+    closed.chmod(0o700)  # as if it was built in a private directory
+    refused("its user may not start it", "qubes-guid cannot start: [Errno 13] Permission denied: "
+            f"'{closed}/qubes-guid'", path=closed)
     base.Qube("a", windows=True).ends("no label", 1, "needs a label, the colour of the border: red")
-    plain = base.Qube("plain")
+    plain = base.Qube("plain", windows=False, label="red")  # as the runner advises
     check("without \"windows\" no qubes-guid starts", wait_for(lambda: runs(plain)) and not guids())
     stop(plain)
 
@@ -237,14 +255,36 @@ exec REAL "$@"
     check("after the runner is killed too, connected or not", wait_for(
         lambda: not guids() and not places(cid) and not base.processes(), 10))
 
-    quick = base.RUN / "quick.py"
-    quick.write_text("#!/usr/bin/env python3\nimport runpy, sys\nsys.path.insert(0, '/mnt/runner')\n"
-                     "import guid\nguid.WAIT = 5\n"
-                     "runpy.run_path('/mnt/runner/run.py', run_name='__main__')\n")
-    quick.chmod(0o755)
+    def changed(name, code):
+        path = base.RUN / f"{name}.py"
+        path.write_text("#!/usr/bin/env python3\nimport runpy, sys\n"
+                        "sys.path.insert(0, '/mnt/runner')\nimport guid, lockdown\n"
+                        f"{code}\nrunpy.run_path('/mnt/runner/run.py', run_name='__main__')\n")
+        path.chmod(0o755)
+        return path
+
+    for what, code in (("mount", "lockdown.PRIVATE = '/nonexistent'"),
+                       ("user", "lockdown.FIRST_GUID = 0x60000000")):
+        refused(f"the {what} cannot be set", "qubes-guid cannot start: Exception occurred in preexec_fn",
+                program=changed(what, code))
+    quick = changed("quick", "guid.WAIT = 5")
+    never = "its windows do not work: no window program in it answered within 5 seconds"
     silent = base.Qube("silent", program=quick, windows=True, label="green")
-    check("without an answer the runner gives up", wait_for(
-        lambda: "runs without windows: no window program" in silent.said(), 20))
-    check("  and the qube runs on", wait_for(lambda: runs(silent)) and wait_for(
-        lambda: not guids(), 5))
-    stop(silent)
+    silent.ends("nothing answers", 1, f"the VM was killed because {never}", 30)
+    template = base.DISKS / "template"
+    template.write_bytes(bytes(1 << 20))
+    private = base.new_private("silent")
+    silent = base.Qube("silent", program=quick, windows=True, label="green", private=private,
+                       template=template, modules=shutil.copy(template, base.DISKS / "modules"))
+    check("the VM runs", wait_for(lambda: runs(silent), 30))
+    subprocess.run(["qubesdb-cmd", "-c", "write", "-d", "silent", "/disk", "use it"], check=True)
+    check("  and uses its private disk", wait_for(lambda: base.needs_recovery(private), 10))
+    silent.ends("nothing answers", 1, f"the VM was stopped cleanly because {never}", 30)
+    check("  and the runner says how to go on", ADVICE + "silent" in silent.said())
+    check("  and the disk was stopped cleanly", not base.needs_recovery(private))
+    check("  and qubes-guid is gone", not guids())
+    (base.RUN / "cookies-9").write_bytes(entry(guid.LOCAL, b"9", bytes(16)))
+    with mock.patch.dict(os.environ, DISPLAY=":9", XAUTHORITY="/run/cookies-9"):
+        base.Qube("dark", windows=True, label="red").ends(
+            "a screen that is not there", 1, "the VM was killed because its windows do not work: "
+            "qubes-guid could not show them on the screen :9", 30)

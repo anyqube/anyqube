@@ -220,7 +220,7 @@ def start(spawn, settings, vhost, cid, console, files=None, windows=None, card=N
         signals is None.
         signals is a list to which the signal handlers add the time.
         connection is the network.Connection, or None, and desktop the guid.Windows, or None.
-        The qube runs on without them."""
+        The qube runs on without them, but is stopped if its windows have never worked."""
         reason = why = began = None
         space = Space(control, {"private": settings.get("private"),
                                 "layer": disks.TEMPORARY, "swap": disks.TEMPORARY})
@@ -233,8 +233,12 @@ def start(spawn, settings, vhost, cid, console, files=None, windows=None, card=N
                 if news := connection.news():
                     say(news)
             # In a qube that stops, the window program ends before the VM.
-            if desktop and began is None and (news := desktop.news()):
+            if desktop and not why and began is None and (news := desktop.news()):
                 say(news)
+                if not desktop.connected:
+                    why = news
+                    if signals is None:
+                        process.kill()
             if copy and copy.pipe in ready and not copy.read():
                 inputs.remove(copy.pipe)  # QEMU has closed it
             if ours in ready:
@@ -263,7 +267,8 @@ def start(spawn, settings, vhost, cid, console, files=None, windows=None, card=N
             if signals and signals[-1] - signals[0] > 1:
                 return "the VM was killed because of a second signal"
             if now - began >= STOP_SECONDS:
-                return f"the VM did not stop within {STOP_SECONDS} seconds and was killed"
+                return f"the VM did not stop within {STOP_SECONDS} seconds and was killed" + (
+                    f". It had to stop because {why}" if why else "")
             if now - pressed >= PRESS_SECONDS:
                 control.send("system_powerdown")
                 pressed = now
@@ -280,6 +285,8 @@ def start(spawn, settings, vhost, cid, console, files=None, windows=None, card=N
             # success into an error, and nothing else: the VM can write what it wants.
             if copy.failed and result == 0:
                 return "the VM reported a failure"
+        if why and desktop and not desktop.connected and signals is None:
+            return f"the VM was killed because {why}"
         if why and result == 0:
             return f"the VM was stopped cleanly because {why}"
         return result

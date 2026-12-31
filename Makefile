@@ -61,12 +61,14 @@ test-windows: $(B)/libvchan.so $(B)/standin.so
 	tests/windows/run.sh attacks
 
 test-runner-windows: runner-parts $(B)/window
+	HOST_ONLY=1 tests/qrexec/build.sh
 	tests/windows/build.sh
 	rm -rf $(B)/window-initramfs
 	mkdir -p $(B)/window-initramfs/bin
 	cp $(B)/window $(B)/window-initramfs/bin/
 	tests/vsock/modules.sh "$${GUEST_KVER:-$$(uname -r)}" $(B)/window-initramfs/modules \
-		virtio_pci vmw_vsock_virtio_transport nfit nd_pmem device_dax dax_pmem
+		virtio_pci vmw_vsock_virtio_transport virtio_blk ext4 button evdev \
+		nfit nd_pmem device_dax dax_pmem
 	cd $(B)/window-initramfs && find . | cpio -o -H newc --quiet > ../window-initramfs.cpio
 	tests/runner/run.sh guid
 

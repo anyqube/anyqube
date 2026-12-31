@@ -99,9 +99,7 @@ def read_settings(path):
     size = settings.get("window_memory", window_memory.DEFAULT)
     if type(size) is not int or size not in window_memory.SIZES:
         raise Refused(f"{path}: window_memory must be an even number from 64 to 4092 (MiB)")
-    if "label" in settings and not windows:
-        raise Refused(f"{path}: label needs \"windows\": true")
-    if windows and settings.get("label") not in list(guid.LABELS):
+    if (windows or "label" in settings) and settings.get("label") not in list(guid.LABELS):
         raise Refused(f"{path}: \"windows\": true needs a label, the colour of the border: "
                       + ", ".join(guid.LABELS))
     for key in sorted(paths):
@@ -251,6 +249,7 @@ def run(name, settings, console):
     children, files, windows, signals = [], None, None, None
     cards, connection, desktop = (None, None), None, None
     program, zone = find_qubesdb(), host_zone()
+    screen = guid.find() if settings.get("windows") else None
     qrexec = shutil.which("qrexec-daemon")
     if "private" in settings and not qrexec:
         raise Refused("qrexec-daemon is not in PATH")
@@ -286,12 +285,7 @@ def run(name, settings, console):
             for card in cards:  # when QEMU ends, passt must notice it
                 card.close()
         if windows:
-            try:
-                found = guid.find()
-            except (ValueError, OSError) as error:
-                qemu.say(f"the qube runs without windows: {error}")
-            else:
-                desktop = guid.Windows(spawn, found, name, settings["label"], cid, windows, console)
+            desktop = guid.Windows(spawn, screen, name, settings["label"], cid, windows, console)
         if files:
             daemons["qrexec-daemon"] = start_qrexec(spawn, qrexec, name, cid)
             # From here on the VM has something to lose.
@@ -300,7 +294,10 @@ def run(name, settings, console):
                 signal.signal(number, lambda *_: signals.append(time.monotonic()))
         resume()
         print(f"{name} is running with CID {cid}", flush=True)
-        return wait(daemons, signals, connection, desktop)
+        result = wait(daemons, signals, connection, desktop)
+        if desktop and desktop.told and not desktop.connected:
+            return f"{result}. {guid.advice(name)}"
+        return result
     finally:
         for number in STOP_SIGNALS:
             signal.signal(number, signal.SIG_IGN)
@@ -334,6 +331,8 @@ def main():
         name = check_name(os.path.basename(options.file))
         with open(options.console, "ab") as console:
             return run(name, read_settings(options.file), console)
+    except guid.NoWindows as error:
+        return f"{name} was not started: {error}. {guid.advice(name)}"
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         return f"not started or stopped early: {error}"
     except KeyboardInterrupt:

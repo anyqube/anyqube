@@ -5,6 +5,7 @@ import pathlib
 import re
 import shutil
 import stat
+import subprocess
 import time
 
 import lockdown
@@ -12,10 +13,19 @@ import lockdown
 LABELS = {"red": 0xcc0000, "orange": 0xf57900, "yellow": 0xedd400, "green": 0x73d216,
           "gray": 0x555753, "blue": 0x3465a4, "purple": 0x75507b, "black": 0x000000}
 LAST_CID = 32751  # qubes-guid takes no higher one
-WAIT = 120  # seconds for the qube to start its window program
+WAIT = 300  # seconds for the qube to start its window program; Fedora needed up to 110 in CI
 CONFIG = pathlib.Path(__file__).resolve().with_name("guid.conf")
 MAX_COOKIES = 65536
 LOCAL, ANY = 256, 65535  # which computer a cookie is for
+
+
+class NoWindows(ValueError):
+    """The qube asks for windows and cannot have them. The text says why."""
+
+
+def advice(name):
+    return ("To start it without windows, set \"windows\": false in its settings. "
+            f"\"sudo runner/command.py --terminal {name}\" then opens a terminal")
 
 
 def cookies(path, number):
@@ -23,10 +33,10 @@ def cookies(path, number):
     # Without O_NONBLOCK, opening a named pipe waits for a writer.
     with open(path, "rb", opener=lambda p, f: os.open(p, f | os.O_NONBLOCK)) as file:
         if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
-            raise ValueError(f"{path} is not a regular file")
+            raise NoWindows(f"{path} is not a regular file")
         data = file.read(MAX_COOKIES + 1)
     if len(data) > MAX_COOKIES:
-        raise ValueError(f"{path} is larger than {MAX_COOKIES} bytes")
+        raise NoWindows(f"{path} is larger than {MAX_COOKIES} bytes")
     found, at = b"", 0
     while at < len(data):
         start, fields = at, []
@@ -42,25 +52,28 @@ def cookies(path, number):
 
 
 def find():
-    """The program, the display and its cookies. An error says why there can be no windows."""
+    """The program, the display and its cookies. An error says why the qube cannot have windows."""
     display = os.environ.get("DISPLAY", "")
     number = re.fullmatch(r":([0-9]{1,5})(\.[0-9]+)?", display)
     if not number:
-        raise ValueError("DISPLAY does not name a screen of this computer")
+        raise NoWindows("DISPLAY does not name a screen of this computer")
     program = shutil.which("qubes-guid")
     if not program:
-        raise ValueError("qubes-guid is not in PATH")
+        raise NoWindows("qubes-guid is not in PATH")
     path = os.environ.get("XAUTHORITY")
     if not path:
-        raise ValueError("XAUTHORITY is not set")
-    cookie = cookies(path, number[1].encode())
+        raise NoWindows("XAUTHORITY is not set")
+    try:
+        cookie = cookies(path, number[1].encode())
+    except OSError as error:
+        raise NoWindows(error) from None
     if not cookie:
-        raise ValueError(f"{path} has no cookie for the screen {display}")
+        raise NoWindows(f"{path} has no cookie for the screen {display}")
     return program, display, cookie
 
 
 class Windows:
-    """The qubes-guid of one qube. The qube runs on without it."""
+    """The qubes-guid of one qube. The qube runs on if it ends after the windows have worked."""
 
     def __init__(self, spawn, found, name, label, cid, memory, log):
         """found comes from find(). memory is that of window_memory.create. log is a file."""
@@ -74,21 +87,25 @@ class Windows:
                 env={"PATH": "/usr/bin:/bin", "DISPLAY": display, "XAUTHORITY": lockdown.COOKIE,
                      "ANYQUBE_WINDOWS": str(fd),
                      **{key: os.environ[key] for key in ("LD_LIBRARY_PATH",) if key in os.environ}})
+        except (OSError, subprocess.SubprocessError) as error:  # also if it cannot be locked down
+            raise NoWindows(f"qubes-guid cannot start: {error}") from None
         finally:
             os.close(fd)
+        self.display = display
         # qubes-guid makes this file when the qube has answered.
         self.flag = f"/proc/{self.process.pid}/root{lockdown.PRIVATE}/guid-running.{cid}"
         self.limit = time.monotonic() + WAIT
         self.connected, self.told, self.since = False, False, None
 
     def news(self):
-        """What to tell the owner, once. qubes-guid also ends when QEMU does, and that is no
+        """What to tell the owner, once. If connected is False then, the windows have never worked
+        and the qube must stop. qubes-guid also ends when QEMU does, and that is no
         news. QEMU's own end follows at once then, so wait a second."""
         if self.told:
             return None
         now = time.monotonic()
         self.connected = self.connected or os.path.lexists(self.flag)
-        why = "qubes-guid ended"
+        why = f"qubes-guid could not show them on the screen {self.display} and ended"
         if self.process.poll() is not None:
             self.since = self.since or now
             if now - self.since < 1:
@@ -100,6 +117,6 @@ class Windows:
             why = f"no window program in it answered within {WAIT} seconds"
         self.told = True
         if not self.connected:
-            return f"the qube runs without windows: {why}"
+            return f"its windows do not work: {why}"
         return ("the qube runs on, but its windows are gone, and unsaved work in them may be lost. "
                 "A new start of the qube brings windows back")
