@@ -4,6 +4,7 @@ import contextlib
 import io
 import os
 import pathlib
+import shutil
 import signal
 import struct
 import subprocess
@@ -110,7 +111,7 @@ class Talk(unittest.TestCase):
 
 class Header(unittest.TestCase):
     def test_header(self):
-        header = measure.dax_header()
+        header = measure.dax_header(128 << 20)
         self.assertEqual(len(header), 4096)
         self.assertEqual(header[:16], b"NVDIMM_DAX_INFO\0")
         self.assertNotEqual(header[16:32], bytes(16))
@@ -211,7 +212,7 @@ class Report(unittest.TestCase):
         processes, as Ctrl-C does, or for SIGKILL only to run.sh. Returns what it said."""
         with tempfile.TemporaryDirectory() as folder:
             top = pathlib.Path(folder)
-            for part in "tests/memory", "tests/vsock", "build", "bin":
+            for part in "tests/memory", "tests/vsock", "build", "bin", "runner":
                 (top / part).mkdir(parents=True)
             tests = pathlib.Path(measure.__file__).parents[1]
             for name, old, new in (("memory/run.sh", "/dev/kvm", "/dev/null"),
@@ -219,6 +220,7 @@ class Report(unittest.TestCase):
                 text = (tests / name).read_text(encoding="utf-8")
                 self.assertIn(old, text)
                 (top / "tests" / name).write_text(text.replace(old, new), encoding="utf-8")
+            shutil.copy(tests.parent / "runner/window_memory.py", top / "runner")
             (top / "build/memory.cpio").touch()
             for name, text in (("tests/vsock/modules.sh", 'mkdir -p "$2"'),
                                ("bin/qemu-system-x86_64", f"echo VM $$ > {top}/pid; exec sleep 40")):

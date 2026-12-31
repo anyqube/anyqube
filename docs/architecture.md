@@ -29,7 +29,7 @@ template boots in tests. The runner starts it with a private disk and gives it i
  | qubes-guid                   | <--vsock----> | GUI agent                    |
  | sound program                |               | sound agent                  |
  |                              |               |                              |
- | shared memory                | <--ivshmem--> | window pixels                |
+ | shared memory                | <---NVDIMM--> | window pixels                |
  | network, firewall            | <--virtio---> | network card                 |
  | USB, PCI                     | -QEMU/VFIO--> | attached devices             |
  +------------------------------+               +------------------------------+
@@ -108,12 +108,13 @@ Qubes programs talk through the vchan library. The library is the main place to 
 
 - Window messages use port 6000. The pixels do not: the qube shares its memory pages with
   the host through Xen, and sends only the references. (read)
-- Plan: QEMU's `ivshmem-plain` device as shared memory, a change in the qube's X driver
+- With `"windows": true` the runner gives the qube such memory, as a virtual memory module
+  (NVDIMM). Fedora loads the drivers by itself and has it as `/dev/dax0.0`. (tested)
+- Plan: this memory for the pixels, a change in the qube's X driver
   (`xf86-video-dummy` in `qubes-gui-agent-linux`), and a change in `qubes-guid`. (assumed)
-- `ivshmem` in QEMU is built for Linux hosts only. (read)
-- Reading that memory in the qube depends on the processor and on how Linux maps it. On GitHub's
-  runners, through write-combining, as an X server maps it: less than 400 MB/s on AMD, where a
-  cached mapping reached 7900 to 18900. On Intel every mapping reached more than 6000, also the
+- We do not use QEMU's `ivshmem` device. Reading its memory in the qube depends on the processor
+  and on how Linux maps it. On GitHub's runners, through write-combining, as an X server maps it:
+  less than 400 MB/s on AMD, where a cached mapping reached 7900 to 18900. On Intel every mapping reached more than 6000, also the
   uncached one. So the memory was really cached there, and Intel is not shown to be fast at
   write-combining. `make test-memory` measures it; these are the middle speeds of the first
   35 measurements. (tested in VMs inside a VM, not on a real computer)
@@ -148,6 +149,6 @@ Settle these with a small test before building on top of them.
 
 1. Do the Qubes programs work unchanged with our vchan library?
 2. How does the qube start without `/dev/xen/xenbus`: a patch, or a stand-in?
-3. Is shared memory through `ivshmem` fast enough for video?
+3. Is the shared memory fast enough for video, with a real X server on it?
 4. Does `qubes-guid` behave well under XWayland?
 5. Which part of the host creates the network card and enforces the firewall rules?
