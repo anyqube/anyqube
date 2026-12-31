@@ -26,7 +26,7 @@ jobs:
           - part: boot
             run: make test-template
           - part: commands
-            run: make test-runner-fedora FEDORA_TESTS="terminal network qrexec"
+            run: make test-runner-fedora FEDORA_TESTS="terminal network qrexec xorg"
           - part: settings
             run: make test-runner-fedora FEDORA_TESTS="windows fedora"
     runs-on: ubuntu-26.04

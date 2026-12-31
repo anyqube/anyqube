@@ -124,6 +124,7 @@ def qube_settings(name, zone):
     change these: with the persistence "full", Fedora would relabel itself and power off."""
     return {"/name": name, "/qubes-timezone": zone, "/qubes-vm-type": "AppVM",
             "/qubes-vm-persistence": "rw-only", "/qubes-service/meminfo-writer": "0",
+            "/qubes-gui-enabled": "False",
             "/qubes-random-seed": base64.b64encode(os.urandom(64)).decode()}
 
 

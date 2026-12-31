@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Starts qubes with disks. Called by run.sh: "disks" and "full" use the tiny VM, and "fedora",
-"network", "qrexec", "terminal" and "windows" the template. All private disks are fake and made
-here."""
+"network", "qrexec", "terminal", "windows" and "xorg" the template. All private disks are fake
+and made here."""
 import array
 import contextlib
 import errno
@@ -1078,11 +1078,157 @@ exec REAL "$@"
           and not mounted(third) and not c.log.read_bytes())
 
 
+
+def painted(seed, width, height):
+    """The rows of a picture as anyqube-draw.py draws it, 4 bytes for each pixel."""
+    return [bytearray(b"".join(struct.pack("<I", seed + y // 20 * 256 + x // 20)
+                               for x in range(width))) for y in range(height)]
+
+
+def shows(what, link, *pictures):
+    """The host finds these in the memory, each in one piece and with every pixel right."""
+    with open(link, "rb") as file:
+        memory = file.read()
+    places = [memory.find(b"".join(rows), window_memory.START) for rows in pictures]
+    check(f"{what}: the host finds {len(places)} pictures, at {places}",
+          all(place > 0 and place % 4096 == 0 for place in places))
+
+
+def draws(what):
+    """Starts anyqube-draw.py in the qube and waits until it has drawn."""
+    client = subprocess.Popen(["runner/command.py", "a", f"python3 /etc/anyqube-draw.py {what}"],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    check(f"a program draws, {what}", client.stdout.readline() == b"done\n")
+    return client
+
+
+OPEN = """import fcntl, os
+os.setgroups([])
+os.setgid(%s)
+os.setuid(65534)
+fcntl.flock(os.open("/dev/dax0.0", os.O_RDWR), fcntl.LOCK_EX | fcntl.LOCK_NB)"""
+
+
+LOAD = """find / -xdev -type f -exec grep -lE "libxen(gnttab|ctrl|vchan)[.]so" {} + |
+while read -r file; do
+    echo "$file"
+    ldd -r "$file" 2>&1 | grep -E "VERS_|xengn.*(undefined|not found)|undefined.*xengn" | sort -u
+done
+for name in x86_64 i386; do qemu-system-$name --version 2>&1 | head -n 1; done
+/usr/bin/qemu-kvm --version 2>&1 | head -n 1"""
+
+
+def check_programs(name):
+    """Every file of the template that names Xen's library, or one of the two that need it, finds
+    all it needs in ours."""
+    code, output, error = command(name, LOAD, "--root")
+    lines = output.decode().splitlines()
+    bad = [line for line in lines if not re.fullmatch(r"/\S+|QEMU emulator version .*", line)]
+    print("\n".join(lines))
+    check(f"{name}: programs that need Xen's library load: {bad} {code} {error}", not bad
+          and sum(line.startswith("QEMU emulator") for line in lines) == 3
+          and any(line.endswith("/dummyqbs_drv.so") for line in lines))
+
+
+LIBRARY = """import ctypes
+start = ctypes.CDLL("libxengnttab.so.1").xengntshr_open
+start.restype = ctypes.c_void_p
+print(start(None, 0))"""
+
+
+def xorg():
+    use_template()
+    FIX["initrd"] = str(initrd("xorg", lambda etc: shutil.copytree(
+        "tests/runner/xorg-files/etc", etc, dirs_exist_ok=True)))
+    a = Qube("a", private=new_private("a", "256M"), windows=True, window_memory=64)
+    b = Qube("b", private=new_private("b", "256M"))
+    link = window_file(a)
+    check("Fedora runs commands with and without window memory", wait_for(
+        lambda: command("a", "true")[0] == command("b", "true")[0] == 0, 150))
+    check_programs("b")
+
+    def root(name, text):
+        code, output, error = command(name, text, "--root")
+        return output.decode().strip() or f"{code} {error}"
+
+    def log(name):
+        return root(name, "journalctl --sync; journalctl -b -o cat -u anyqube-xorg")
+    found = root("a", "stat -c '%a %U %G' /dev/dax0.0")
+    check(f"root and the group qubes can open the memory: {found}", found == "660 root qubes")
+    group = root("a", "getent group qubes | cut -d: -f3")
+    found = [command("a", f"python3 -c '{OPEN % number}'", "--root") for number in (group, 65534)]
+    check(f"  the group can, and others cannot: {found}",
+          found[0][0] == 0 and b"PermissionError" in found[1][2])
+    found = root("a", "systemctl show -P Result qubes-gui-agent")
+    check(f"the Qubes agent is skipped: {found}", found == "exec-condition")
+    for change, skipped in (("write /qubes-gui-enabled True", False),
+                            ("rm /qubes-gui-enabled", True)):
+        found = root("b", f"qubesdb-{change} && systemctl stop qubes-gui-agent; systemctl start "
+                     "qubes-gui-agent; systemctl show -P Result qubes-gui-agent")
+        check(f"  after {change}: {found}", (found.split()[-1] == "exec-condition") == skipped)
+    for wrong, path, reason in (
+            ("an ordinary file", "/dev/dax0.0", b"is not a device"),
+            ("a wrong size", "/sys/bus/dax/devices/dax0.0/size", b"is smaller than")):
+        found = command("a", f"echo {1 << 30} > /tmp/wrong; mount --bind /tmp/wrong {path}; "
+                        f"python3 -c '{LIBRARY}'; umount {path}", "--root")
+        check(f"{wrong} is refused: {found}", found[1] == b"None\n" and reason in found[2])
+
+    for name in "ab":
+        root(name, "systemctl start anyqube-xorg")
+    check("Xorg runs", wait_for(lambda: command("a", "test -S /tmp/.X11-unix/X0")[0] == 0, 30))
+    pid = root("a", "systemctl show -P MainPID anyqube-xorg")
+    found = root("a", f"stat -c %U /proc/{pid}; readlink /proc/{pid}/exe")
+    check(f"  as the normal user: {found}", found == "user\n/usr/libexec/Xorg")
+    found = command("a", f"python3 -c '{OPEN % group}'", "--root")
+    check("  and no second program can use the memory", b"BlockingIOError" in found[2])
+    check("without the memory Xorg does not start", wait_for(
+        lambda: root("b", "systemctl is-active anyqube-xorg") == "failed", 30))
+    found = log("b")
+    check(f"  and says why: {found[-300:]}", "anyqube: no window memory: /sys/" in found)
+    check("  and the qube runs on", command("b", "echo on")[1] == b"on\n")
+
+    old = draws("pictures")
+    first, second = painted(0xA10000, 1000, 500), painted(0xB20000, 1000, 300)
+    for y in range(100):  # the part that was copied
+        second[51 + y][33 * 4:233 * 4] = first[7 + y][110 * 4:310 * 4]
+    third = painted(0xC30000, 640, 480)
+    shows("three pictures", link, first, second, third)
+
+    full = draws("fill")
+    new = command("a", "python3 /etc/anyqube-draw.py pictures")
+    check(f"when it is full, a new program ends with an error: {new}",
+          new[0] == 1 and b"BadAlloc" in new[2])
+    old.stdin.write(b"again\n")
+    old.stdin.flush()
+    check("  and the old one goes on", old.stdout.readline() == b"done\n")
+    shows("  and draws", link, painted(0xD40000, 1000, 500), second, third)
+    found = [line for line in log("a").splitlines() if "window memory is full" in line]
+    check(f"  and the log says so in one line: {found}", len(found) == 1)
+    full.stdin.close()
+    check("a program is closed", full.wait(30) == 0)
+    new = draws("pictures")
+    shows("  and a new one starts again", link, first)
+    check("  and it was the same Xorg all the time",
+          root("a", "systemctl show -P MainPID anyqube-xorg") == pid)
+    for client in old, new:
+        client.stdin.close()
+        client.wait(30)
+    # After its last program the X server resets. It starts its extensions and opens the memory again.
+    starts = "grep -c 'Initializing extension MIT-SHM' /home/user/.local/share/xorg/Xorg.0.log"
+    check("the X server resets", wait_for(lambda: root("a", starts) == "2", 20))
+    draws("pictures")
+    check("  and also after its reset",
+          root("a", "systemctl show -P MainPID anyqube-xorg") == pid)
+    for qube in a, b:
+        qube.runner.send_signal(signal.SIGTERM)
+        qube.ends("SIGTERM", 0, "stopping")
+
+
 DISKS.mkdir()
 temporary = set(os.listdir("/var/tmp"))
 {"disks": tiny, "fedora": fedora, "full": full, "qrexec": qrexec,
  "network": lambda: with_network.run(sys.modules[__name__]),
- "terminal": terminal, "windows": windows}[sys.argv[1]]()
+ "terminal": terminal, "windows": windows, "xorg": xorg}[sys.argv[1]]()
 left = processes(), set(os.listdir("/var/tmp")) - temporary
 check(f"nothing is left: {left}", not any(left))
 print("PASS")

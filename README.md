@@ -70,11 +70,19 @@ libraries and `runner/qrexec_policy.py` must be readable for everyone too.
 `sudo runner/command.py NAME 'COMMAND'` runs a command in it as the normal user, and with
 `--root` as root. `sudo runner/command.py --terminal NAME` opens a terminal in it; this needs
 `tmux` on the host, and `runner/` must be readable for everyone. The last line shows the name of
-the qube. The tests that start such a qube refuse to run on a Qubes computer.
+the qube.
+
+That terminal is a session of `tmux`, a program that draws the terminal in your window. The keys of
+`tmux` are switched off, and you cannot scroll back to earlier output. For long output use
+`COMMAND | more`, which only goes forwards, or `COMMAND > FILE` and then `nano FILE`, which goes
+both ways. In a window like those of GNOME the mouse wheel sends arrow keys: at a prompt it brings
+up earlier commands, not earlier output. Other windows may do something else.
+
+The tests that start such a qube refuse to run on a Qubes computer.
 
 `"windows": true` gives a qube memory that it shares with the host, for the pictures of its windows.
-Nothing shows them yet. `window_memory` sets its size in MiB: an even number from 64 to 4096. The
-default is 512.
+An X server in Fedora can draw there, but nothing on the host shows it yet. `window_memory` sets its
+size in MiB: an even number from 64 to 4096. The default is 512.
 
 `"network": true` gives a qube the internet over IPv4, and nothing else: not this computer, not the
 home network, no other qube. It needs `nft` and `passt` in root's `PATH`, `passt` from Ubuntu 26.04

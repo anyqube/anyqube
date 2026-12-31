@@ -32,7 +32,6 @@ The template asks for a relabel, which would replace the normal boot, so the ker
 | --- | --- |
 | `qubes-db` | Fails: there is no daemon on the host |
 | `qubes-qrexec-agent` | Fails: this VM has no vsock device |
-| `qubes-gui-agent` | Fails: it reads settings from QubesDB |
 | `qubes-sync-time` | Fails: it asks another qube through the qrexec agent |
 | `qubes-sysinit`, `qubes-relabel-root`, `qubes-relabel-rw` | Not started: they need `qubes-db` |
 
@@ -145,6 +144,7 @@ The runner writes these before the VM runs. The settings file cannot change them
 | `/qubes-vm-type` | `AppVM` |
 | `/qubes-vm-persistence` | `rw-only`. With `full`, Fedora would relabel itself and power off |
 | `/qubes-service/meminfo-writer` | `0`, because it needs Xen |
+| `/qubes-gui-enabled` | `False`: nothing on the host works with the Qubes GUI agent yet. Our `30_anyqube.conf` starts it only with `True` |
 | `/qubes-random-seed` | New at each start |
 
 **Without all of them Fedora does not start.** `anyqube-settings.service` checks them, the zone
@@ -191,6 +191,7 @@ free, a second daemon starts, and the qube moves to it when the first one stops.
   the screen itself, so window titles, clipboard, links and unknown sequences of the qube end there.
   Its last line shows the name of the qube, so the qube has one row less than the host. tmux and
   `runner/terminal.py` run as the user of the daemon, and end with the session.
+- **The keys of that `tmux` are switched off**, so every key goes to the qube.
 - **A second qrexec command sets the size of the terminal**, because qrexec does not pass it on. It
   finds the terminal through a link with a random name in `/tmp` of the qube.
 - In Fedora, one of our files removes the start of a Xen module from the unit of the agent.
@@ -202,6 +203,13 @@ Known limits:
   off, but the command still ends with 0. Only a message of `qrexec-client` shows it.
 - A command that is cut off because Fedora stops normally ends with 129, not 0. This depends on the
   order in which Fedora ends its processes, so it is not guaranteed.
+- The terminal is a `tmux` session, and earlier output cannot be scrolled back: tmux fills the
+  screen, so the window of the host has no earlier lines. The template has `more`, which only goes
+  forwards when it reads from a pipe, and `nano`, which goes both ways in a file.
+- In that terminal the mouse wheel does not show earlier output. Seen with a qube, tmux 3.6 and a
+  window of VTE 0.84, the library of GNOME's terminals: the window turns each step of the wheel into
+  three arrow keys. At a prompt they bring up earlier commands, also in place of a half typed one.
+  `more` ignores them, and `nano` moves its cursor. Other windows were not tried.
 - After `kill -9` of `command.py --terminal` the terminal keeps the screen of tmux until `reset`, and
   an empty directory stays until the qube ends. After `kill -9` of `sudo` it also stays raw.
 - Each refusal also logs "connection to socket failed". That is `policy.sock`, see Runner, and
@@ -262,7 +270,7 @@ Known limits:
   100 repair lines are shown. A refusal can turn success into an error, and nothing else
   depends on this text. The runner itself reads from the disk whether it was stopped cleanly.
 - **With `"windows": true` a qube shares memory with the host, for the pictures of its windows.**
-  Nothing shows them yet. `window_memory` is its size in MiB: even, from 64 to 4096, and 512 if it
+  Nothing on the host shows them yet. `window_memory` is its size in MiB: even, from 64 to 4096, and 512 if it
   is missing. Without `"windows": true` it is refused, because it would do nothing.
 - **That memory is a file without a name, in memory.** QEMU offers it as a virtual memory module.
   It is new at every start and gone when the runner and QEMU have ended. The host needs real
@@ -270,6 +278,13 @@ Known limits:
 - **Nobody can change the size of that memory**, because the kernel seals it. A host program that
   reads it would otherwise crash. It belongs to root, and only the group of this qube's QEMU may
   open it too. So QEMU cannot open it to others.
+- **In Fedora, a small library of ours takes the place of Xen's `libxengnttab`** in the temporary
+  layer (`template/xengnttab.c`). The unchanged X driver of Qubes OS then keeps every picture in
+  that memory. Only root and the group `qubes` can open it, and one program at a time can use the
+  library. Pictures get the lowest free place, so that the host needs little memory.
+- **When that memory is full, a new picture is refused**, and the program that wants it gets an
+  error. Most programs then end. The X server and the others go on. Its log says so once, and
+  again only after a quarter was free. Without the memory, the X server does not start.
 
 All of them share one lock per qube name, so a name is free only when all have ended. A qube
 cannot be called `ro` or `*.ro`: its daemon would delete a socket of the computer itself

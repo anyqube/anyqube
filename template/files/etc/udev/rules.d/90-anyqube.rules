@@ -3,3 +3,5 @@
 # Ours are virtio disks. Another type with the same serial is not ours.
 SUBSYSTEM=="block", KERNEL=="vd*", ENV{DEVTYPE}=="disk", ATTR{serial}=="anyqube-swap", SYMLINK+="xvdc1"
 SUBSYSTEM=="block", KERNEL=="vd*", ENV{DEVTYPE}=="disk", ATTR{serial}=="anyqube-private", SYMLINK+="xvdb"
+# The window memory. The X server runs as the normal user, who is in this group.
+SUBSYSTEM=="dax", KERNEL=="dax0.0", OWNER="root", GROUP="qubes", MODE="0660"

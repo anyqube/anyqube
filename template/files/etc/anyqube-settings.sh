@@ -9,7 +9,7 @@ stop() {
 }
 systemctl --quiet is-active qubes-db.service || stop "no settings: QubesDB did not start"
 for key in /name /qubes-timezone /qubes-vm-type /qubes-vm-persistence /qubes-random-seed \
-    /qubes-service/meminfo-writer; do
+    /qubes-service/meminfo-writer /qubes-gui-enabled; do
     value=$(timeout 15 qubesdb-read "$key") && [ -n "$value" ] || stop "the setting $key is missing"
     [ "$key" != /qubes-timezone ] || [ -f "/usr/share/zoneinfo/$value" ] ||
         stop "Fedora does not know the time zone of the host"
