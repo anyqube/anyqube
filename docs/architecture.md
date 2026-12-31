@@ -123,7 +123,9 @@ Qubes programs talk through the vchan library. The library is the main place to 
 
 ## Network
 
-- The qube's scripts expect a Xen network card, take the address from QubesDB, and expect
+- The minimal template does not contain the network scripts of Qubes OS; they come from the
+  package `qubes-core-agent-networking`. (read)
+- Its udev rule expects a Xen network card. The scripts take the address from QubesDB, and expect
   the gateway at MAC `fe:ff:ff:ff:ff:ff`. DNS is 10.139.1.1 and 10.139.1.2. (read)
 - Qubes enforces firewall rules in the network qube, not in the qube itself. Without
   Qubes, the host must do it. (read)
