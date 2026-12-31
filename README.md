@@ -17,7 +17,7 @@ disk, runs commands in it and stops it cleanly. No real qube starts yet.
 ```
 make test       # level 1: fast, no VM
 make test-vm    # level 2: boots a tiny VM, needs Linux with KVM
-make test-memory  # level 2: only the speed of memory shared with a tiny VM, part of test-vm
+make test-memory  # level 2: only the speed of memory shared with a tiny VM
 make test-qubesdb  # level 1: passes settings between two QubesDB daemons, no VM
 make test-qrexec   # level 1: qrexec's own socket tests with our vchan library, no VM
 make test-template  # level 4: downloads the official template (650 MB) and boots it
@@ -25,6 +25,7 @@ make test-template  # level 4: downloads the official template (650 MB) and boot
 
 `make test-vm` needs `qemu-system-x86`, `gcc`, `cpio`, `zstd`, `sudo`, `gdb`,
 `libsystemd-dev` and what `make test-qubesdb` needs, except user namespaces.
+Run nothing beside `make test-memory`: it measures.
 `make test-qubesdb` needs `git`, `pkg-config`, network access and unprivileged user
 namespaces. It fetches a pinned QubesDB into `build/` and installs nothing. Do not run
 QubesDB from `build/` by hand on a Qubes computer: it would replace the real sockets.
@@ -32,7 +33,7 @@ QubesDB from `build/` by hand on a Qubes computer: it would replace the real soc
 the PAM headers and Python's `psutil`.
 
 `make test-runner-fedora` starts the template with the runner. It needs what `make test-vm` and
-`make test-template` need.
+`make test-template` need. Two checkouts can run it, or `make test-vm`, at the same time.
 
 `make test-template` needs `qemu-system-x86`, `gcc`, `cpio`, `rpm`, `kmod`, `e2fsprogs` and
 network access. It is slow without KVM. It deletes `build/template`, downloads the packages

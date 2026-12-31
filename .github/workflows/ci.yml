@@ -78,6 +78,7 @@ jobs:
             sudo modprobe vhost_vsock
           }
       - run: make test-vm
+      - run: make test-memory
       - name: Keep the logs
         if: always()
         uses: actions/upload-artifact@v7

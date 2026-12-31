@@ -4,7 +4,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-cid=${ANYQUBE_CID:-4242}
+# Another VM may be running. If it has the same number, this test fails.
+cid=${ANYQUBE_CID:-$(shuf -i 3-65535 -n 1)}
 kver=${GUEST_KVER:-$(uname -r)}
 kernel=${GUEST_KERNEL:-/boot/vmlinuz-$kver}
 root=build/initramfs
@@ -29,6 +30,7 @@ python3 tests/vsock/host.py "$cid" > build/host.log 2>&1 &
 host=$!
 build/vchan_host "$cid" > build/vchan_host.log 2>&1 &
 vchan_host=$!
+echo "the VM has the CID $cid"
 trap 'kill "$host" "$vchan_host" 2>/dev/null || true' EXIT
 for log in build/host.log build/vchan_host.log; do
     for _ in $(seq 100); do grep -q listening "$log" && break; sleep 0.1; done
