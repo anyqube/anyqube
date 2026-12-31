@@ -9,9 +9,9 @@ things out. The idea comes from [Qubes OS](https://www.qubes-os.org/), where eve
 qubes. Anyqube aims to bring their benefits to an ordinary Ubuntu desktop, without a new operating
 system on your computer.
 
-Part of the goal is also to move a qube from Qubes OS to Ubuntu and use it there as before, with its
-files, settings and programs in `/home`. If that works, it shows that the two are compatible. It
-does not work yet, and is not planned in a version yet.
+Part of the goal is also to move a qube from Qubes OS to Ubuntu and keep working in it, with the same
+files, settings and programs in `/home`. If that works, it shows that the two are compatible. It does
+not work yet, and is not planned in a version yet.
 
 ## Why qubes
 
