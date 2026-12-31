@@ -6,7 +6,7 @@ import os
 import struct
 import sys
 
-from qube import CLOSE, CONFIGURE, Gone, Qube
+from qube import BORDER, CLOSE, CONFIGURE, Gone, Qube
 
 SQUARE = 24
 
@@ -14,15 +14,17 @@ SQUARE = 24
 def picture(width, height):
     """Squares, and at the right and bottom a white and a black line inside the border. A picture
     that is cut off, moved or blurred is easy to see."""
-    if width < 8 or height < 8:
+    if width < 2 * BORDER + 4 or height < 2 * BORDER + 4:
         return bytes(width * height * 4)
     rows = {}
     for kind in range(2):
         line = b"".join(struct.pack("<I", 0x3060a0 if (x // SQUARE + kind) % 2 else 0xe0e0c0)
                         for x in range(width))
-        rows[kind] = line[:-16] + b"\xff\xff\xff\0" + bytes(4) + line[-8:]
+        rows[kind] = (line[:-4 * (BORDER + 2)] + b"\xff\xff\xff\0" + bytes(4) +
+                      line[-4 * BORDER:])
     lines = [rows[y // SQUARE % 2] for y in range(height)]
-    lines[-4], lines[-3] = b"\xff\xff\xff\0" * width, bytes(4 * width)
+    lines[-BORDER - 2] = b"\xff\xff\xff\0" * width
+    lines[-BORDER - 1] = bytes(4 * width)
     return b"".join(lines)
 
 

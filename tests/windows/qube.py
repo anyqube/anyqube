@@ -18,7 +18,7 @@ import window_memory  # noqa: E402
 CID = 77  # qubes-guid takes numbers below 32752
 NAME = "fake-qube"
 COLOUR = 0xcc0000
-BORDER = 2
+BORDER = 4
 PAGE = 4096
 CREATE, DESTROY, MAP, CONFIGURE, UPDATE, CLOSE, TITLE, PICTURE, SEEN = (
     130, 131, 132, 134, 136, 137, 141, 147, 149)

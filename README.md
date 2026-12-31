@@ -4,102 +4,80 @@ Let your qubes run anywhere.
 
 > An independent project, not affiliated with or endorsed by the Qubes OS Project.
 
-Anyqube aims to run app qubes from Qubes OS on an ordinary Ubuntu desktop, using
-QEMU/KVM instead of Xen. A qube keeps its private disk. The template around it is
-an official Qubes template, which is never modified.
+A qube is a virtual machine for one part of your digital life, such as work, banking or trying
+things out. The idea comes from [Qubes OS](https://www.qubes-os.org/), where everything runs in
+qubes. Anyqube aims to bring their benefits to an ordinary Ubuntu desktop, without a new operating
+system on your computer.
 
-**Status: early.** A runner starts a tiny test VM and its QubesDB settings over vsock, the
-channel everything else will be built on. It also starts the official template with a private
-disk, runs commands in it and stops it cleanly. No real qube starts yet.
+Part of the goal is also to move a qube from Qubes OS to Ubuntu and keep working in it, with the same
+files, settings and programs in `/home`. If that works, it shows that the two are compatible. It does
+not work yet, and is not planned in a version yet.
 
-## Run the tests
+## Why qubes
 
-```
-make test       # level 1: fast, no VM
-make test-vm    # level 2: boots a tiny VM, needs Linux with KVM
-make test-memory  # level 2: only the speed of memory shared with a tiny VM
-make test-qubesdb  # level 1: passes settings between two QubesDB daemons, no VM
-make test-qrexec   # level 1: qrexec's own socket tests with our vchan library, no VM
-make test-windows  # level 3: windows of a pretended qube on a virtual screen, no VM
-make test-runner-windows  # level 3: windows of the tiny VM on a virtual screen, with the runner
-make test-template  # level 4: downloads the official template (650 MB) and boots it
-```
+This is what the project is for. Most of it does not work yet.
 
-`make test-vm` needs `qemu-system-x86`, `gcc`, `cpio`, `zstd`, `sudo`, `gdb`, `kmod`, `e2fsprogs`, `fdisk`,
-`libsystemd-dev` and what `make test-qubesdb` needs, except user namespaces.
-Run nothing beside `make test-memory`: it measures.
-`make test-qubesdb` needs `git`, `pkg-config`, network access and unprivileged user
-namespaces. It fetches a pinned QubesDB into `build/` and installs nothing. Do not run
-QubesDB from `build/` by hand on a Qubes computer: it would replace the real sockets.
-`make test-qrexec` works the same way, and the same warning holds for qrexec. It also needs
-the PAM headers and Python's `psutil`.
+- **Keep things apart.** Work, private life and experiments each get their own files and programs.
+  A problem in one qube should stay there.
+- **Open what you do not trust.** Potentially harmful software runs in a qube, and not on your
+  main system, which it could infect.
+- **Keep Ubuntu clean.** Programs and what they need are in a qube or its template, and not in
+  Ubuntu. Delete the qube, and its files and programs are gone.
+- **Use different systems side by side.** Each qube starts from a template, such as Fedora, and its
+  windows appear next to those of Ubuntu.
+- **System files that stay intact.** Qubes share a template that they cannot change. A qube keeps
+  only `/home`, `/usr/local` and `/rw`. Everything else is fresh after a restart, so a program
+  installed into the system of a qube, for example with `dnf`, is gone then. To stay, it must be in
+  the template or in one of these three places.
+- **Try things and throw them away.** A disposable qube forgets everything when it is closed.
+- **Back up and restore** a whole qube.
 
-`make test-windows` needs `git`, `sudo`, network access and these packages: `gcc`, `make`, `pkg-config`,
-`libc6-dev`, `libx11-dev`, `libx11-xcb-dev`, `libxext-dev`, `libxcb1-dev`, `libxcb-shm0-dev`,
-`libxcb-util-dev`, `libpng-dev`, `libnotify-dev`, `libconfig-dev`,
-`xvfb`, `python3` and `python3-xlib`. It fetches a pinned `qubes-guid` into `build/` and installs
-nothing. The test refuses to run on a Qubes computer. After it, `tests/windows/run.sh desktop` shows
-such windows on your own desktop.
+## Between Ubuntu and Qubes OS
 
-`make test-runner-windows` needs what `make test-vm` and `make test-windows` need, except `gdb`.
+Qubes OS isolates better, but it replaces your operating system, and installing and maintaining it
+takes effort. Anyqube aims for something in between: more separation than programs running directly
+on Ubuntu, and less effort than Qubes OS. The price is that **isolation is weaker than on Qubes OS**,
+see [Security](#security).
 
-`make test-runner-fedora` starts the template with the runner. It needs what `make test-vm` and
-`make test-template` need, and `passt`, `nftables` and `iproute2`. Two checkouts can run it, or `make test-vm`, at the same time.
+**Anyqube is at an early stage, and for test data only.** Do not use it yet for a real qube, private
+data or harmful software.
 
-`make test-template` needs `qemu-system-x86`, `gcc`, `cpio`, `rpm`, `kmod`, `e2fsprogs` and
-network access. It is slow without KVM. It deletes `build/template`, downloads the packages
-once and unpacks them twice.
+## What does not work yet
 
-`PACKAGES=build/packages` after `make test-template` or `make test-runner-fedora` uses the packages
-in that directory. `make test-runner-fedora` also keeps there what it downloads.
-`FEDORA_TESTS="windows fedora"` runs only these parts of it.
+Still to do for version 0.1, a Fedora qube with network and windows:
 
-## Run a VM
+- [ ] Show the windows of Fedora programs on the Ubuntu desktop
+  ([#111](https://github.com/anyqube/anyqube/issues/111),
+  [#112](https://github.com/anyqube/anyqube/issues/112))
+- [ ] Test a real Fedora program in its window
+  ([#113](https://github.com/anyqube/anyqube/issues/113))
+- [ ] Create, list and delete qubes with one command
+  ([#116](https://github.com/anyqube/anyqube/issues/116))
+- [ ] Start and use a qube with the same command
+  ([#117](https://github.com/anyqube/anyqube/issues/117))
+- [ ] A guide from a fresh Ubuntu to a Fedora window
+  ([#118](https://github.com/anyqube/anyqube/issues/118))
 
-`sudo runner/run.py FILE` runs one VM until it shuts down. FILE is named after the qube and
-holds JSON: `version` (1), `memory` (MiB), `kernel` and `initrd` (full paths). It needs
-`qubesdb-daemon`, built with systemd support, and `qubesdb-cmd` in root's `PATH`.
-The kernel, the initrd and `qubesdb-daemon` with its libraries must be readable for everyone,
-because QEMU and the daemon do not run as root.
+**Fedora has no windows before [#112](https://github.com/anyqube/anyqube/issues/112), so leave
+`"windows"` off in the settings of a qube until then.** Otherwise the qube is stopped after 300 seconds.
 
-To start the template, add `template`, `modules` and `private` (full paths):
-`build/template/root.img`, `build/template/modules.img` and a disk made by
-`template/new-private.sh`. The kernel is then `build/template/vmlinuz`, and
-`make build/template_init && template/initramfs.sh FILE` makes the initrd. Ctrl-C stops such a
-qube cleanly; a second Ctrl-C kills it, and unsaved work is lost.
+[All open issues of 0.1](https://github.com/anyqube/anyqube/issues?q=is%3Aopen+milestone%3A%220.1+Fedora+with+network+and+windows%22)
 
-Such a qube also needs `qrexec-daemon` and `qrexec-client` in root's `PATH`. They, their
-libraries and `runner/qrexec_policy.py` must be readable for everyone too.
-`sudo runner/command.py NAME 'COMMAND'` runs a command in it as the normal user, and with
-`--root` as root. `sudo runner/command.py --terminal NAME` opens a terminal in it; this needs
-`tmux` on the host, and `runner/` must be readable for everyone. The last line shows the name of
-the qube.
+## Next milestones
 
-That terminal is a session of `tmux`, a program that draws the terminal in your window. The keys of
-`tmux` are switched off, and you cannot scroll back to earlier output. For long output use
-`COMMAND | more`, which only goes forwards, or `COMMAND > FILE` and then `nano FILE`, which goes
-both ways. In a window like those of GNOME the mouse wheel sends arrow keys: at a prompt it brings
-up earlier commands, not earlier output. Other windows may do something else.
+- **0.2 Daily use:** work in a test qube all day. With copy and paste, copying files, sound, and the
+  normal Fedora template instead of the minimal one.
+  [Open issues of 0.2](https://github.com/anyqube/anyqube/issues?q=is%3Aopen+milestone%3A%220.2+Daily+use%22)
+- **0.3 Ready for real data:** everything that must be safe before a real qube runs. With firewall
+  rules for each qube, and a message about every repair of a private disk.
+  [Open issues of 0.3](https://github.com/anyqube/anyqube/issues?q=is%3Aopen+milestone%3A%220.3+Ready+for+real+data%22)
 
-The tests that start such a qube refuse to run on a Qubes computer.
-
-`"windows": true` gives a qube memory that it shares with the host, for the pictures of its windows.
-`window_memory` sets its size in MiB: an even number from 64 to 4092. The default is 512. Such a qube
-also needs a `label`, the colour of the border of its windows: `red`, `orange`, `yellow`, `green`,
-`gray`, `blue`, `purple` or `black`. To show the windows, the runner needs `qubes-guid` in root's
-`PATH` and the variables `DISPLAY` and `XAUTHORITY` of your desktop; `sudo` passes them on. Otherwise
-the qube does not start. The runner says why, and how to start it without windows. `qubes-guid`, its libraries and
-`runner/guid.conf` must be readable for everyone too.
-
-**Fedora has no windows before [issue 112](https://github.com/anyqube/anyqube/issues/112), so leave
-`"windows"` off until then.** The runner stops a qube whose windows do not work within 300 seconds.
-
-`"network": true` gives a qube the internet over IPv4, and nothing else: not this computer, not the
-home network, no other qube. It needs `nft` and `passt` in root's `PATH`, `passt` from Ubuntu 26.04
-or newer. Without it, a qube has no network.
+The direction is not fully settled. Disposable qubes, backups, moving qubes from Qubes OS, templates
+other than Fedora, USB devices and graphics cards are not planned in a version yet.
 
 ## Where to look
 
+- [DEVELOPMENT.md](DEVELOPMENT.md): running the tests, and running a VM by hand
 - [docs/design.md](docs/design.md): how it works and why
 - [docs/setup.md](docs/setup.md): putting this on GitHub and starting agents
 - [AGENTS.md](AGENTS.md): rules for people and agents who change the code
