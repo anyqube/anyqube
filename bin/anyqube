@@ -1,0 +1,146 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Creates, lists and deletes qubes. They are in ~/.local/share/anyqube, not in this checkout."""
+import argparse
+import fcntl
+import json
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+
+TOP = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(TOP / "runner"))
+import disks  # noqa: E402
+from run import Refused, check_name  # noqa: E402
+
+QUBES = pathlib.Path.home() / ".local/share/anyqube"
+SETTINGS, PRIVATE = "settings.json", "private.img"
+
+
+def size(smallest):
+    def parse(text):
+        """MiB from a text such as 512M or 4G."""
+        found = re.fullmatch(r"([0-9]{1,7})([MG])", text)
+        value = int(found[1]) * (1024 if found[2] == "G" else 1) if found else 0
+        if not smallest <= value <= 1 << 20:
+            raise argparse.ArgumentTypeError(f"{text!r} is not a size from {smallest}M to 1024G, "
+                                             "such as 4G")
+        return value
+    return parse
+
+
+def create(options):
+    folder = QUBES / check_name(options.name)
+    QUBES.mkdir(mode=0o700, parents=True, exist_ok=True)
+    QUBES.chmod(0o700)  # it may be older
+    try:
+        folder.mkdir(mode=0o700)  # from here on the name is ours
+    except FileExistsError:
+        raise Refused(f"{folder} already exists; nothing was changed") from None
+    try:
+        subprocess.run([TOP / "template/new-private.sh", folder / PRIVATE, f"{options.disk}M"],
+                       check=True)
+        # Only what the user chose. The defaults are added at every start: see docs/design.md.
+        chosen = {"memory": options.memory, "network": options.network}
+        with open(folder / SETTINGS, "x", encoding="utf-8") as file:
+            json.dump({"version": 1, **{k: v for k, v in chosen.items() if v is not None}}, file)
+            file.write("\n")
+    except BaseException:
+        shutil.rmtree(folder)
+        raise
+    print(f"created {options.name} in {folder}")
+
+
+def state(folder):
+    try:
+        disks.open_locked(folder / PRIVATE, "rb", fcntl.LOCK_SH).close()
+    except FileNotFoundError:
+        return "incomplete: delete it and create it again"
+    except OSError as error:
+        return f"unknown: {error.strerror}"
+    except ValueError:
+        return "running" if (folder / PRIVATE).is_file() else "unknown: its disk is not a file"
+    return "stopped" if (folder / SETTINGS).is_file() else "incomplete: its settings are missing"
+
+
+def show(_):
+    found = {}
+    for folder in sorted(QUBES.iterdir()) if QUBES.exists() else ():
+        try:
+            if folder.is_dir():
+                found[check_name(folder.name)] = state(folder)
+        except Refused:  # not made by create
+            continue
+    for name, text in found.items():
+        print(f"{name:<31} {text}")
+    if not found:
+        print("There is no qube yet. Create one: ./bin/anyqube create NAME")
+
+
+def lock_disk(folder):
+    """While we hold this lock, the runner refuses to start the qube."""
+    try:
+        return disks.open_locked(folder / PRIVATE, "r+b", fcntl.LOCK_EX)
+    except FileNotFoundError:  # create or delete was killed halfway
+        return None
+    except ValueError as error:
+        raise Refused(f"{error}; stop the qube first. Nothing was deleted") from None
+
+
+def delete(options):
+    folder = QUBES / check_name(options.name)
+    if folder.is_symlink():
+        raise Refused(f"{folder} is a link; nothing was deleted")
+    if not folder.is_dir():
+        raise Refused(f"there is no qube {options.name}. Check the name with ./bin/anyqube list, "
+                      f"or create it first: ./bin/anyqube create {options.name}")
+    lock = lock_disk(folder)
+    try:
+        answer = input(f"Delete the qube {options.name} and everything in {folder}?\n"
+                       "Its files cannot be brought back. Type yes to delete: ")
+    except (EOFError, KeyboardInterrupt):
+        print()
+        answer = ""
+    if answer != "yes":
+        return f"kept {options.name}"
+    lock = lock or lock_disk(folder)  # the disk may have come while the question was open
+    shutil.rmtree(folder)  # removes links, never what they point to
+    print(f"deleted {options.name}")
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="./bin/anyqube", description=__doc__)
+    commands = parser.add_subparsers(required=True, metavar="COMMAND")
+    for name, function, text in (
+            ("create", create, "make a new qube with an empty private disk"),
+            ("list", show, "show all qubes and whether they run"),
+            ("delete", delete, "delete a qube and its files, after a question")):
+        command = commands.add_parser(name, help=text, description=text)
+        command.set_defaults(function=function)
+        if function is not show:
+            command.add_argument("name", metavar="NAME", help="name of the qube")
+        if function is create:
+            command.add_argument("--memory", metavar="SIZE", type=size(512),
+                                 help="such as 512M or 4G; 2G if not given")
+            command.add_argument("--disk", metavar="SIZE", type=size(256), default="10G",
+                                 help="the most that the private disk can hold; 10G if not given. "
+                                 "It takes only the space it uses")
+            command.add_argument("--no-network", dest="network", action="store_const", const=False,
+                                 help="without it the qube has the internet")
+    options = parser.parse_args()
+    try:
+        if os.geteuid() == 0:
+            raise Refused("run this without sudo: the qubes belong to you, not to root")
+        return options.function(options)
+    except (ValueError, OSError, subprocess.SubprocessError) as error:
+        return f"anyqube: {error}"
+    except KeyboardInterrupt:
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main())

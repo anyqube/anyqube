@@ -12,6 +12,22 @@ an official Qubes template, which is never modified.
 channel everything else will be built on. It also starts the official template with a private
 disk, runs commands in it and stops it cleanly. No real qube starts yet.
 
+## Make qubes
+
+```
+make                          # builds what a Fedora qube needs, and downloads the template once
+./bin/anyqube create work     # a new qube with an empty private disk
+./bin/anyqube list            # all qubes, and whether they run
+./bin/anyqube delete work     # asks first, then deletes the qube and its files
+```
+
+`make` needs what `make test-runner-fedora` needs, see below. The download is about 860 MB. Do not
+use `sudo` here. This command cannot start a qube yet.
+
+A new qube has 2 GB of memory, the internet, and a private disk of up to 10 GB that takes only the
+space it uses. `create --memory 4G --disk 20G --no-network work` changes that. The qubes are in
+`~/.local/share/anyqube`, which only you can open. Deleting or moving this checkout does not harm them.
+
 ## Run the tests
 
 ```
@@ -46,6 +62,10 @@ such windows on your own desktop.
 `make test-template` needs `qemu-system-x86`, `gcc`, `cpio`, `rpm`, `kmod`, `e2fsprogs` and
 network access. It is slow without KVM. It deletes `build/template`, downloads the packages
 once and unpacks them twice.
+
+The tests do not touch `build/programs`, which holds what `make` built for your qubes. They do share the
+template with them: `make test-template` deletes and downloads it, and after `make clean` the next
+`make` downloads it again.
 
 `PACKAGES=build/packages` after `make test-template` or `make test-runner-fedora` uses the packages
 in that directory. `make test-runner-fedora` also keeps there what it downloads.
