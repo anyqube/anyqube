@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Usage: run.sh [disks|fedora|qrexec|terminal]
+# Usage: run.sh [disks|fedora|full|qrexec|terminal]
 # Builds a tiny VM with QubesDB in it and runs check.py, which starts it with the runner.
 # With an argument it runs check_disks.py instead; only "disks" needs the tiny VM too.
 # The runner then also starts qrexec-daemon, so these refuse to run on a Qubes computer.
@@ -38,6 +38,10 @@ vms="$((0x70000000)) $((0x70000000)) 196608"
 kvm=$(getent group kvm | cut -d: -f3)
 before=$(own_sockets)
 status=0
+# The test gets its own /var/tmp, so that it finds every file left there, and only its own.
+rm -rf build/var-tmp
+mkdir -p build/var-tmp
+chmod 1777 build/var-tmp # like the real one: the root of the test is not its owner
 # /mnt: root in the inner namespace may not look into a private home directory.
 # shellcheck disable=SC2016
 "${as_root[@]}" timeout 300 unshare --mount bash -euc '
@@ -60,6 +64,7 @@ status=0
             mkdir \$dir/qubes
             mount -t tmpfs tmpfs \$dir/qubes
         done
+        mount --bind /mnt/build/var-tmp /var/tmp
         tests/qubesdb/guard.sh
         exec python3 -u tests/runner/$6"' - "$PWD" "$qdb" "$PATH" "$vms" "$kvm" "$tests" "$qrexec" 2>&1 |
     tee "build/runner${mode:+-$mode}.log" || status=$?
