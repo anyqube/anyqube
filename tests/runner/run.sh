@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Usage: run.sh [disks|fedora|full|network|qrexec|terminal|windows|xorg]
+# Usage: run.sh [anyqube|disks|fedora|full|network|qrexec|terminal|windows|xorg]
 # Builds a tiny VM with QubesDB in it and runs check.py, which starts it with the runner.
 # With an argument it runs check_disks.py instead; "disks" and "full" need the tiny VM too.
 # The runner then also starts qrexec-daemon, so these refuse to run on a Qubes computer.
@@ -49,6 +49,12 @@ as_root=(); [ "$(id -u)" = 0 ] || as_root=(sudo)
 # The users of the VMs, of the daemons and of passt and the group kvm must exist in the namespace, not only root.
 vms="$((0x70000000)) $((0x70000000)) 262144"
 kvm=$(getent group kvm | cut -d: -f3)
+users=() # "anyqube" is used by a person, with the real sudo. Only that test may touch files of theirs
+if [ "$mode" = anyqube ]; then
+    [ "$(id -u)" != 0 ] || { echo "run this test without sudo" >&2; exit 1; }
+    tty=$(getent group tty | cut -d: -f3) # sudo gives its new terminal to this group
+    users=("$(id -u) $(id -u) 1" "$(id -g) $(id -g) 1"$'\n'"$tty $tty 1")
+fi
 before=$(own_sockets)
 status=0
 # The test gets its own /var/tmp, so that it finds every file left there, and only its own.
@@ -72,7 +78,7 @@ chmod 1777 build/var-tmp # like the real one: the root of the test is not its ow
         kill $$
         exit 1
     }
-    (map gid_map "0 0 1" "$5 $5 1" "$4"; map uid_map "0 0 1" "$4") &
+    (map gid_map "0 0 1" "$5 $5 1" "$4" ${9:+"$9"}; map uid_map "0 0 1" "$4" ${8:+"$8"}) &
     exec unshare --user \
         bash -c "until grep -q . /proc/self/uid_map; do sleep 0.01; done; exec \"\$@\"" - \
         unshare --mount --net --pid --fork --kill-child --mount-proc \
@@ -85,7 +91,7 @@ chmod 1777 build/var-tmp # like the real one: the root of the test is not its ow
         done
         mount --bind /mnt/build/var-tmp /var/tmp
         tests/qubesdb/guard.sh
-        exec python3 -u tests/runner/$6"' - "$PWD" "$path" "$PATH" "$vms" "$kvm" "$tests" "$libraries" 2>&1 |
+        exec python3 -u tests/runner/$6"' - "$PWD" "$path" "$PATH" "$vms" "$kvm" "$tests" "$libraries" "${users[@]}" 2>&1 |
     tee "build/runner${mode:+-$mode}.log" || status=$?
 after=$(own_sockets)
 printf 'QubesDB sockets of this computer before:\n%s\nand after:\n%s\n' \

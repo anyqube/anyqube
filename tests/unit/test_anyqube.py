@@ -5,12 +5,14 @@ import fcntl
 import json
 import os
 import pathlib
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 TOP = pathlib.Path(__file__).parents[2]
 sys.path.insert(0, str(TOP / "runner"))
@@ -226,16 +228,112 @@ class AnyQube(unittest.TestCase):
         self.assertEqual((first.returncode, others[1].returncode), (1, 0))
         self.assertTrue((self.qubes / "work/private.img").exists())
 
+    def checkout(self):
+        """A checkout in which "make" has built everything, and a sudo that only says what it got."""
+        top = self.home / "check out"
+        for name in "bin", "runner", "template":
+            shutil.copytree(TOP / name, top / name, ignore=shutil.ignore_patterns("__pycache__"))
+        for name in "programs/initrd", "programs/qubesdb-daemon", "template/done":
+            (top / "build" / name).parent.mkdir(parents=True, exist_ok=True)
+            (top / "build" / name).touch()
+        (top / "build/programs/qubesdb-daemon").chmod(0o755)
+        for path in top, *top.rglob("*"):
+            path.chmod(path.stat().st_mode | (0o055 if path.is_dir() else 0o044))
+        (self.home / "programs").mkdir()
+        (self.home / "programs/sudo").write_text(
+            f"#!{sys.executable}\nimport json, sys\nprint(json.dumps(sys.argv[1:]))\n",
+            encoding="utf-8")
+        (self.home / "programs/sudo").chmod(0o755)
+        path = mock.patch.dict(os.environ, PATH=f"{self.home}/programs:{os.environ['PATH']}")
+        path.start()
+        self.addCleanup(path.stop)
+        return top
+
+    def test_start(self):
+        top = self.checkout()
+        self.call("create", "work", "--disk", "256M")
+        self.call("create", "big", "--disk", "256M", "--memory", "4G", "--no-network")
+        before = self.files()
+        for name, memory, network in ("work", 2048, True), ("big", 4096, False):
+            got = json.loads(self.call("start", name, top=top))
+            settings = json.loads(got.pop(-3))
+            self.assertEqual(got, [
+                "--", "unshare", "--mount", "--propagation", "slave", "bash",
+                f"{top}/runner/enter.sh", str(top), name,
+                "run.py", f"/run/anyqube-files/settings/{name}"])
+            build = "/run/anyqube-files/checkout/build"
+            self.assertEqual(settings, {
+                "version": 1, "memory": memory, "network": network,
+                "kernel": f"{build}/template/vmlinuz", "initrd": f"{build}/programs/initrd",
+                "template": f"{build}/template/root.img",
+                "modules": f"{build}/template/modules.img",
+                "private": f"{self.qubes}/{name}/private.img"})
+        self.assertEqual({k: v for k, v in self.files().items() if "__pycache__" not in k},
+                         {k: v for k, v in before.items() if "__pycache__" not in k})
+
+    def test_start_refuses(self):
+        top = self.checkout()
+        self.assertIn("anyqube create work", self.call("start", "work", works=False, top=top))
+        self.call("create", "work", "--disk", "256M")
+        with self.running("work"):
+            self.assertIn("already running", self.call("start", "work", works=False, top=top))
+        settings = self.qubes / "work/settings.json"
+        for text in ('{"version": 1, "kernel": "/etc/passwd"}', "[]", "{", '{"a": 1, "a": 1}'):
+            settings.write_text(text, encoding="utf-8")
+            with self.subTest(text):
+                self.assertIn(str(settings), self.call("start", "work", works=False, top=top))
+        settings.unlink()
+        self.assertIn("settings are missing", self.call("start", "work", works=False, top=top))
+
+    def test_programs_that_cannot_be_used(self):
+        top = self.checkout()
+        self.call("create", "work", "--disk", "256M")
+        for path, mode in ((top, 0o700), (top / "build", 0o700), (top / "runner", 0o700),
+                           (top / "runner/qrexec_policy.py", 0o700), (top / "runner/disks.py", 0o600),
+                           (top / "build/programs/qubesdb-daemon", 0o744)):
+            path.chmod(mode)
+            with self.subTest(path):
+                said = self.call("start", "work", works=False, top=top)
+                self.assertIn(str(path), said)
+                subprocess.run(["bash", "-ec", said.partition("try again: ")[2]], check=True)
+                self.call("start", "work", top=top)  # the advice helps
+        for name in "programs/initrd", "template/done":
+            (top / "build" / name).unlink()
+            with self.subTest(name):
+                self.assertIn(f"Run make in {top}", self.call("start", "work", works=False, top=top))
+            (top / "build" / name).touch()
+
+    def test_run_and_terminal(self):
+        top = self.checkout()
+        self.call("create", "work", "--disk", "256M")
+        for command in ("run", "work", "true"), ("terminal", "work"):
+            with self.start(*command, top=top) as process:
+                self.assertIn("anyqube start work", process.communicate(timeout=30)[0])
+            self.assertEqual(process.returncode, 125)
+        with self.running("work"):
+            for words in (["ls", "-l", "a b"], ["--help"], ["-x", "--", "$HOME", "it's", "", "a\nb"]):
+                with self.subTest(words):
+                    got = json.loads(self.call("run", "work", *words, top=top))
+                    self.assertEqual(got[8:12], ["work", "", "command.py", "--"])
+                    self.assertEqual((got[12], shlex.split(got[13])), ("work", words))
+            self.assertEqual(json.loads(self.call("run", "work", "--", "ls", top=top))[13:], ["ls"])
+            got = json.loads(self.call("run", "--root", "work", "id", "--root", top=top))
+            self.assertEqual(got[10:], ["command.py", "--root", "--", "work", "id --root"])
+            self.assertIn("needs a command", self.call("run", "work", works=False, top=top))
+            got = json.loads(self.call("terminal", "work", top=top))
+            self.assertEqual(got[10:], ["command.py", "--terminal", "work"])
+
     def test_refuses_root(self):
         code = ("import os, runpy, sys; os.geteuid = lambda: 0; sys.argv = sys.argv[1:]; "
                 "runpy.run_path(sys.argv[0], run_name='__main__')")
-        for arguments in ("create", "work"), ("list",), ("delete", "work"):
+        for arguments in ("create", "work"), ("list",), ("delete", "work"), ("start", "work"), \
+                ("run", "work", "ls"), ("terminal", "work"):
             with self.subTest(arguments):
                 done = subprocess.run(
                     [sys.executable, "-c", code, TOP / "bin/anyqube", *arguments], text=True,
                     env={**os.environ, "HOME": str(self.home)}, capture_output=True, check=False,
                     stdin=subprocess.DEVNULL)
-                self.assertEqual(done.returncode, 1)
+                self.assertEqual(done.returncode, 125 if arguments[0] in ("run", "terminal") else 1)
                 self.assertIn("without sudo", done.stderr)
         self.assertFalse(self.qubes.exists())
 
