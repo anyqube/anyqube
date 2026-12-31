@@ -40,8 +40,9 @@ The template asks for a relabel, which would replace the normal boot, so the ker
 
 The small template lacks the network scripts of Qubes OS and the programs they use. So
 `template/fetch.sh` takes the needed files, listed in `template/unpacked.sha256`, from six signed
-packages, and they are copied into the temporary layer with our own files. The services are there,
-but nothing starts them yet, and a qube has no network card. When the template changes,
+packages, and they are copied into the temporary layer with our own files. Our udev rule starts
+the firewall of Qubes OS and then its service that sets the address, only if there is a virtio
+network card. When the template changes,
 `qubes-core-agent-networking` must get the version of its `qubes-core-agent`.
 
 Left out, although the packages name them:
@@ -233,7 +234,8 @@ Known limits:
   runner dies, even by `SIGKILL`. A QubesDB daemon built without systemd support would
   leave the runner, so the runner refuses it.
 - **QEMU and the daemons never run as root, and each running qube has its own user numbers:**
-  0x70000000 + CID for QEMU, 0x70010000 + CID for QubesDB and 0x70020000 + CID for qrexec.
+  0x70000000 + CID for QEMU, 0x70010000 + CID for QubesDB, 0x70020000 + CID for qrexec
+  and 0x70030000 + CID for passt.
   The runner does not take a CID while any process still has one of them. QEMU's user must be able to read the
   kernel and the initramfs, and the users of the daemons their programs and libraries.
 - **Only root and the QubesDB daemons can enter /var/run/qubes.** It belongs to root and
@@ -310,6 +312,44 @@ Known limits, accepted for now:
 - The group `kvm` also opens /dev/vhost-vsock and /dev/vhost-net. A hostile QEMU could take
   many free CIDs, so that new qubes cannot start. It cannot take CID 2.
 - A bug in KVM or in the kernel's vsock code is not covered.
+
+## Network
+
+Without `"network": true` a qube has no network card, no `passt` and no firewall table. With it:
+
+- **`passt` turns the traffic of the qube into ordinary connections of Ubuntu.** Each qube has its
+  own. QEMU reaches it only through a socket pair, so nothing on the host needs a bridge, NAT or
+  forwarding. It has no rights, uses IPv4 only and opens no port to others.
+- **A firewall rule for the user of this `passt` lets it reach only the internet.** Refused are
+  the computer itself, private, link-local and multicast addresses, and IPv6. The one exception is
+  DNS by UDP to Ubuntu's own resolver, 127.0.0.53. DNS by TCP is refused.
+- **The rule belongs to a running `nft`, in a table named after the CID.** So `nft flush ruleset`
+  does not remove it, and it cannot be left over. It is there before `passt` starts, because what
+  `passt` opens earlier would stay open.
+- **If the rule cannot be set, or `passt` is missing or older than 20260120, the qube does not
+  start.** An older `passt` may let UDP from outside in. If the `nft` or `passt` ends later, the
+  runner stops the other one and says so, and the qube runs on without network.
+- **If the runner is killed, a small watcher ends `passt`, and only then the `nft`.** The kernel
+  does not end `passt` with the runner, as it does QEMU: AppArmor switches that off.
+- **All qubes have the same addresses.** Each is alone with its `passt`.
+
+Known limits:
+
+- **A gap when the `nft` is killed.** The rule is gone at once, and `passt` until the runner has
+  ended it: 7 to 39 ms in 30 trials on Ubuntu 26.04 while other VMs ran. In that time a qube can
+  reach the computer and the home network.
+- **That gap has no fixed limit.** Only the main loop of the runner watches the `nft`. If the runner
+  hangs or is stopped and the `nft` is killed too, `passt` runs on without the rule: in a test with
+  SIGSTOP still after 6 seconds. It ended when the runner continued. This needs two faults at once.
+- When the runner is killed there is no such gap: in 30 trials the rule was still there when
+  `passt` had ended, 4 to 9 ms after the kill. If the watcher is killed at the same moment, there
+  is one.
+- Very long DNS answers fail, because they need DNS by TCP. Ubuntu's resolver switches off its TCP
+  port when it has very many connections, so a hostile qube could cause that. (read)
+- A home or work network with public addresses is not recognised as private.
+- Through DNS a qube can ask for names of the home network, although it cannot reach them.
+- A hostile qube can use up free UDP ports of Ubuntu. A hijacked `passt` could reach other qubes
+  over vsock, like a hijacked QubesDB daemon.
 
 ## Test levels
 
