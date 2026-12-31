@@ -40,7 +40,7 @@ such windows on your own desktop.
 `make`, which builds the programs for windows too and names the packages that are missing. Its part
 `anyqube` uses `./bin/anyqube` with the real `sudo`, which must not ask for a password there. Two checkouts can run it, or `make test-vm`, at the same time.
 
-`make test-template` needs `qemu-system-x86`, `gcc`, `cpio`, `rpm`, `kmod`, `e2fsprogs` and
+`make test-template` needs `qemu-system-x86`, `gcc`, `cpio`, `curl`, `rpm`, `kmod`, `e2fsprogs` and
 network access. It is slow without KVM. It deletes `build/template`, downloads the packages
 once and unpacks them twice.
 
@@ -56,21 +56,29 @@ in that directory. `make test-runner-fedora` also keeps there what it downloads.
 ## Record the video of README.md
 
 ```
-make video    # about 5 minutes, and a download of 860 MB
+make video    # about 6 minutes, and a download of 860 MB
 ```
 
-It types the commands of the guide in [README.md](README.md#try-a-program-and-throw-it-away) on a virtual
-screen and replaces `video/try.gif` and `video/try.txt`. Commit both. Run it when `make test` says that the
-commands of the guide changed, or when the programs look different.
+It types the commands of the guide in
+[README.md](README.md#try-a-fedora-program-in-a-qube-and-throw-it-away) on a virtual screen and replaces
+`video/try.gif` and `video/try.txt`. Commit both. Run it when `make test` says that the commands or titles of the
+guide changed, or when the programs look different.
 
 - It needs what the guide needs, and `ffmpeg`, `xdotool`, `openbox`, `xterm`, `xvfb` and
   `fonts-dejavu-core`. They are only for the recording.
 - `sudo` must not ask for a password, and no qube may run on this computer.
-- It works in a fresh copy of the checkout in `build/video` and shows it as `/home/you/anyqube`. It uses neither
-  your desktop nor your qubes, and shows no name of a user or computer.
-- `PACKAGES=build/packages make video` copies downloaded packages from there, see above.
-- The marks `<!-- video: ... -->` in README.md say where each block is typed. For another story, change
-  `video/record.py` too.
+- Two things in the video are not as on a new computer: `sudo apt install` really runs, but the packages must be
+  there already, so it installs nothing; and `git clone` shows the address on GitHub, but gets the files of
+  this checkout.
+- What `apt` changes stays in memory. It uses the sources of Ubuntu without the mirror of this computer, because
+  that can show its country.
+- It works in `build/video` and shows that as `/home/you`. It uses neither your desktop nor your qubes, and shows
+  no name of a user or computer.
+- `PACKAGES=$PWD/build/packages make video` copies downloaded packages from there, see above. This is only a trial:
+  it writes `build/video/new.gif` and keeps the video of README.md, which must show the download.
+- The marks `<!-- video: ... -->` in README.md say where each block is typed, and the titles come from its headings.
+  The subtitles are in `video/record.py`. For another story, change that file too.
+- Each subtitle and title gets 1 second for every 2 words, and at least 3, before anything moves.
 - If a step fails, it names the step, stops the qube and keeps the old video.
 
 ## Build what a VM needs

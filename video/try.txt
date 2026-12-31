@@ -1,10 +1,21 @@
 # What video/try.gif shows, and its SHA-256. "make video" writes both files.
-first terminal: make
-first terminal: ./bin/anyqube create test-qube
-first terminal: ./bin/anyqube start test-qube
-second terminal: ./bin/anyqube run test-qube xterm
+title: Try a Fedora program in a qube, and throw it away
+title: 1. Install
+title: 2. Create and start a qube
+title: 3. Install a program in it (xeyes)
+title: 4. Tidy up
+packages: sudo apt update
+packages: sudo apt install make gcc git curl cpio rpm kmod e2fsprogs pkg-config libc6-dev libsystemd-dev libx11-dev libx11-xcb-dev libxext-dev libxcb1-dev libxcb-shm0-dev libxcb-util-dev libpng-dev libnotify-dev libconfig-dev qemu-system-x86 passt nftables tmux
+download: git clone https://github.com/anyqube/anyqube.git
+PATH: echo 'export PATH="$HOME/anyqube/bin:$PATH"' >> ~/.bashrc
+PATH: source ~/.bashrc
+build: cd anyqube
+build: make
+create and start: anyqube create test-qube
+create and start: anyqube start test-qube
+second terminal: anyqube run test-qube xterm
 window of Fedora: sudo dnf install xeyes
 window of Fedora: xeyes
-first terminal, after Ctrl-C: ./bin/anyqube list
-first terminal, after Ctrl-C: ./bin/anyqube delete test-qube
-77fb29e52d322854c7109e42d8bbcd1cee708a51029f26e5b1773c3131e285f5
+tidy up: anyqube list
+tidy up: anyqube delete test-qube
+1d37f82f1319228814051307b0d52011cb755664f21747d3fc9c1335cf76100a
