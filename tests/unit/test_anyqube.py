@@ -99,7 +99,8 @@ class AnyQube(unittest.TestCase):
         with self.running("two"):
             lines = [line.split()[:2] for line in self.call("list").splitlines()]
         self.assertEqual(lines, [["half", "incomplete:"], ["one", "stopped"], ["two", "running"]])
-        self.assertEqual(self.call("list").count("stopped"), 2)
+        with disks.open_locked(self.qubes / "one/private.img", "rb", fcntl.LOCK_SH):
+            self.assertEqual(self.call("list").count("stopped"), 2)  # another list looks at it too
 
     def test_delete_asks(self):
         self.call("create", "work", "--disk", "256M")
@@ -156,9 +157,28 @@ class AnyQube(unittest.TestCase):
                 shutil.copy(self.qubes / "other/private.img", self.home / "new")
                 disk = (self.home / "new").rename(self.qubes / name / "private.img")
                 with self.running(name):
-                    self.assertIn("changed", process.communicate("yes\n", 30)[0])
+                    self.assertIn(f"private disk of {name} was changed", process.communicate("yes\n", 30)[0])
                 self.assertNotEqual(process.returncode, 0)
                 self.assertTrue(disk.exists())
+
+    def test_delete_waits_for_its_turn(self):
+        self.call("create", "work", "--disk", "256M")
+        for name, said in ("work", "deleted work"), ("half", "half is already gone"):
+            (self.qubes / name).mkdir(exist_ok=True)
+            turn = os.open(self.qubes, os.O_RDONLY)
+            fcntl.flock(turn, fcntl.LOCK_EX)
+            with self.subTest(name), self.start("delete", name) as process:
+                process.stdin.write("yes\n")
+                process.stdin.flush()
+                try:
+                    with self.assertRaises(subprocess.TimeoutExpired):
+                        process.wait(1)
+                    self.assertTrue((self.qubes / name).exists())
+                    if name == "half":  # as if the one before had deleted it
+                        (self.qubes / name).rmdir()
+                finally:
+                    os.close(turn)
+                self.assertIn(said, process.communicate(timeout=30)[0])
 
     def test_delete_names_what_is_wrong_with_the_disk(self):
         for name, make in ("pipe", os.mkfifo), ("folder", os.mkdir):
@@ -201,7 +221,8 @@ class AnyQube(unittest.TestCase):
             with self.subTest(arguments):
                 done = subprocess.run(
                     [sys.executable, "-c", code, TOP / "bin/anyqube", *arguments], text=True,
-                    env={**os.environ, "HOME": str(self.home)}, capture_output=True, check=False)
+                    env={**os.environ, "HOME": str(self.home)}, capture_output=True, check=False,
+                    stdin=subprocess.DEVNULL)
                 self.assertEqual(done.returncode, 1)
                 self.assertIn("without sudo", done.stderr)
         self.assertFalse(self.qubes.exists())
