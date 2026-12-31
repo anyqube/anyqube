@@ -90,6 +90,28 @@ class Guid(unittest.TestCase):
                          [False, False, True, False])
         windows.close()
 
+    def test_a_dead_window_program_is_never_ready(self):
+        windows, _ = self.windows()
+        windows.connected = True
+        windows.process.kill()
+        windows.process.wait()
+        self.assertFalse(windows.ready(True))
+        windows.close()
+
+    def test_a_screen_that_is_not_there(self):
+        for command, good, bad in (("", "--console", "your desktop"),
+                                   ("1", "your desktop", "--console")):
+            windows, _ = self.windows()
+            windows.process.kill()
+            windows.process.wait()
+            with mock.patch.dict(os.environ, ANYQUBE_COMMAND=command), \
+                    mock.patch("time.monotonic", side_effect=[100, 102]):
+                self.assertIsNone(windows.news())
+                said = windows.news()
+            self.assertIn("screen :1 ended with code -9", said)
+            self.assertIn(good, said)
+            self.assertNotIn(bad, said)
+
     def test_a_lost_line_delays_ready(self):
         windows, _ = self.windows()
         windows.connected = True

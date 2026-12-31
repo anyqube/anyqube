@@ -85,17 +85,22 @@ video:
 
 $(B):
 	mkdir -p $@
-# First of all, so that a missing package gives a message that helps.
+# First of all, so that a missing package gives a message that helps, and nothing is downloaded
+# before. Also with -j. The tests need fewer packages, so they do not check these.
 $(B)/packages-checked: runner/packages.py | $(B)
 	runner/packages.py
 	touch $@
+ifeq ($(filter-out all,$(MAKECMDGOALS)),)
+$(B)/template/done $(PROGRAMS)/done $(PROGRAMS)/initrd $(B)/libvchan.so $(B)/libxengnttab.so $(B)/template_init: | $(B)/packages-checked
+endif
 # These files are in the directories that they stand for, so they are gone when those are.
 $(B)/template/done: $(addprefix template/,fetch.sh modules.sh verify.sh unpacked.sha256) $(wildcard template/keys/*)
 	$(if $(PACKAGES),mkdir -p $(PACKAGES))
 	template/fetch.sh $(B)/template $(PACKAGES)
 	touch $@
-# In a new directory, because a running qube still uses the files of the old one.
-$(PROGRAMS)/done: tests/qubesdb/build.sh tests/qrexec/build.sh tests/windows/build.sh $(wildcard patches/*/*) $(B)/libvchan.so
+# In a new directory, because a running qube still uses the files of the old one. Makefile: an update
+# can add a program here, and a checkout that was built before must get it.
+$(PROGRAMS)/done: Makefile tests/qubesdb/build.sh tests/qrexec/build.sh tests/windows/build.sh $(wildcard patches/*/*) $(B)/libvchan.so
 	SYSTEMD=1 tests/qubesdb/build.sh
 	HOST_ONLY=1 tests/qrexec/build.sh
 	tests/windows/build.sh

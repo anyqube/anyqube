@@ -189,6 +189,9 @@ def full_settings(folder, windows=None):
             or not all(isinstance(value, kinds[key]) for key, value in chosen.items())):
         raise Refused(f"{path} may hold only version and memory, as whole numbers, network and "
                       "windows, as true or false, and label, the name of a color")
+    if chosen.get("label", "red") not in guid.LABELS:
+        raise Refused(f"{path}: label is {chosen['label']!r}, but it must be one of these colors: "
+                      + ", ".join(guid.LABELS))
     if windows is not None:
         chosen["windows"] = windows
     template = SHOWN / "checkout/build/template"

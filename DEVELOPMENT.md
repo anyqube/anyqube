@@ -35,10 +35,10 @@ such windows on your own desktop.
 
 `make test-runner-windows` needs what `make test-vm` and `make test-windows` need, except `gdb`.
 
-`make test-runner-fedora` starts the template with the runner. It needs what `make test-vm` and
-`make test-template` need, and `passt`, `nftables`, `iproute2` and `tmux`. Its part `anyqube` uses
-`./bin/anyqube` with the real `sudo`, which must not ask for a password there. Its part `xterm` also
-needs what `make test-windows` needs. Two checkouts can run it, or `make test-vm`, at the same time.
+`make test-runner-fedora` starts the template with the runner. It needs what `make test-vm`,
+`make test-template` and `make test-windows` need, and `passt`, `nftables`, `iproute2` and `tmux`: it runs
+`make`, which builds the programs for windows too and names the packages that are missing. Its part
+`anyqube` uses `./bin/anyqube` with the real `sudo`, which must not ask for a password there. Two checkouts can run it, or `make test-vm`, at the same time.
 
 `make test-template` needs `qemu-system-x86`, `gcc`, `cpio`, `rpm`, `kmod`, `e2fsprogs` and
 network access. It is slow without KVM. It deletes `build/template`, downloads the packages

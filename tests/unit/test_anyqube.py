@@ -291,6 +291,25 @@ class AnyQube(unittest.TestCase):
         self.assertEqual({k: v for k, v in self.files().items() if "__pycache__" not in k},
                          {k: v for k, v in before.items() if "__pycache__" not in k})
 
+    def test_every_color(self):
+        top = self.checkout()
+        for color in "red", "orange", "yellow", "green", "gray", "blue", "purple", "black":
+            self.call("create", color, "--disk", "256M", "--color", color)
+            self.assertEqual(self.settings(color)["label"], color)
+            self.assertIn(f'\\"label\\": \\"{color}\\"', self.call("start", color, top=top))
+        self.assertIn("invalid choice", self.call("create", "x", "--color", "pink", works=False))
+        self.assertFalse((self.qubes / "x").exists())
+
+    def test_an_unknown_color_never_reaches_sudo(self):
+        top = self.checkout()
+        self.call("create", "work", "--disk", "256M")
+        settings = self.qubes / "work/settings.json"
+        settings.write_text('{"version": 1, "label": "pink"}', encoding="utf-8")
+        for options in (), ("--no-windows",):
+            said = self.call("start", *options, "work", works=False, top=top)
+            for text in str(settings), "pink", "purple":
+                self.assertIn(text, said)
+
     def test_start_without_a_screen(self):
         top = self.checkout()
         self.call("create", "work", "--disk", "256M")

@@ -175,11 +175,6 @@ Known limits:
 
 ## What does not work yet
 
-Still to do for version 0.1, a Fedora qube with network and windows:
-
-- [ ] Test a real Fedora program in its window
-  ([#113](https://github.com/anyqube/anyqube/issues/113))
-
 [All open issues of 0.1](https://github.com/anyqube/anyqube/issues?q=is%3Aopen+milestone%3A%220.1+Fedora+with+network+and+windows%22)
 
 ## Next milestones
