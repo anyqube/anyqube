@@ -25,7 +25,7 @@ class Network(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.folder = pathlib.Path(folder.name)
-        self.log, self.children = self.folder / "log", []
+        self.log, self.children, self.stopped = self.folder / "log", [], []
         for patch in (mock.patch.dict(os.environ, {"PATH": f"{folder.name}:{os.environ['PATH']}"}),
                       mock.patch.object(lockdown, "passt_identity", return_value={})):
             patch.start()
@@ -47,8 +47,22 @@ class Network(unittest.TestCase):
         cp {rule} {self.log}; echo "$@" >> {self.log}; exec sleep 60""")
 
     def spawn(self, arguments, fds=(), passt_of=None, outlives=False, **options):
-        self.children.append(subprocess.Popen(arguments, pass_fds=fds, **options))
-        return self.children[-1]
+        child = subprocess.Popen(arguments, pass_fds=fds, **options)
+        self.children.append(child)
+        if "--interactive" in arguments:
+            stop = child.send_signal  # kill and terminate use it too
+
+            def note(number):
+                self.stopped.append(self.passt_runs())
+                stop(number)
+            child.send_signal = note
+        return child
+
+    def passt_runs(self):
+        """Whether a passt runs, without collecting it. Each stop of an nft notes this."""
+        ended = os.WEXITED | os.WNOHANG | os.WNOWAIT
+        return any(child.returncode is None and not os.waitid(os.P_PID, child.pid, ended)
+                   for child in self.children if "--foreground" in child.args)
 
     def connect(self):
         ours, theirs = socket.socketpair()
@@ -113,11 +127,54 @@ class Network(unittest.TestCase):
             pair[number].wait()
             connection.look()
             self.assertIsNotNone(pair[1].returncode)
+            self.assertEqual(self.stopped.pop(), False)  # the rule went after passt
             pair[0].wait(10)
             self.assertEqual((connection.watched, connection.news()), ([], None))
             connection.since -= 1
             self.assertIn(f"without network, because its {name} ended", connection.news())
             self.assertIsNone(connection.news())
+
+    def test_a_normal_end_stops_passt_before_the_rule(self):
+        self.programs()
+        found = []
+
+        def start(spawn, *_):
+            spawn(["sleep", "60"])  # the VM
+            return None, lambda: None, lambda *_: found.append(self.passt_runs()) or 0
+
+        def spawner(_lock, children):
+            self.children = children
+
+            def spawn(arguments, *fds, lock_down=None, **options):
+                return self.spawn(["true"] if arguments[0] == "qubesdb-cmd" else arguments,
+                                  *fds, **options)
+            return spawn
+        with mock.patch.multiple(run, STATE=str(self.folder), spawner=spawner,
+                                 take_lock=mock.Mock(), find_qubesdb=mock.Mock(),
+                                 host_zone=lambda: "UTC", start_qubesdb=mock.Mock(),
+                                 claim_cid=lambda: (None, 5)), \
+                mock.patch.multiple(lockdown, prepare_sockets=mock.Mock(),
+                                    remove_sockets=mock.Mock(), identity=mock.Mock()), \
+                mock.patch.object(qemu, "start", start), mock.patch.object(signal, "signal"):
+            self.assertEqual(run.run("work", {"network": True}, None), 0)
+        self.assertEqual((found, self.stopped), ([True], [False]))
+        self.assertEqual([child for child in self.children if child.returncode is None], [])
+
+    def test_the_watcher_waits_for_passt(self):
+        """Here its signal is lost, so passt goes on. The watcher must go on too, because the
+        rule goes when it ends."""
+        code = ("import runpy, signal, sys\n"
+                "signal.pidfd_send_signal = lambda *_: print('sent', flush=True)\n"
+                "runpy.run_path(sys.argv[2])")
+        passt = self.spawn(["sleep", "60"])
+        with open(os.pidfd_open(passt.pid), "rb", buffering=0) as file:
+            watcher = self.spawn([sys.executable, "-c", code, str(file.fileno()), network.WATCHER],
+                                 (file.fileno(),), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
+        self.assertEqual(watcher.stdout.readline(), b"sent\n")
+        with self.assertRaises(subprocess.TimeoutExpired):
+            watcher.wait(1)
+        passt.kill()
+        self.assertEqual(watcher.wait(10), 0)
 
     def test_the_runner_is_killed(self):
         """Here nothing ties passt to the runner, just as with AppArmor."""
