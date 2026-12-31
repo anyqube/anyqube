@@ -1089,7 +1089,9 @@ def xorg():
     for client in old, new:
         client.stdin.close()
         client.wait(30)
-    time.sleep(2)  # after its last program the X server resets, and opens the memory again
+    # After its last program the X server resets. It starts its extensions and opens the memory again.
+    starts = "grep -c 'Initializing extension MIT-SHM' /home/user/.local/share/xorg/Xorg.0.log"
+    check("the X server resets", wait_for(lambda: root("a", starts) == "2", 20))
     draws("pictures")
     check("  and also after its reset",
           root("a", "systemctl show -P MainPID anyqube-xorg") == pid)
