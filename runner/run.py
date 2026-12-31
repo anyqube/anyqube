@@ -18,6 +18,7 @@ import os
 import pathlib
 import random
 import re
+import shlex
 import shutil
 import signal
 import socket
@@ -123,12 +124,33 @@ def host_zone(link="/etc/localtime", zones="/usr/share/zoneinfo"):
     raise Refused(f"unknown time zone: {link} is not a link to a zone in {zones}")
 
 
-def qube_settings(name, zone):
+def host_keyboard(path="/etc/default/keyboard"):
+    """The keyboard layout of this computer as LAYOUT+VARIANT+OPTIONS, which Fedora expects.
+    Fedora puts these into a command, so only harmless characters may pass."""
+    try:
+        with open(path, encoding="utf-8") as file:
+            text = file.read(MAX_SETTINGS)
+        words = dict(word.split("=", 1) for word in shlex.split(text, comments=True) if "=" in word)
+        layout = "+".join(words.get(f"XKB{key}", "") for key in ("LAYOUT", "VARIANT", "OPTIONS"))
+        if len(layout) <= 200 and re.fullmatch(
+                r"[A-Za-z0-9_][A-Za-z0-9_,-]*\+([A-Za-z0-9_,][A-Za-z0-9_,-]*)?"
+                r"\+([A-Za-z0-9_,][A-Za-z0-9_,:-]*)?", layout):
+            return layout.rstrip("+")
+        why = "it names no layout that can be used"
+    except (OSError, ValueError) as error:
+        why = error
+    qemu.say(f"cannot use the keyboard layout from {path}: {why}. The qube gets the American one")
+    return "us"
+
+
+def qube_settings(name, zone, keyboard=None):
     """What Fedora must have before it mounts the private disk. The settings file cannot
-    change these: with the persistence "full", Fedora would relabel itself and power off."""
+    change these: with the persistence "full", Fedora would relabel itself and power off.
+    keyboard comes from host_keyboard, or is None for a qube without windows."""
+    windows = {"/default-user": "user", "/qubes-gui-domain-xid": "0", "/keyboard-layout": keyboard}
     return {"/name": name, "/qubes-timezone": zone, "/qubes-vm-type": "AppVM",
             "/qubes-vm-persistence": "rw-only", "/qubes-service/meminfo-writer": "0",
-            "/qubes-gui-enabled": "False",
+            "/qubes-gui-enabled": str(bool(keyboard)), **(windows if keyboard else {}),
             "/qubes-random-seed": base64.b64encode(os.urandom(64)).decode()}
 
 
@@ -250,6 +272,7 @@ def run(name, settings, console):
     cards, connection, desktop = (None, None), None, None
     program, zone = find_qubesdb(), host_zone()
     screen = guid.find() if settings.get("windows") else None
+    keyboard = host_keyboard() if settings.get("windows") else None
     qrexec = shutil.which("qrexec-daemon")
     if "private" in settings and not qrexec:
         raise Refused("qrexec-daemon is not in PATH")
@@ -277,7 +300,7 @@ def run(name, settings, console):
             windows, cards[0])
         daemons = {"QubesDB": start_qubesdb(spawn, program, name, cid)}
         if spawn(["qubesdb-cmd", "-c", "write", "-d", name,
-                  *itertools.chain(*qube_settings(name, zone).items()),
+                  *itertools.chain(*qube_settings(name, zone, keyboard).items()),
                   *(itertools.chain(*network.SETTINGS.items()) if cards[0] else ())]).wait(10):
             raise Refused("could not write the settings to QubesDB")
         if cards[0]:
