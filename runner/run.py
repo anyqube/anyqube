@@ -307,7 +307,7 @@ def run(name, settings, console):
                                            lockdown.identity(cid)["group"])
         _, resume, wait = qemu.start(
             functools.partial(spawn, lock_down=cid), settings, vhost, cid, console, files,
-            windows, cards[0])
+            windows, cards[0], name)
         daemons = {"QubesDB": start_qubesdb(spawn, program, name, cid)}
         if spawn(["qubesdb-cmd", "-c", "write", "-d", name,
                   *itertools.chain(*qube_settings(name, zone, keyboard).items()),
@@ -331,7 +331,7 @@ def run(name, settings, console):
             for number in STOP_SIGNALS:
                 signal.signal(number, asked)
         resume()
-        print(f"{name} is running with CID {cid}", flush=True)
+        qemu.say(f"{name} is running with CID {cid}", 1)
         result = wait(daemons, signals, connection, desktop, start)
         if desktop and desktop.told and not desktop.connected:
             return f"{result}. {guid.advice(name, settings)}"
@@ -379,4 +379,9 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    ENDED = main()
+    if isinstance(ENDED, str):  # sys.exit() would write it, and could wait for the terminal
+        qemu.say(ENDED)
+        ENDED = 1
+    qemu.finish()
+    sys.exit(ENDED)

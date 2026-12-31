@@ -14,6 +14,21 @@ exec -a fsck.ext4 /etc/anyqube-fsck "$@"
 """
 
 
+def slow_check(base, etc, script):
+    """Puts this script in front of the program that repairs the private disk, the real one of the
+    template."""
+    table = subprocess.check_output(["partx", "-g", "-o", "START", "-n", "3",
+                                     base.FIX["template"]], text=True)
+    # All names of this program are one file, which the script replaces. So keep a copy.
+    subprocess.run(["debugfs", "-R", f"dump /usr/sbin/e2fsck {etc}/anyqube-fsck",
+                    f"{base.FIX['template']}?offset={int(table) * 512}"], check=True)
+    (etc / "anyqube-fsck").chmod(0o755)
+    program = etc.parent / "usr/sbin/fsck.ext4"
+    program.parent.mkdir(parents=True)
+    program.write_text(script, encoding="utf-8")
+    program.chmod(0o755)
+
+
 def run(base):  # pylint: disable=too-many-locals
     check, Qube = base.check, base.Qube
     base.use_template()
@@ -24,19 +39,6 @@ def run(base):  # pylint: disable=too-many-locals
         folder.mkdir()
         (folder / "50_test.conf").write_text(
             "[Service]\nExecStart=\nExecStart=/usr/bin/sleep infinity\n", encoding="utf-8")
-
-    def slow(etc):
-        """The repair of the private disk takes long. It is the real one of the template."""
-        table = subprocess.check_output(["partx", "-g", "-o", "START", "-n", "3",
-                                         base.FIX["template"]], text=True)
-        # All names of this program are one file, which the script replaces. So keep a copy.
-        subprocess.run(["debugfs", "-R", f"dump /usr/sbin/e2fsck {etc}/anyqube-fsck",
-                        f"{base.FIX['template']}?offset={int(table) * 512}"], check=True)
-        (etc / "anyqube-fsck").chmod(0o755)
-        program = etc.parent / "usr/sbin/fsck.ext4"
-        program.parent.mkdir(parents=True)
-        program.write_text(SLOW, encoding="utf-8")
-        program.chmod(0o755)
 
     first, second = base.new_private("a", "256M"), base.new_private("b", "256M")
     subprocess.run(["debugfs", "-w", "-f", "-", second], check=True, capture_output=True,
@@ -52,7 +54,7 @@ def run(base):  # pylint: disable=too-many-locals
                      f"import guid, qemu\nguid.WAIT = qemu.STOP_SECONDS = {SHORT}\n"
                      "runpy.run_path('/mnt/runner/run.py', run_name='__main__')\n", encoding="utf-8")
     quick.chmod(0o755)
-    late = {"program": quick, "initrd": base.initrd("slow", slow), "windows": True, "label": "red",
+    late = {"program": quick, "initrd": base.initrd("slow", lambda etc: slow_check(base, etc, SLOW)), "windows": True, "label": "red",
             "window_memory": 64}
     third = base.new_private("c", "256M")
     began = time.monotonic()
@@ -81,6 +83,7 @@ def run(base):  # pylint: disable=too-many-locals
            "within 60 seconds. The qube is being stopped. Start it again.\n")
     check("  and it was stopped cleanly", "stopped cleanly because it does not take commands"
           in a.said() and not base.needs_recovery(first))
+    check("  and shows no failure of the stop", "FAILED" not in a.said())
     check("  and the console has the journal of Fedora", "qubes-qrexec-agent.service: start "
           "operation timed out" in a.log.read_text(errors="replace"))
 
