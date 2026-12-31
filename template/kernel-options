@@ -4,3 +4,5 @@
 systemd.unit=multi-user.target
 # It would grow the root file system on a Xen disk that does not exist here.
 systemd.mask=qubes-rootfs-resize.service
+# It would ask another qube of Qubes OS for the time. There is none here, and the clock is right.
+systemd.mask=qubes-sync-time.timer

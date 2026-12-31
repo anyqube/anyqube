@@ -249,8 +249,9 @@ free, a second daemon starts, and the qube moves to it when the first one stops.
 - **Calls between two qubes are not supported.** vsock connects a qube only with the host.
   An empty target and `@default` are refused too.
 - **We ship no rules, so every call is refused.** The runner gives `qrexec-daemon` no rule file
-  and passes on no variable that could name one. Fedora asks for the time after the start and
-  every 6 hours; this is refused too, so `qubes-sync-time` fails.
+  and passes on no variable that could name one. Fedora would ask another
+  qube for the time after the start and every 6 hours. `template/kernel-options` switches off that
+  timer, `qubes-sync-time.timer`.
 - **The runner starts one `qrexec-daemon` for each qube with disks**, as the user
   0x70020000 + CID without extra rights. A service that a qube may call would run as this user.
 - **Its socket is in `/run/anyqube-qrexec/NAME`, which only this user can enter.** qrexec opens
