@@ -294,7 +294,7 @@ Without `"network": true` a qube has no network card, no `passt` and no firewall
   forwarding. It has no rights, uses IPv4 only and opens no port to others.
 - **A firewall rule for the user of this `passt` lets it reach only the internet.** Refused are
   the computer itself, private, link-local and multicast addresses, and IPv6. The one exception is
-  DNS by UDP to Ubuntu's own resolver, 127.0.0.53. DNS by TCP is refused, so very long answers fail.
+  DNS by UDP to Ubuntu's own resolver, 127.0.0.53. DNS by TCP is refused.
 - **The rule belongs to a running `nft`, in a table named after the CID.** So `nft flush ruleset`
   does not remove it, and it cannot be left over. It is there before `passt` starts, because what
   `passt` opens earlier would stay open.
@@ -307,7 +307,14 @@ Without `"network": true` a qube has no network card, no `passt` and no firewall
 
 Known limits:
 
-- When the `nft` is killed, the rule is gone some milliseconds before `passt` is: 19 in a trial.
+- **A gap when the `nft` is killed.** The rule is gone at once, and `passt` until the runner has
+  ended it: 7 to 39 ms in 30 trials on Ubuntu 26.04 while other VMs ran. In that time a qube can
+  reach the computer and the home network.
+- When the runner is killed there is no such gap: in 30 trials the rule was still there when
+  `passt` had ended, 4 to 9 ms after the kill. If the watcher is killed at the same moment, there
+  is one.
+- Very long DNS answers fail, because they need DNS by TCP. Ubuntu's resolver switches off its TCP
+  port when it has very many connections, so a hostile qube could cause that. (read)
 - A home or work network with public addresses is not recognised as private.
 - Through DNS a qube can ask for names of the home network, although it cannot reach them.
 - A hostile qube can use up free UDP ports of Ubuntu. A hijacked `passt` could reach other qubes
