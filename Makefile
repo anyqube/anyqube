@@ -14,9 +14,8 @@ test: $(B)/unit_hello $(B)/unix_client $(B)/unit_vchan $(B)/vchan_host $(B)/unit
 	python3 -m unittest discover -s tests/unit -v
 	for f in tests/vsock/*.sh tests/memory/run.sh tests/qubesdb/*.sh tests/qrexec/*.sh tests/runner/*.sh tests/runner/network-files/etc/*.sh tests/passt/run.sh scripts/*.sh template/*.sh template/files/etc/*.sh tests/template/*.sh tests/template/files/etc/*.sh; do bash -n $$f || exit 1; done
 
-test-vm: $(B)/init $(B)/vchan_host $(B)/libvchan.so $(B)/memory.cpio
+test-vm: $(B)/init $(B)/vchan_host $(B)/libvchan.so
 	tests/vsock/run.sh
-	tests/memory/run.sh
 	SYSTEMD=1 tests/qubesdb/build.sh # the runner needs a daemon that stays its child
 	$(CC) $(CFLAGS) -Itests/vsock -I$(QDB)/include tests/runner/guest.c \
 		-L$(QDB)/client -lqubesdb -o $(B)/runner_test
@@ -24,7 +23,7 @@ test-vm: $(B)/init $(B)/vchan_host $(B)/libvchan.so $(B)/memory.cpio
 	HOST_ONLY=1 tests/qrexec/build.sh # the runner starts qrexec-daemon for a VM with disks
 	tests/runner/run.sh disks
 
-test-memory: $(B)/memory.cpio
+test-memory: $(B)/memory.cpio # nothing may run beside it, so test-vm does not start it
 	tests/memory/run.sh
 
 test-qubesdb: $(B)/libvchan.so $(B)/standin.so
