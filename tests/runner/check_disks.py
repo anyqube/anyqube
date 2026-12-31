@@ -687,12 +687,15 @@ class Screen:
     def type(self, data):
         os.write(self.ours, data)
 
+    def read(self):
+        while select.select([self.ours], [], [], 0)[0]:
+            data = os.read(self.ours, 65536)
+            self.seen, self.all = self.seen + data, self.all + data
+
     def shows(self, what, text, seconds=20):
         """Waits until the terminal received this. Forgets everything up to it."""
         def found():
-            while select.select([self.ours], [], [], 0)[0]:
-                data = os.read(self.ours, 65536)
-                self.seen, self.all = self.seen + data, self.all + data
+            self.read()
             return text in self.seen
         ok = wait_for(found, seconds)
         check(f"{what}: {text!r}" + ("" if ok else f" is not in {self.seen!r}"), ok)
@@ -702,8 +705,10 @@ class Screen:
         check("  and the terminal has its old screen and settings", b"\x1b[?1049l" in self.all
               and termios.tcgetattr(self.theirs) == self.before)
 
-    def last_line(self):
-        """Lets another tmux draw everything that arrived here, and returns its last line."""
+    def drawn(self):
+        """Lets another tmux draw everything that arrived here, and returns its 24 lines."""
+        self.read()
+        (RUN / "drawn").unlink(missing_ok=True)
         (RUN / "arrived").write_bytes(self.all)
         tmux = ["tmux", "-f", "/dev/null", "-S", RUN / "judge"]
         subprocess.run([*tmux, "new-session", "-d", "-x", "80", "-y", "24", ";", "set", "status",
@@ -713,7 +718,7 @@ class Screen:
         time.sleep(0.5)
         lines = subprocess.check_output([*tmux, "capture-pane", "-p"], text=True).split("\n")
         subprocess.run([*tmux, "kill-server"], check=True)
-        return lines[23]
+        return lines[:24]
 
 
 BECOME = """import os, sys
@@ -747,6 +752,194 @@ def tmux_alone():
     screen.type(b"\r")
     check("  and ends without an error", client.wait(10) == 0)
     screen.shows("  and says so", b"[exited]")
+    screen.restored()
+    check("  and nothing of that user is left", wait_for(lambda: not processes_of(user), 10))
+    lockdown.remove_qrexec("alone")
+
+
+UP, DOWN = b"\x1b[<64;5;7M", b"\x1b[<65;5;7M"  # the wheel, as a terminal reports it
+# What each key does while scrolled back, apart from the letters. Everything else does nothing.
+BACK = "send-keys -X cancel"
+KEYS = {
+    "root WheelUpPane": """if-shell -F "#{mouse_any_flag}" "send-keys -M" "if-shell -F """
+                        """'#{alternate_on}' 'send-keys -N 3 Up' """
+                        """'copy-mode -e ; send-keys -X -N 3 scroll-up'\"""",
+    "root WheelDownPane": """if-shell -F "#{mouse_any_flag}" "send-keys -M" "if-shell -F """
+                          """'#{alternate_on}' 'send-keys -N 3 Down'\"""",
+    "copy-mode WheelUpPane": "send-keys -X -N 3 scroll-up",
+    "copy-mode WheelDownPane": "send-keys -X -N 3 scroll-down",
+    "copy-mode Enter": BACK, "copy-mode Escape": BACK,
+    **{f"copy-mode {key}": rf"{BACK} \; send-keys {key}" for key in (
+        "Space", "BSpace", "Tab", "C-c", "C-d", "Up", "Down", "Left", "Right")}}
+LETTERS = [chr(code) for code in (*range(0x21, 0x7f), *range(0xc0, 0x180))]
+
+
+def ask_tmux(name, *arguments):
+    """Asks the tmux of the only terminal that is open in this qube."""
+    socket, = pathlib.Path(lockdown.QREXEC, name).glob("terminal-*/socket")
+    return subprocess.check_output(["tmux", "-u", "-S", socket, *arguments], text=True).rstrip()
+
+
+def position(name):
+    """How many lines it is scrolled back, or nothing."""
+    return ask_tmux(name, "display-message", "-p", "#{scroll_position}")
+
+
+def check_keys(name):
+    """Compares all tables of tmux, so one key more, less or changed is an error."""
+    expected = KEYS | {f"copy-mode {letter}": rf"{BACK} \; send-keys -H {letter.encode().hex(' ')}"
+                       for letter in LETTERS}
+    found = {}
+    for line in ask_tmux(name, "list-keys").splitlines():
+        table, key, does = re.fullmatch(r"bind-key +-T (\S+) +(\S+) +(.*)", line).groups()
+        found[f"{table} {key[1:] if len(key) == 2 and key[0] == chr(92) else key}"] = does
+    wrong = sorted(set(found.items()) ^ set(expected.items()))
+    check(f"tmux has exactly our {len(expected)} keys: {wrong}", not wrong)
+
+
+def scroll():
+    """The wheel, with a program in place of qrexec-client that runs the shell on this computer."""
+    user, folder = lockdown.FIRST_QREXEC + 1, lockdown.prepare_qrexec("alone", 1)
+    stand_in, lines = RUN / "stand-in", RUN / "lines"
+    stand_in.write_text('#!/bin/bash\nlast=${!#}\nexec bash -c "${last#*:}"\n')
+    stand_in.chmod(0o755)
+    lines.write_text("".join(f"line {number}.\n" for number in range(1, 3001)))
+    screen = Screen()
+    client = screen.start(
+        [sys.executable, "-c", BECOME, str(user), sys.executable, "-c",
+         "import os, sys; sys.path.insert(0, 'runner'); import terminal; sys.exit(terminal.run("
+         "*sys.argv[1:], {'PATH': os.environ['PATH']}))", str(stand_in), folder, "alone", "user"],
+        env={"PATH": os.environ["PATH"], "TERM": "xterm-256color"})
+    screen.shows("a shell without a qube", b"$ ")
+    check_keys("alone")
+
+    def at(expected):
+        return wait_for(lambda: position("alone") == expected, 10)
+
+    def back():
+        screen.type(UP)
+        check(f"the wheel scrolls back: {position('alone')}", at("3"))
+
+    def wheel(event):
+        for _ in range(700):
+            screen.type(event)
+            screen.read()
+
+    def named(what):
+        line = screen.drawn()[23]
+        check(f"  and the red line stays, {what}: {line!r}", line.strip() == "qube alone")
+
+    screen.type(f"cat {lines}\r".encode())
+    screen.shows("a long output", b"line 3000.")
+    size = int(ask_tmux("alone", "display-message", "-p", "#{history_size}"))
+    wheel(UP)  # tmux throws away a tenth when the history is full
+    check(f"the wheel goes back {position('alone')} lines", at(str(size)) and 1800 <= size <= 2000)
+    top = screen.drawn()[0]
+    check(f"  to the oldest one: {top!r}", top.startswith(f"line {2979 - size}. "))
+    named("scrolled back")
+    wheel(DOWN)
+    check("  and down to the end leads back", at(""))
+
+    back()
+    named("before the qube clears the screen")
+    screen.type(b"\x1b")
+    check("Escape leads back", at(""))
+    screen.type(f"cat {lines}; sleep 3; {HOSTILE}; touch {folder}/cleared; sleep 1000\r".encode())
+    screen.shows("the qube will clear the screen", b"line 3000.")
+    back()
+    check("  it has", wait_for(pathlib.Path(folder, "cleared").exists, 10))
+    time.sleep(0.5)
+    check("  and it is still scrolled back", at("3"))
+    named("after that")
+    screen.type(b"\x03")
+    check("Ctrl-C leads back", at(""))
+    screen.type(f"cat {lines}\r".encode())
+    screen.shows("  and ends the program", b"line 3000.")
+
+    keys = {**{letter.encode(): letter.encode() for letter in LETTERS},
+            **{key: key for key in (b" ", b"\x7f", b"\t", b"\x03", b"\x04", b"\x1b[A", b"\x1b[B",
+                                    b"\x1b[C", b"\x1b[D")}}
+    expected, typed = b"".join(keys), pathlib.Path(folder, "typed")
+    screen.type(f"stty raw -echo; echo raw $((1+1)).; dd bs=1 count={len(expected)} status=none "
+                f"of={typed}; stty sane; echo cooked $((2+2)).\r".encode())
+    screen.shows("a program reads all keys", b"raw 2.")
+    for key in b"\r", b"\x1b":
+        back()
+        screen.type(key)
+        check(f"{key} leads back", at(""))
+    for key in keys:  # tmux works through them in this order, so each comes while scrolled back
+        screen.type(UP + key)
+        screen.read()
+    wait_for(lambda: typed.stat().st_size == len(expected), 20)
+    check(f"each of {len(keys)} keys leads back and arrives: {typed.read_bytes()}",
+          typed.read_bytes() == expected and at(""))
+    screen.shows("  and Enter and Escape did not", b"cooked 4.")
+
+    paste = b"\x1b[200~echo one $((1+1)).\recho two $((1+1)).\r\x1b[201~"
+    screen.type(paste)
+    screen.shows("a marked paste arrives", b"echo two $((1+1)).")
+    screen.type(b"\x03")
+    back()
+    screen.read()
+    marks = re.findall(rb"\x1b\[\?2004([hl])", screen.all)
+    check("the terminal still has to mark a paste", marks and marks[-1] == b"h")
+    screen.type(paste)
+    time.sleep(1)
+    check("  and it is ignored while scrolled back", position("alone") == "3")
+    screen.type(b"\x1b")
+    check("  also afterwards", at(""))
+    screen.type(b"echo end $((3+3)).\r")
+    screen.shows("  where commands work", b"end 6.")
+    check("no pasted line ran", b"one 2." not in screen.all and b"two 2." not in screen.all)
+
+    def first():
+        return ask_tmux("alone", "capture-pane", "-p").split("\n")[0]
+    for program, leave in ("less", b"q"), ("vi", b":q!\r"):
+        screen.type(f"{program} {lines}\r".encode())
+        check(f"{program} starts", wait_for(lambda: first() == "line 1.", 10))
+        screen.type(DOWN * 12)  # in vi the cursor first goes to the last line
+        check("  and the wheel scrolls its text down",
+              wait_for(lambda: int(first()[5:-1]) > 10, 10) and position("alone") == "")
+        screen.type(UP * 24)
+        check("  and up", wait_for(lambda: first() == "line 1.", 10) and position("alone") == "")
+        screen.type(leave)
+        screen.type(b"echo left $((4+4)).\r")
+        screen.shows("  and it ends", b"left 8.")
+    screen.type(rb"printf '\033[?1000h\033[?1006h'; cat -v; printf '\033[?1000l'" + b"\r")
+    time.sleep(1)
+    screen.type(UP + b"\r")
+    screen.shows("a program that asks for the mouse gets the wheel", b"^[[<64;5;7M")
+    screen.type(b"\x03")
+
+    screen.type(f"cat {lines}; stty raw -echo; echo ready $((5+5)).; cat >/dev/null\r".encode())
+    screen.shows("a program ignores all keys", b"ready 10.")
+    # Those of tmux for its prompts, menus and windows, then each button with and without Ctrl
+    # and Alt: pressed, moved, released, and twice, in the text and on the red line.
+    others = [b"\x02:", b"\x02c", b"\x02?", b"\x13", b"\x12", b"\x1bx", b"\x1b[5~", b"\x1b[H",
+              b"\x1bOP", "\u0416".encode()]
+    clicks = [b"\x1b[<%d;%d;%d%c" % (button + more, 5 + moved, row, end)
+              for row in (7, 24) for button in (0, 1, 2) for changed in (0, 8, 16)
+              for more, moved, end in ((changed, 0, b"M"), (changed + 32, 4, b"M"),
+                                       (changed, 4, b"m")) * 2]
+    normal = screen.drawn()
+    for event in [*others, b":", b"/", b"?", *clicks]:
+        screen.type(event)
+    time.sleep(1)
+    now = screen.drawn()
+    check(f"no key and no click opens anything: {now}", now == normal and position("alone") == "")
+    back()
+    before = screen.drawn()
+    for event in [b"\x02", b"\x01", *others[3:], *clicks]:
+        screen.type(event)
+    time.sleep(1)
+    now = screen.drawn()
+    check(f"  also while scrolled back: {now}", now == before and position("alone") == "3")
+    for key in b":", b"/", b"?":
+        screen.type(key)
+        check(f"  and {key} only leads back", at("") and screen.drawn() == normal)
+        back()
+    client.terminate()
+    check(f"SIGTERM ends it: {client.wait(20)}", client.returncode == 255)
     screen.restored()
     check("  and nothing of that user is left", wait_for(lambda: not processes_of(user), 10))
     lockdown.remove_qrexec("alone")
@@ -796,11 +989,11 @@ def use_terminal():
     found = [line for line in lines if re.search(r"^ *\d+ [^Z]\S* +tmux", line)]
     check(f"tmux runs as the user of the daemon: {found}",
           len(found) == 2 and {line.split()[0] for line in found} == {str(user)})
-    sockets = list(pathlib.Path(lockdown.QREXEC, "a").glob("terminal-*/socket"))
-    keys = subprocess.run(["tmux", "-S", *sockets, "list-keys"], capture_output=True, check=False)
-    found = re.findall(rb"-T +(?:prefix|root) .*", keys.stdout)
-    check(f"  and has no keys of its own: {found} {keys.stderr}", len(sockets) == 1 and not found
-          and keys.returncode == 0)  # only those of its copy mode, which nothing can start
+    check_keys("a")
+    screen.type(b"seq 100\r")
+    screen.shows("a long output", b"100")
+    screen.type(UP)
+    check("  and the wheel shows its start", wait_for(lambda: position("a") == "3", 10))
     screen.type(b"echo go $((1+2)).; sleep 1000\r")
     screen.shows("a program runs", b"go 3.")
     screen.type(b"\x03")
@@ -824,7 +1017,7 @@ def use_terminal():
     screen.shows("  and it is drawn", b"sent 4.")
     check(f"  but no command reaches the terminal: {REACHES.findall(screen.all)}",
           not REACHES.search(screen.all))
-    line = screen.last_line()
+    line = screen.drawn()[23]
     check(f"  and the last line still shows the name: {line!r}", line.strip() == "qube a")
     client.terminate()
     check(f"SIGTERM ends the session: {client.wait(20)}", client.returncode == 255)
@@ -855,6 +1048,7 @@ def terminal():
     subprocess.run(["mount", "-t", "devpts", "-o", "mode=620,ptmxmode=666", "devpts", "/dev/pts"],
                    check=True)
     tmux_alone()
+    scroll()
     use_template()
     a = Qube("a", private=new_private("a", "256M"))
     check("Fedora runs commands", wait_for(lambda: a.runner.poll() is not None or
