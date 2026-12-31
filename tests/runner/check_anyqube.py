@@ -63,6 +63,17 @@ def check_windows(t, person, anyqube):
                                     "/proc/[0-9]*/comm | cut -d/ -f3)")[0] == 0
             and t.wait_for(lambda: corner() is None, 20))
     client.wait(20)
+    found = anyqube("run", "one", "sudo", "-n", "id", "-u")
+    t.check(f"sudo in the qube asks for no password: {found}", found[:2] == (0, b"0\n"))
+    found = anyqube("run", "one", "sudo", "-n", "visudo", "-c")
+    t.check(f"  and its rules are in order: {found}", found[0] == 0)
+    # What dnf runs after each installation. There is no internet here to install something.
+    actions = "/etc/dnf/libdnf5-plugins/actions.d/qubes-post-update.actions"
+    found = anyqube("run", "one", "sudo", "-n", "sh", "-c",
+                    f"grep '^post_transaction' {actions} | cut -d: -f5- | sh -x 2>&1")
+    t.check(f"an installation shows no error of Qubes OS: {found}", b"PostInstall" in found[1]
+            and not any(text in found[1] for text in (
+                b"refused", b"FeaturesRequest", b"Failed to read")))
 
 
 def run(t):  # pylint: disable=too-many-statements,too-many-locals

@@ -53,6 +53,26 @@ the template with your qubes: `make test-template` deletes and downloads it, and
 in that directory. `make test-runner-fedora` also keeps there what it downloads.
 `FEDORA_TESTS="windows fedora"` runs only these parts of it.
 
+## Record the video of README.md
+
+```
+make video    # about 5 minutes, and a download of 860 MB
+```
+
+It types the commands of the guide in [README.md](README.md#try-a-program-and-throw-it-away) on a virtual
+screen and replaces `video/try.gif` and `video/try.txt`. Commit both. Run it when `make test` says that the
+commands of the guide changed, or when the programs look different.
+
+- It needs what the guide needs, and `ffmpeg`, `xdotool`, `openbox`, `xterm`, `xvfb` and
+  `fonts-dejavu-core`. They are only for the recording.
+- `sudo` must not ask for a password, and no qube may run on this computer.
+- It works in a fresh copy of the checkout in `build/video` and shows it as `/home/you/anyqube`. It uses neither
+  your desktop nor your qubes, and shows no name of a user or computer.
+- `PACKAGES=build/packages make video` copies downloaded packages from there, see above.
+- The marks `<!-- video: ... -->` in README.md say where each block is typed. For another story, change
+  `video/record.py` too.
+- If a step fails, it names the step, stops the qube and keeps the old video.
+
 ## Build what a VM needs
 
 For `./bin/anyqube`, `make` is enough, and the checkout can be in your home folder. This section and
@@ -126,7 +146,7 @@ have worked, the qube runs on without windows, and the runner says so; a new sta
 Start a qube from the template with `"windows": true` and a `label`, from a terminal of your desktop.
 Its first start can take a minute or more. Then `sudo runner/command.py NAME xterm`, with the `PATH` and
 `LD_LIBRARY_PATH` from above, opens a terminal of Fedora in a window. The command ends when you close it.
-Wait until the runner says that programs can open windows; before that, xterm can say `Can't open display`.
+If it says `Can't open display`, Fedora is not ready yet: try again some seconds later.
 
 The qube has the keyboard layout from `/etc/default/keyboard` of this computer, with its variant and
 options, as it was when the qube started. Another layout in the settings of the desktop does not

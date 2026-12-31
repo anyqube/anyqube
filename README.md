@@ -42,39 +42,136 @@ see [Security](#security).
 **Anyqube is at an early stage, and for test data only.** Do not use it yet for a real qube, private
 data or harmful software.
 
-## Make and use qubes
+## Try a program and throw it away
+
+This takes you from a fresh Ubuntu 26.04 to a program of Fedora in its own window. You install a small
+program in a qube, use it, and delete everything again. Ubuntu itself gets only the packages of step 1.
+
+![The steps below, from make to the deleted qube](video/try.gif)
+
+*The video shows steps 2 to 6. Waiting times are shortened, and it leaves out the password that Ubuntu may
+ask for.*
+
+You need:
+
+- **Ubuntu 26.04 on a computer with KVM**, which nearly every PC has. If it is switched off in the
+  firmware, `start` says so.
+- **About 5 GB of free disk space**, and a download of about 860 MB in step 2, besides the packages of
+  step 1.
+- **8 GB of memory** are comfortable: a running qube can use 2.5 GB.
+
+### 1. Install the packages and get Anyqube
+
+Open a terminal on Ubuntu:
 
 ```
-make                          # builds what a Fedora qube needs, and downloads the template once
-./bin/anyqube create work     # a new qube with an empty private disk
-./bin/anyqube start work      # runs it in this terminal; Ctrl-C stops it cleanly
-./bin/anyqube list            # all qubes, and whether they run
-./bin/anyqube delete work     # asks first, then deletes the qube and its files
+sudo apt update
+sudo apt install make gcc git curl cpio rpm kmod e2fsprogs pkg-config libc6-dev libsystemd-dev \
+    libx11-dev libx11-xcb-dev libxext-dev libxcb1-dev libxcb-shm0-dev libxcb-util-dev libpng-dev \
+    libnotify-dev libconfig-dev qemu-system-x86 passt nftables tmux
+git clone https://github.com/anyqube/anyqube.git
+cd anyqube
 ```
 
-`make` first says which packages of Ubuntu are missing, and the command that installs them.
-The download is about 860 MB. The checkout can be in your home folder.
+Type the following commands in this folder too.
 
-While a qube runs, use it from another terminal:
+### 2. Build it, make a qube and start it
+
+<!-- video: first terminal -->
+```
+make
+./bin/anyqube create test-qube
+./bin/anyqube start test-qube
+```
+
+- `make` downloads Fedora once and builds what a qube needs. This takes some minutes, and many lines go by.
+  At the end the terminal waits for the next command, and the last lines name no error.
+- `create` answers `created test-qube in` and the folder with the files of the qube.
+- `start` can ask for your password. Then it says `test-qube is running`, and after up to a minute
+  `programs of the qube can now open windows`. **Wait for that line.** Lines about `qrexec` before it, such as
+  `Permission denied` or `refused`, do no harm. This terminal stays busy as long as
+  the qube runs.
+
+### 3. Open a window of Fedora
+
+Open a second terminal on Ubuntu, and go to the same folder with `cd anyqube`:
+
+<!-- video: second terminal -->
+```
+./bin/anyqube run test-qube xterm    # opens a terminal of Fedora in its own window
+```
+
+It can ask for your password too. Then a white window opens. Its red border and the name `[test-qube]` in
+its title say that it belongs to this qube.
+
+### 4. Install a program in the qube
+
+Click into the window of Fedora and type there, not in the terminal of Ubuntu:
+
+<!-- video: window of Fedora -->
+```
+sudo dnf install xeyes
+xeyes
+```
+
+- `sudo` in Fedora asks for no password. It gives rights in this qube only, not on Ubuntu.
+- `dnf` first loads its lists, then shows what it will install and asks `Is this ok`. Type `y` and press
+  Enter. At the end it says `Complete!`.
+- `xeyes` opens a second window with two eyes. They follow the mouse over the windows of this qube, and
+  stop when it leaves them: a qube does not see the rest of your desktop.
+
+### 5. Close the windows and stop the qube
+
+Close both windows, the eyes first. Then press Ctrl-C in the first terminal. It says that the qube is
+stopping. After some seconds you can type there again.
+
+`xeyes` is gone now: programs that you install this way last until the qube stops. Files in `/home` of the
+qube stay until you delete it.
+
+### 6. Delete the qube
+
+In the first terminal:
+
+<!-- video: first terminal, after Ctrl-C -->
+```
+./bin/anyqube list
+./bin/anyqube delete test-qube
+```
+
+- `list` shows `test-qube` and `stopped`.
+- `delete` asks first. Type `yes` and press Enter. It says `deleted test-qube`, and the qube and its files are
+  gone.
+
+## More about qubes
 
 ```
-./bin/anyqube run work ls -l "my file"   # one command, with its exit code
-./bin/anyqube terminal work              # a terminal in the qube
-./bin/anyqube run work xterm             # a terminal of Fedora in its own window
+./bin/anyqube create --color blue work        # another colour for the border
+./bin/anyqube create --memory 4G --disk 20G --no-network private
+./bin/anyqube create --no-windows server      # a qube that never opens windows
+./bin/anyqube start --no-windows work         # without windows, for this start only
+./bin/anyqube run work ls -l "my file"        # one command, with its exit code
+./bin/anyqube terminal work                   # a terminal in the qube, inside your terminal
 ```
 
-Do not type `sudo` before any of these. `start`, `run` and `terminal` call it themselves, so they may
-ask for your password. Closing the terminal of `start` also stops the qube cleanly. Before you shut
-Ubuntu down, stop your qubes: otherwise a file written just before can be lost
-([#43](https://github.com/anyqube/anyqube/issues/43)).
+- **Windows are on for every qube**, with a red border, also for qubes that you made with an older version.
+  The colours are `red`, `orange`, `yellow`, `green`, `gray`, `blue`, `purple` and `black`.
+- **A new qube has** 2 GB of memory, the internet, and a private disk of up to 10 GB that takes only the
+  space it uses.
+- **Do not type `sudo` before `./bin/anyqube`.** `start`, `run` and `terminal` call it themselves.
+- **Your qubes are in** `~/.local/share/anyqube`, which only you can open. Deleting or moving this
+  checkout does not harm them.
+- **After you update the checkout**, run `make` again.
 
-Windows have a red border, which `create --color` changes. `start` says when programs can open windows. It
-needs a desktop: over SSH, for example, use `start --no-windows`. `create --no-windows` makes a qube that
-never opens any.
+Known limits:
 
-A new qube has 2 GB of memory, the internet, and a private disk of up to 10 GB that takes only the
-space it uses. `create --memory 4G --disk 20G --no-network work` changes that. The qubes are in
-`~/.local/share/anyqube`, which only you can open. Deleting or moving this checkout does not harm them.
+- For test data only, see [Security](#security).
+- No copy and paste, and no sound yet.
+- Each running qube needs one open terminal of Ubuntu, the one with `start`.
+- **Stop all qubes before you log out or shut Ubuntu down.** Otherwise a file written just before can be
+  lost ([#43](https://github.com/anyqube/anyqube/issues/43)). Closing the terminal of `start` also stops
+  the qube cleanly.
+- `sudo` runs programs from this checkout. Whoever can change its files can become root on your Ubuntu at
+  the next `start`, `run` or `terminal`.
 
 ## What does not work yet
 
@@ -82,8 +179,6 @@ Still to do for version 0.1, a Fedora qube with network and windows:
 
 - [ ] Test a real Fedora program in its window
   ([#113](https://github.com/anyqube/anyqube/issues/113))
-- [ ] A guide from a fresh Ubuntu to a Fedora window
-  ([#118](https://github.com/anyqube/anyqube/issues/118))
 
 [All open issues of 0.1](https://github.com/anyqube/anyqube/issues?q=is%3Aopen+milestone%3A%220.1+Fedora+with+network+and+windows%22)
 

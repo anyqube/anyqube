@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""What is said if a package of Ubuntu or KVM is missing."""
+"""The packages that the guide in README.md names, and what is said if one is missing."""
 import pathlib
+import re
 import sys
 import unittest
 from unittest import mock
@@ -11,6 +12,12 @@ import packages  # noqa: E402
 
 
 class Packages(unittest.TestCase):
+    def test_the_guide_names_the_same(self):
+        readme = (TOP / "README.md").read_text(encoding="utf-8").replace("\\\n", " ")
+        [names] = re.findall(r"^sudo apt install (.+)$", readme, re.M)
+        self.assertEqual(sorted(names.split()),
+                         sorted({**packages.TO_BUILD, **packages.TO_START}))
+
     def test_missing(self):
         self.assertIsNone(packages.missing({"bash": "sh", "sbin": "sh"}))
         said = packages.missing({"bash": "sh", "one": "no-such-program", "two": "no/such.h"})

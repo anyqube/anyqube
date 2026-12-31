@@ -1,0 +1,10 @@
+# What video/try.gif shows, and its SHA-256. "make video" writes both files.
+first terminal: make
+first terminal: ./bin/anyqube create test-qube
+first terminal: ./bin/anyqube start test-qube
+second terminal: ./bin/anyqube run test-qube xterm
+window of Fedora: sudo dnf install xeyes
+window of Fedora: xeyes
+first terminal, after Ctrl-C: ./bin/anyqube list
+first terminal, after Ctrl-C: ./bin/anyqube delete test-qube
+77fb29e52d322854c7109e42d8bbcd1cee708a51029f26e5b1773c3131e285f5

@@ -1,0 +1,2 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+%qubes ALL=(ALL) ROLE=unconfined_r TYPE=unconfined_t NOPASSWD: ALL
