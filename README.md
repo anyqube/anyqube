@@ -47,16 +47,11 @@ data or harmful software.
 This takes you from a fresh Ubuntu 26.04 to a program of Fedora in its own window. You install a small
 program in a qube, use it, and delete everything again.
 
-![The four steps below, from the packages to the deleted qube](video/try.gif)
-
-*The video shows the same four steps. Waiting times are shortened, and it leaves out the password that Ubuntu
-may ask for.*
-
 You need:
 
 - **Ubuntu 26.04 on a computer with KVM**, which nearly every PC has. If it is switched off in the
   firmware, `start` says so.
-- **About 5 GB of free disk space**, and a download of about 860 MB by `make`, besides the packages of
+- **About 6 GB of free disk space**, and a download of about 860 MB by `make`, besides the packages of
   Ubuntu.
 - **8 GB of memory** are comfortable: a running qube can use 2.5 GB.
 
@@ -64,7 +59,6 @@ You need:
 
 Open a terminal on Ubuntu. First the packages that Anyqube needs:
 
-<!-- video: packages -->
 ```
 sudo apt update
 sudo apt install make gcc git curl cpio rpm kmod e2fsprogs pkg-config libc6-dev libsystemd-dev \
@@ -77,17 +71,15 @@ next command, and no line begins with `Error`.
 
 Then download Anyqube into your home folder:
 
-<!-- video: download -->
 ```
 git clone https://github.com/anyqube/anyqube.git
 ```
 
 It says `Cloning into 'anyqube'` and ends with `done`.
 
-Make the command `anyqube` work in every folder and every new terminal. The first line adds one line to
+Make the command `anyqube` work in every folder and every new terminal. The first command adds one line to
 `~/.bashrc`, the second one reads it in this terminal. Both print nothing:
 
-<!-- video: PATH -->
 ```
 echo 'export PATH="$HOME/anyqube/bin:$PATH"' >> ~/.bashrc
 source ~/.bashrc
@@ -95,7 +87,6 @@ source ~/.bashrc
 
 Build it:
 
-<!-- video: build -->
 ```
 cd anyqube
 make
@@ -106,7 +97,6 @@ the end the terminal waits for the next command, and the last lines name no erro
 
 ### 2. Create and start a qube
 
-<!-- video: create and start -->
 ```
 anyqube create test-qube
 anyqube start test-qube
@@ -121,7 +111,6 @@ anyqube start test-qube
 
 Open a second terminal on Ubuntu:
 
-<!-- video: second terminal -->
 ```
 anyqube run test-qube xterm    # opens a terminal of Fedora in its own window
 ```
@@ -131,7 +120,6 @@ its title say that it belongs to this qube.
 
 Click into this window of Fedora and type there, not in the terminal of Ubuntu:
 
-<!-- video: window of Fedora -->
 ```
 sudo dnf install xeyes
 xeyes
@@ -151,7 +139,6 @@ stopping. After some seconds you can type there again.
 `xeyes` is gone now: programs that you install this way last until the qube stops. Files in `/home` of the
 qube stay until you delete it. In the first terminal:
 
-<!-- video: tidy up -->
 ```
 anyqube list
 anyqube delete test-qube
@@ -166,7 +153,8 @@ anyqube delete test-qube
 Only if you do not want to use it again. `anyqube list` must show no qube that you want to keep.
 
 1. Delete the folder `anyqube` in your home folder: `rm -rf ~/anyqube`
-2. Open `~/.bashrc` in a text editor and delete the line that you added, `export PATH="$HOME/anyqube/bin:$PATH"`.
+2. Delete the folder that held your qubes. This works only when it is empty: `rmdir ~/.local/share/anyqube`
+3. Open `~/.bashrc` in a text editor and delete the line that you added, `export PATH="$HOME/anyqube/bin:$PATH"`.
 
 The packages of Ubuntu can stay. Other programs may use them too.
 

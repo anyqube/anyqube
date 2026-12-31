@@ -78,6 +78,9 @@ def check_windows(t, person, anyqube):
     t.check(f"sudo in the qube asks for no password: {found}", found[:2] == (0, b"0\n"))
     found = anyqube("run", "one", "sudo", "-n", "visudo", "-c")
     t.check(f"  and its rules are in order: {found}", found[0] == 0)
+    found = anyqube("run", "one", "sudo", "-n", "runuser", "-u", "nobody", "--", "sh", "-c",
+                    "id -un; sudo -n true; echo $?")
+    t.check(f"  and refuse another user than ours: {found}", found[:2] == (0, b"nobody\n1\n"))
     # What dnf runs after each installation. There is no internet here to install something.
     actions = "/etc/dnf/libdnf5-plugins/actions.d/qubes-post-update.actions"
     found = anyqube("run", "one", "sudo", "-n", "sh", "-c",

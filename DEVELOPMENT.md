@@ -53,34 +53,6 @@ the template with your qubes: `make test-template` deletes and downloads it, and
 in that directory. `make test-runner-fedora` also keeps there what it downloads.
 `FEDORA_TESTS="windows fedora"` runs only these parts of it.
 
-## Record the video of README.md
-
-```
-make video    # about 6 minutes, and a download of 860 MB
-```
-
-It types the commands of the guide in
-[README.md](README.md#try-a-fedora-program-in-a-qube-and-throw-it-away) on a virtual screen and replaces
-`video/try.gif` and `video/try.txt`. Commit both. Run it when `make test` says that the commands or titles of the
-guide changed, or when the programs look different.
-
-- It needs what the guide needs, and `ffmpeg`, `xdotool`, `openbox`, `xterm`, `xvfb` and
-  `fonts-dejavu-core`. They are only for the recording.
-- `sudo` must not ask for a password, and no qube may run on this computer.
-- Two things in the video are not as on a new computer: `sudo apt install` really runs, but the packages must be
-  there already, so it installs nothing; and `git clone` shows the address on GitHub, but gets the files of
-  this checkout.
-- What `apt` changes stays in memory. It uses the sources of Ubuntu without the mirror of this computer, because
-  that can show its country.
-- It works in `build/video` and shows that as `/home/you`. It uses neither your desktop nor your qubes, and shows
-  no name of a user or computer.
-- `PACKAGES=$PWD/build/packages make video` copies downloaded packages from there, see above. This is only a trial:
-  it writes `build/video/new.gif` and keeps the video of README.md, which must show the download.
-- The marks `<!-- video: ... -->` in README.md say where each block is typed, and the titles come from its headings.
-  The subtitles are in `video/record.py`. For another story, change that file too.
-- Each subtitle and title gets 1 second for every 2 words, and at least 3, before anything moves.
-- If a step fails, it names the step, stops the qube and keeps the old video.
-
 ## Build what a VM needs
 
 For `./bin/anyqube`, `make` is enough, and the checkout can be in your home folder. This section and
@@ -154,7 +126,7 @@ have worked, the qube runs on without windows, and the runner says so; a new sta
 Start a qube from the template with `"windows": true` and a `label`, from a terminal of your desktop.
 Its first start can take a minute or more. Then `sudo runner/command.py NAME xterm`, with the `PATH` and
 `LD_LIBRARY_PATH` from above, opens a terminal of Fedora in a window. The command ends when you close it.
-If it says `Can't open display`, Fedora is not ready yet: try again some seconds later.
+Wait until the runner says that programs can open windows; before that, xterm can say `Can't open display`.
 
 The qube has the keyboard layout from `/etc/default/keyboard` of this computer, with its variant and
 options, as it was when the qube started. Another layout in the settings of the desktop does not
