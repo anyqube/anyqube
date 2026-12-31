@@ -5,6 +5,7 @@ import signal
 import subprocess
 
 import check_startup
+import qemu  # check_disks.py makes it known
 
 CHECK = 25  # seconds
 # The relabeling is the real one of Qubes OS. It is too fast for this test, so it waits first.
@@ -88,13 +89,17 @@ def run(base):
     check(f"a long check shows its progress, every 10 seconds: {found}",
           len(found) == 2 and int(found[0]) + 15 <= int(found[1]) <= int(found[0]) + 25)
     ready(c)
-    found = re.findall(r"^c \| waiting for qubes-relabel-rw\.service \((\d+)s / no limit\)$",
+    found = re.findall(r"^c \| waiting for Relabel /rw and /home \((\d+)s / no limit\)$",
                        c.said(), re.M)
     check(f"a slow relabeling shows its name and time: {rows(c)}", found)
     check("  at most every 10 seconds", all(
         int(new) - int(old) >= 9 for old, new in zip(found, found[1:])))
-    sent = c.log.read_text(errors="replace").count("Job qubes-relabel-rw.service/start running")
+    sent = c.log.read_text(errors="replace").count("A start job is running for Relabel")
     check(f"  though Fedora says it {sent} times", sent > 5 * len(found))
+    for qube in b, c:  # a runs without the options
+        check(f"{qube.name}: the known failure of the clock is in the log, but not shown", base.wait_for(
+            lambda qube=qube: qemu.KNOWN in qube.log.read_text(errors="replace"), 10)
+            and "ClockVM" not in qube.said())
     for qube in a, b, c:
         qube.runner.send_signal(signal.SIGTERM)
     for qube in a, b, c:

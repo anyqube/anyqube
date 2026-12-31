@@ -15,6 +15,8 @@ for dev in /dev/kvm /dev/vhost-vsock; do
     [ -e "$dev" ] || { echo "missing $dev" >&2; exit 2; }
 done
 
+# After a restart nothing has loaded it yet, but its device file is already there.
+"${as_root[@]}" modprobe vhost_vsock
 # Lets the host connect to itself, for the wrong-CID check.
 "${as_root[@]}" modprobe vsock_loopback
 

@@ -8,6 +8,9 @@ import shutil
 import subprocess
 import termios
 
+import check_guid
+import check_xterm
+
 HOME = pathlib.Path("/mnt/build/anyqube-home")
 TOP = HOME / "checkout"
 USB = pathlib.Path("/run/usb")
@@ -35,6 +38,42 @@ def keep_logs(t):
     initrd.write_bytes(data + archive)  # Linux unpacks both archives
     initrd.chmod(0o644)
     os.chown(initrd, os.stat(TOP).st_uid, os.stat(TOP).st_gid)
+
+
+def edge(windows, name, atom, picture, gone):
+    """The colour at the edge of the window with this name, or None. picture(window) gives one pixel
+    of it. A window that was closed since windows was read, which gives an error of gone, is none."""
+    for found in windows:
+        try:
+            if check_xterm.name_of(found, atom, gone) == name:
+                return int.from_bytes(picture(found)[:3], "little")
+        except gone:
+            continue
+    return None
+
+
+def check_windows(t, person, anyqube):
+    """The qube one has windows, as every qube without --no-windows."""
+    from Xlib import X, display, error  # pylint: disable=import-outside-toplevel
+    screen = display.Display(check_guid.DISPLAY)
+    root = screen.screen().root
+
+    def picture(window):
+        place = window.get_geometry()
+        return root.get_image(place.x + 1, place.y + 1, 1, 1, X.ZPixmap, 0xffffffff).data
+
+    def corner():
+        return edge(root.query_tree().children, "[one] hello", screen.intern_atom("WM_NAME"),
+                    picture, (error.BadWindow, error.BadDrawable))
+    # Not a shell: that of Fedora gives the window another title.
+    client = subprocess.Popen([TOP / "bin/anyqube", "run", "one", "xterm", "-T", "hello",
+                               "-e", "sleep", "1000"], **person)
+    t.check("a window of Fedora opens with a red border", t.wait_for(
+        lambda: corner() == 0xcc0000, 60))
+    t.check("  and closes", anyqube("run", "one", "sh", "-c", "kill $(grep -lx xterm "
+                                    "/proc/[0-9]*/comm | cut -d/ -f3)")[0] == 0
+            and t.wait_for(lambda: corner() is None, 20))
+    client.wait(20)
 
 
 def run(t):  # pylint: disable=too-many-statements,too-many-locals
@@ -79,6 +118,10 @@ def run(t):  # pylint: disable=too-many-statements,too-many-locals
 
     subprocess.run(["mount", "-t", "devpts", "-o", "mode=620,ptmxmode=666", "devpts", "/dev/pts"],
                    check=True)  # see terminal() in check_disks.py
+    check_guid.start_screen(t)
+    cookies = pathlib.Path("/run/cookies-of-person")
+    shutil.copy("/run/cookies", cookies)
+    os.chown(cookies, owner.st_uid, owner.st_gid)
     subprocess.run(["mount", "--make-rshared", "/"], check=True)  # as on every Ubuntu
     shutil.rmtree(HOME, ignore_errors=True)  # of a test that was killed
     HOME.mkdir(mode=0o700)
@@ -96,25 +139,38 @@ def run(t):  # pylint: disable=too-many-statements,too-many-locals
     probe = TOP / "runner/probe.sh"
     probe.write_text("""#!/bin/bash
 umask; cd /run/anyqube-files; stat -c '%a %U' . settings settings/one
-findmnt -nro OPTIONS "$PWD"; findmnt -nro OPTIONS "$PWD/checkout"\n""", encoding="utf-8")
+findmnt -nro OPTIONS "$PWD"; findmnt -nro OPTIONS "$PWD/checkout"
+echo "command: $ANYQUBE_COMMAND"\n""", encoding="utf-8")
     probe.chmod(0o755)
     made = subprocess.check_output(["unshare", "--mount", "bash", TOP / "runner/enter.sh", TOP,
                                     "one", "{}", "probe.sh"], text=True, umask=0o077).splitlines()
     probe.unlink()
     t.check(f"enter.sh sets the umask and the rights: {made}",
             made[:4] == ["0022", "755 root", "700 root", "644 root"])
+    t.check("  and tells the runner that ./bin/anyqube started it", made.pop() == "command: 1")
     options = [set(line.split(",")) for line in made[4:]]
     t.check("  and its mounts allow no device and no setuid, and the checkout no write",
             len(options) == 2 and all({"nosuid", "nodev"} <= found for found in options)
             and "ro" in options[1])
 
-    for name, *options in ("one",), ("two", "--memory", "1G", "--no-network"):
+    for name, *options in ("one",), ("two", "--memory", "1G", "--no-network",
+                                       "--no-windows"):
         done = anyqube("create", name, "--disk", "256M", *options)
         t.check(f"create {name}: {done}", done[0] == 0)
     before = files()
     says("an unknown name", 1, b"anyqube create three", "start", "three")
     says("a qube that does not run", 125, b"anyqube start one", "run", "one", "true")
-    one, two = start("one", cwd=USB), start("two")  # as from a folder on that disk
+    says("a start without a screen", 1, b"./bin/anyqube start --no-windows one", "start", "one")
+    person["env"].update(DISPLAY=check_guid.DISPLAY, XAUTHORITY=str(cookies))
+    one = start("one", cwd=USB)  # as from a folder on that disk
+    # Nothing in between: xterm must work from the moment of this line.
+    one[0].shows("one says when windows can open", b"can now open windows", 120)
+    # Without this line the runner would say the same, but only after 30 seconds.
+    t.check("  because the qube said so",
+            b"\nANYQUBE-INIT SESSION" in (t.RUN / "one.log").read_bytes())
+    check_windows(t, person, anyqube)
+    two = start("two")
+    t.check("a qube without windows says nothing about them", b"windows" not in two[0].all)
     # Without these a failed test in CI would not show why Fedora takes no commands.
     t.check("the logs of both are kept", all(b"ANYQUBE-INIT READY" in (
         t.RUN / f"{name}.log").read_bytes() for name in ("one", "two")))

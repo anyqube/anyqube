@@ -330,7 +330,7 @@ def run(name, settings, console):
             for number in STOP_SIGNALS:
                 signal.signal(number, asked)
         resume()
-        print(f"{name} is running with CID {cid}", flush=True)
+        qemu.say(f"{name} is running with CID {cid}", 1)
         result = wait(daemons, signals, connection, desktop, start)
         if desktop and desktop.told and not desktop.connected:
             return f"{result}. {guid.advice(name, settings)}"
@@ -378,4 +378,9 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    ENDED = main()
+    if isinstance(ENDED, str):  # sys.exit() would write it, and could wait for the terminal
+        qemu.say(ENDED)
+        ENDED = 1
+    qemu.finish()
+    sys.exit(ENDED)

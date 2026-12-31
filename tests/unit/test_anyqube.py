@@ -234,7 +234,8 @@ class AnyQube(unittest.TestCase):
         top = self.home / "check out"
         for name in "bin", "runner", "template":
             shutil.copytree(TOP / name, top / name, ignore=shutil.ignore_patterns("__pycache__"))
-        for name in "programs/initrd", "programs/qubesdb-daemon", "template/done":
+        for name in ("programs/initrd", "programs/qubes-guid", "programs/qubesdb-daemon",
+                     "template/done"):
             (top / "build" / name).parent.mkdir(parents=True, exist_ok=True)
             (top / "build" / name).touch()
         (top / "build/programs/qubesdb-daemon").chmod(0o755)
@@ -245,8 +246,20 @@ class AnyQube(unittest.TestCase):
             f"#!{sys.executable}\nimport json, os, sys\n"
             "print(json.dumps(sys.argv[1:]))\nsys.exit(os.getcwd() != '/')\n",
             encoding="utf-8")
-        (self.home / "programs/sudo").chmod(0o755)
-        path = mock.patch.dict(os.environ, PATH=f"{self.home}/programs:{os.environ['PATH']}")
+        for name in "qemu-system-x86_64", "passt", "nft", "tmux":
+            (self.home / "programs" / name).write_text("#!/bin/sh\n", encoding="utf-8")
+        for path in (self.home / "programs").iterdir():
+            path.chmod(0o755)
+        # A test needs no KVM and no screen.
+        source = top / "runner/packages.py"
+        text = source.read_text(encoding="utf-8")
+        self.assertEqual(text.count('"/dev/kvm"'), 1)
+        source.write_text(text.replace('"/dev/kvm"', f'"{self.home}/kvm"'), encoding="utf-8")
+        (self.home / "kvm").touch()
+        (self.home / "cookies").write_bytes(
+            b"\1\0" + b"".join(bytes([0, len(part)]) + part for part in (b"h", b"1", b"K", b"c")))
+        path = mock.patch.dict(os.environ, PATH=f"{self.home}/programs:{os.environ['PATH']}",
+                               DISPLAY=":1", XAUTHORITY=f"{self.home}/cookies")
         path.start()
         self.addCleanup(path.stop)
         return top
@@ -254,10 +267,15 @@ class AnyQube(unittest.TestCase):
     def test_start(self):
         top = self.checkout()
         self.call("create", "work", "--disk", "256M")
-        self.call("create", "big", "--disk", "256M", "--memory", "4G", "--no-network")
+        self.call("create", "big", "--disk", "256M", "--memory", "4G", "--no-network",
+                  "--color", "blue")
+        self.call("create", "text", "--disk", "256M", "--no-windows")
         before = self.files()
-        for name, memory, network in ("work", 2048, True), ("big", 4096, False):
-            got = json.loads(self.call("start", name, top=top))
+        for name, memory, network, windows, label, *options in (
+                ("work", 2048, True, True, "red"), ("big", 4096, False, True, "blue"),
+                ("text", 2048, True, False, "red"),
+                ("big", 4096, False, False, "blue", "--no-windows")):
+            got = json.loads(self.call("start", *options, name, top=top))
             settings = json.loads(got.pop(-3))
             self.assertEqual(got, [
                 "--", "unshare", "--mount", "--propagation", "slave", "bash",
@@ -265,13 +283,58 @@ class AnyQube(unittest.TestCase):
                 "run.py", f"/run/anyqube-files/settings/{name}"])
             build = "/run/anyqube-files/checkout/build"
             self.assertEqual(settings, {
-                "version": 1, "memory": memory, "network": network,
-                "kernel": f"{build}/template/vmlinuz", "initrd": f"{build}/programs/initrd",
+                "version": 1, "memory": memory, "network": network, "windows": windows,
+                "label": label, "kernel": f"{build}/template/vmlinuz", "initrd": f"{build}/programs/initrd",
                 "template": f"{build}/template/root.img",
                 "modules": f"{build}/template/modules.img",
                 "private": f"{self.qubes}/{name}/private.img"})
         self.assertEqual({k: v for k, v in self.files().items() if "__pycache__" not in k},
                          {k: v for k, v in before.items() if "__pycache__" not in k})
+
+    def test_every_color(self):
+        top = self.checkout()
+        for color in "red", "orange", "yellow", "green", "gray", "blue", "purple", "black":
+            self.call("create", color, "--disk", "256M", "--color", color)
+            self.assertEqual(self.settings(color)["label"], color)
+            self.assertIn(f'\\"label\\": \\"{color}\\"', self.call("start", color, top=top))
+        self.assertIn("invalid choice", self.call("create", "x", "--color", "pink", works=False))
+        self.assertFalse((self.qubes / "x").exists())
+
+    def test_an_unknown_color_never_reaches_sudo(self):
+        top = self.checkout()
+        self.call("create", "work", "--disk", "256M")
+        settings = self.qubes / "work/settings.json"
+        settings.write_text('{"version": 1, "label": "pink"}', encoding="utf-8")
+        for options in (), ("--no-windows",):
+            said = self.call("start", *options, "work", works=False, top=top)
+            for text in str(settings), "pink", "purple":
+                self.assertIn(text, said)
+
+    def test_start_without_a_screen(self):
+        top = self.checkout()
+        self.call("create", "work", "--disk", "256M")
+        for display in "", "localhost:10.0":  # over SSH, without and with -X
+            with self.subTest(display), mock.patch.dict(os.environ, DISPLAY=display):
+                said = self.call("start", "work", works=False, top=top)
+                for text in ("no desktop", "SSH", "./bin/anyqube start --no-windows work",
+                             "./bin/anyqube terminal work"):
+                    self.assertIn(text, said)
+                self.assertNotIn("unshare", said)  # nothing reached sudo
+                self.assertIn("unshare", self.call("start", "--no-windows", "work", top=top))
+
+    def test_start_names_what_is_missing(self):
+        top = self.checkout()
+        self.call("create", "work", "--disk", "256M")
+        (self.home / "kvm").rename(self.home / "no-kvm")
+        said = self.call("start", "work", works=False, top=top)
+        self.assertIn("needs KVM", said)
+        self.assertIn("virtualization", said)
+        (self.home / "no-kvm").rename(self.home / "kvm")
+        source = top / "runner/packages.py"
+        source.write_text(source.read_text(encoding="utf-8").replace(
+            '"passt": "passt"', '"passt": "no-such-program"'), encoding="utf-8")
+        self.assertIn("sudo apt install passt",
+                      self.call("start", "work", works=False, top=top))
 
     def test_start_refuses(self):
         top = self.checkout()
@@ -284,6 +347,8 @@ class AnyQube(unittest.TestCase):
         settings = self.qubes / "work/settings.json"
         deep = '{"memory": ' + "[" * 1000000 + "]" * 1000000 + "}"  # too deep for Python
         for text, reason in (('{"version": 1, "kernel": "/etc/passwd"}', "may hold only"),
+                             ('{"windows": "no"}', "may hold only"),
+                             ('{"windows": 1}', "may hold only"), ('{"label": 3}', "may hold only"),
                              ("[]", "may hold only"), ('{"memory": [2048]}', "may hold only"),
                              ("{", "Expecting"), (deep, "while decoding a JSON"),
                              ('{"version": 1, "version": 1}', "same key twice")):
@@ -358,7 +423,7 @@ class AnyQube(unittest.TestCase):
                 self.assertIn(str(path), said)
                 subprocess.run(["bash", "-ec", said.partition("try again: ")[2]], check=True)
                 self.call("start", "work", top=top)  # the advice helps
-        for name in "programs/initrd", "template/done":
+        for name in "programs/initrd", "programs/qubes-guid", "template/done":
             (top / "build" / name).unlink()
             with self.subTest(name):
                 self.assertIn(f"Run make in {top}", self.call("start", "work", works=False, top=top))

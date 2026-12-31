@@ -76,8 +76,10 @@ def lock_free(name):
 
 
 class Qube:
-    def __init__(self, name, console=True, path="", program="runner/run.py", **settings):
-        """path is a directory whose programs replace those of the same name."""
+    def __init__(self, name, console=True, path="", program="runner/run.py", terminal=None,
+                 **settings):
+        """path is a directory whose programs replace those of the same name. terminal is where the
+        messages go; without it said() has them."""
         self.log = RUN / f"{name}.log"
         self.log.unlink(missing_ok=True)
         (RUN / name).write_text(json.dumps({"version": 1, **FIX, **{
@@ -87,7 +89,7 @@ class Qube:
         with open(self.errors, "wb") as errors:
             self.runner = subprocess.Popen(
                 [program, *(["--console", self.log] if console else []), RUN / name],
-                stdout=subprocess.DEVNULL, stderr=errors,
+                stdout=terminal or subprocess.DEVNULL, stderr=terminal or errors,
                 env={**os.environ, "PATH": f"{path}:{os.environ['PATH']}"} if path else None)
 
     def said(self):

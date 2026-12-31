@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
+import functools
 import os
 import pathlib
+import select
 import signal
 import socket
 import subprocess
@@ -133,7 +135,7 @@ class Signals(unittest.TestCase):
                 mock.patch.object(run.disks, "needs_recovery", return_value=False), \
                 mock.patch.object(qemu, "start", return_value=(None, mock.Mock(), wait)), \
                 mock.patch.object(signal, "signal", handlers.__setitem__), \
-                mock.patch("builtins.print"):
+                mock.patch.object(qemu, "say"):
             self.assertEqual(run.run("work", {"private": "/x"}, None), 5)
         self.assertEqual(killed, [False] * 4 + [True])
 
@@ -142,9 +144,9 @@ class Waiting(unittest.TestCase):
     """qemu.py with a pretended QEMU, in real time."""
     dead = mock.Mock(**{"poll.return_value": 1})  # a helper that has ended
 
-    def run_fake(self, text, stops, events=(), daemons=None, limit=2):
+    def run_fake(self, text, stops, events=(), daemons=None, limit=2, connection=None, say=None):
         """events: what happens after how many seconds, a signal, "ready" or a function.
-        stops: None if the VM resets at the power button."""
+        stops: None if the VM resets at the power button. say: in place of keeping the messages."""
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         started, said = [], []
@@ -158,7 +160,7 @@ class Waiting(unittest.TestCase):
                  for name in ("root", "layer", "swap", "private", "modules", "kernel", "initrd")}
         for file in files.values():
             self.addCleanup(file.close)
-        with open(f"{folder.name}/log", "ab") as log, mock.patch.object(qemu, "say", said.append), \
+        with open(f"{folder.name}/log", "ab") as log, mock.patch.object(qemu, "say", say or said.append), \
                 mock.patch.object(qemu, "STOP_SECONDS", limit), \
                 mock.patch.object(startup, "WAIT", 1), \
                 mock.patch.object(lockdown, "QREXEC", folder.name):
@@ -186,7 +188,7 @@ class Waiting(unittest.TestCase):
             for timer in timers:
                 timer.start()
             began = time.monotonic()
-            result = wait(daemons, signals, None, None, start)
+            result = wait(daemons, signals, connection, None, start)
             self.seconds = time.monotonic() - began
             for timer in timers:
                 timer.cancel()
@@ -301,9 +303,9 @@ class Messages(unittest.TestCase):
         return [row.removeprefix("work | ") for row in self.said]
 
     def test_slow_steps_every_10_seconds(self):
-        slow = "[ ***  ] {}Job qubes-relabel-rw.service/start running (1min 2s / no limit)\r"
+        slow = "[ ***  ] {}A start job is running for Relabel /rw and /home (1min 2s / no limit)\r"
         self.assertEqual(self.show(slow.format(""), slow.format("")),
-                         ["waiting for qubes-relabel-rw.service (1min 2s / no limit)"])
+                         ["waiting for Relabel /rw and /home (1min 2s / no limit)"])
         self.now += 9.9
         self.assertEqual(self.show(slow.format("")), [])
         self.now += 0.1
@@ -312,11 +314,15 @@ class Messages(unittest.TestCase):
     def test_only_some_lines_of_fedora(self):
         self.assertEqual(self.show("work login: ", "[  OK  ] Started x.", qemu.KNOWN + "\r",
                                    "x [FAILED] y"), [])
-        other = qemu.KNOWN.replace("qubes-sync-time", "other")
-        self.assertEqual(self.show(other), [other])  # the same description, another unit
+        other = qemu.KNOWN.replace(", which the host refuses", "")
+        self.assertEqual(self.show(other), [other])  # any other failure, however similar
+        unit = pathlib.Path(__file__).parents[2] / ("template/files/etc/systemd/system/"
+                                                    "qubes-sync-time.service.d/30_anyqube.conf")
+        self.assertIn(f"\nDescription={qemu.KNOWN.removeprefix('[FAILED] Failed to start ')[:-1]}\n",
+                      unit.read_text(encoding="utf-8"))
         self.console.started = True
         self.now += 100
-        self.assertEqual(self.show(other, "[ *** ] Job x.service/start running (1s / 2s)"), [])
+        self.assertEqual(self.show(other, "[ *** ] A start job is running for x (1s / 2s)"), [])
         self.assertEqual(self.show("ANYQUBE-INIT FAIL x"), ["x"])
 
     def test_control_characters(self):
@@ -343,21 +349,170 @@ class Messages(unittest.TestCase):
             shown += rows
             self.assertEqual(len(shown), limit)
 
-    def test_a_stopped_terminal_does_not_stop_the_runner(self):
-        ours, terminal = os.openpty()
-        self.addCleanup(os.close, ours)
-        saved = os.dup(2)
+    def test_the_limit_holds_in_any_order(self):
+        self.width = 40  # several rows for each line
+        for order in ("FAIL", "[FAILED] ", "NOTE", "PROGRESS"), ("[FAILED] ", "PROGRESS", "FAIL", "NOTE"):
+            with self.subTest(order):
+                self.console.rows = self.console.full = 0
+                shown = [row for kind in order for row in self.show(*[
+                    (kind if "[" in kind else f"ANYQUBE-INIT {kind} ") + "x" * 90] * 600)]
+                self.assertLessEqual(len(shown), 500)
+                self.assertGreater(len(shown), 490)
+                self.assertEqual(self.console.rows, len(shown))
+
+    def test_the_limit_holds_when_errors_come_first(self):
+        fail = "ANYQUBE-INIT FAIL x"
+        shown = self.show(*[fail] * 499, "ANYQUBE-INIT PROGRESS x", "ANYQUBE-INIT NOTE x",
+                          "[FAILED] x", fail, fail)
+        self.assertEqual((len(shown), shown[-1]), (500, "more, which is not shown"))
+
+    def test_nothing_follows_the_line_about_more(self):
+        self.width = 40
+        self.show(*["ANYQUBE-INIT NOTE x"] * 397)
+        self.assertEqual(self.show("ANYQUBE-INIT NOTE " + "x" * 100, "ANYQUBE-INIT NOTE x"),
+                         ["more, which is not shown"])
+
+    def test_every_kind_of_failed_step(self):
+        lines = ["[DEPEND] Dependency failed for x.", "[ TIME ] Timed out waiting for x."]
+        self.assertEqual(self.show(*lines, "[ WARN ] x"), lines)
+
+    def test_a_long_name_in_a_narrow_terminal(self):
+        self.width, self.console.name = 30, "n" * 31
+        self.said.clear()
+        self.console.show(b"ANYQUBE-INIT NOTE " + b"x" * 25)
+        self.assertEqual(self.said, [f"{'n' * 31} | {'x' * size}" for size in (10, 10, 5)])
+
+    def test_a_line_without_end_is_not_kept(self):
+        ours, qube = os.pipe()
+        with open(ours, "rb"), tempfile.TemporaryFile() as log:
+            console = qemu.Console(ours, log, "work")
+            for _ in range(50):
+                os.write(qube, b"x" * 1000)
+                console.read()
+                self.assertEqual(len(console.line), 400)
+            os.write(qube, b"\nANYQUBE-INIT READY\n")
+            os.close(qube)
+            console.read()
+            self.assertEqual((console.ready, log.tell()), (True, 50020))
+
+
+def in_terminal(test):
+    """During this test the error output is a real terminal. A failure must not leave the test before
+    the old output is back: unittest writes it at once."""
+    @functools.wraps(test)
+    def run_test(self):
+        self.ours, theirs = os.openpty()
+        self.readers, saved = {self.ours}, os.dup(2)
+        os.dup2(theirs, 2)
+        os.close(theirs)
         try:
-            os.dup2(terminal, 2)
-            os.close(terminal)
-            termios.tcflow(2, termios.TCOOFF)  # like Ctrl-S
-            stopped = self.show("ANYQUBE-INIT NOTE x")
-            termios.tcflow(2, termios.TCOON)
-            goes_on = self.show("ANYQUBE-INIT NOTE x")
+            with mock.patch.object(qemu, "waiting", None):
+                try:
+                    test(self)
+                finally:
+                    self.close()
+                    # Nothing of this test may reach the old output or the next test.
+                    while qemu.waiting and not qemu.waiting.empty():
+                        time.sleep(0.01)
+                    qemu.finish()
         finally:
             os.dup2(saved, 2)
             os.close(saved)
-        self.assertEqual((stopped, goes_on), ([], ["x"]))
+    return run_test
+
+
+class Terminal(unittest.TestCase):
+    """What happens when the terminal takes no text."""
+
+    def pipe(self):
+        """The error output is now a pipe that nobody reads."""
+        reader, writer = os.pipe()
+        self.readers.add(reader)
+        os.dup2(writer, 2)
+        os.close(writer)
+
+    def close(self):
+        """Nobody has the terminal any more, so every write to it ends with an error."""
+        while self.readers:
+            os.close(self.readers.pop())
+
+    def arrived(self, seconds=5):
+        text, end = b"", time.monotonic() + seconds
+        while time.monotonic() < end and b"last" not in text:
+            if select.select([self.ours], [], [], 0.1)[0]:
+                text += os.read(self.ours, 65536)
+        return text.decode().split()
+
+    def in_time(self, function, *arguments):
+        """Whether this ends by itself. After 5 seconds it can go on in any case."""
+        timer = threading.Timer(5, self.close)
+        timer.start()
+        began = time.monotonic()
+        result = function(*arguments)
+        timer.cancel()
+        self.assertLess(time.monotonic() - began, 4.5, "it waited for the terminal")
+        return result
+
+    @in_terminal
+    def test_the_width_is_that_of_the_terminal(self):
+        termios.tcsetwinsize(2, (24, 40))
+        self.assertEqual(qemu.columns(), 40)
+        with mock.patch.object(qemu, "say") as say:
+            read, write = os.pipe()
+            qemu.Console(read, None, "work").show(b"ANYQUBE-INIT NOTE " + b"x" * 100)
+            os.close(read)
+            os.close(write)
+        self.assertEqual([len(call.args[0]) for call in say.call_args_list], [40, 40, 40, 8])
+        termios.tcsetwinsize(2, (0, 0))  # some terminals do not know it
+        self.assertIsNone(qemu.columns())
+        self.pipe()
+        self.assertIsNone(qemu.columns())
+
+    @in_terminal
+    def test_messages_wait_for_ctrl_q(self):
+        qemu.stop_waiting()
+        termios.tcflow(2, termios.TCOOFF)  # like Ctrl-S
+        for word in "first", "second", "last":
+            self.in_time(qemu.say, word)
+        self.assertFalse(select.select([self.ours], [], [], 0.3)[0])
+        termios.tcflow(2, termios.TCOON)
+        self.assertEqual(self.arrived(), ["first", "second", "last"])
+
+    @in_terminal
+    def test_nobody_reads_the_terminal(self):
+        qemu.stop_waiting()
+        self.pipe()  # like a connection that is lost
+        self.in_time(lambda: [qemu.say("x" * 1000) for _ in range(5000)])
+        left = qemu.waiting.qsize()  # the pipe has taken some
+        self.assertTrue(qemu.MAX_WAITING - 100 < left <= qemu.MAX_WAITING, left)
+        self.in_time(qemu.finish, 1)
+
+    @in_terminal
+    def test_the_last_messages_arrive(self):
+        qemu.stop_waiting()
+        for word in *["x"] * 200, "last":
+            qemu.say(word)
+        qemu.finish()
+        self.assertTrue(qemu.waiting.empty())
+        self.assertEqual(len(self.arrived()), 201)
+        termios.tcflow(2, termios.TCOOFF)
+        self.in_time(qemu.say, "lost")
+        self.in_time(qemu.finish, 0.5)
+
+    @in_terminal
+    def test_the_runner_goes_on(self):
+        """Its messages are the real ones. It still watches the firewall rule, and a stop works."""
+        for what in "stopped", "closed":  # in this order: the second one is final
+            looks, connection = [], mock.Mock(watched=[], **{"news.return_value": None})
+            connection.look.side_effect = lambda looks=looks: looks.append(time.monotonic())
+            termios.tcflow(2, termios.TCOOFF)
+            events = [(0.5, "ready"), (2.5, "SIGHUP")]
+            if what == "closed":
+                events.append((2.4, lambda _: self.close()))
+            _, result = self.in_time(lambda events=events, connection=connection: Waiting.run_fake(
+                self, "", True, events, connection=connection, say=qemu.say))
+            self.assertEqual(result, 0, what)
+            self.assertGreater(len([at for at in looks if looks[0] + 1 < at]), 1, what)
 
 
 if __name__ == "__main__":
