@@ -6,6 +6,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -24,10 +25,12 @@ os.write(1, sys.argv[2].encode("latin-1"))
 os.write(control, sys.argv[3].encode())
 time.sleep(float(sys.argv[4]))
 """
-# Its disk is full. It pauses again until the runner has let it continue three times.
+# Its disk is full. It pauses again until the runner has let it continue NEEDED times. The
+# argument state is "STATE NEEDED". First the private disk is full, from the third time the layer.
 FULL = """
 import json, os, sys, time
 control, log, state, shutdown = int(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
+state, needed = state.split()
 def send(message):
     os.write(control, json.dumps(message).encode() + b"\\n")
 tries = -1
@@ -37,10 +40,12 @@ for line in os.fdopen(os.dup(control)):
         print(command, file=file)
     tries += command == "cont"
     send({"return": {"status": state} if command == "query-status" else {}})
-    if command == "cont" and tries < 3:
+    if command == "cont" and tries < int(needed):
+        send({"event": "BLOCK_IO_ERROR", "data": {
+            "node-name": "private" if tries < 2 else "layer"}})
         send({"event": "STOP"})
     elif command == "cont":
-        time.sleep(2)  # so long that the runner notices that it runs
+        time.sleep(1)  # so long that the runner notices that it runs
         send(json.loads(shutdown))
         break
 """
@@ -98,7 +103,7 @@ class Disks(unittest.TestCase):
             third.write_bytes(good)
             self.open(private=str(third))
 
-    def run_fake(self, console, control, seconds=0.0, signals=(), program=FAKE):
+    def run_fake(self, console, control, seconds=0.0, signals=None, program=FAKE):
         """What the runner says and returns for a QEMU that writes this."""
         started = []
 
@@ -114,7 +119,7 @@ class Disks(unittest.TestCase):
             _, resume, wait = qemu.start(spawn, {"memory": 64, **self.settings}, null, 3, log,
                                          files)
             resume()
-            result = wait(None, list(signals))
+            result = wait(None, [] if signals is None else signals)
         started[0].kill()
         started[0].wait()
         for file in files.values():
@@ -159,15 +164,23 @@ class Disks(unittest.TestCase):
     def test_full_disk(self):
         self.addCleanup(signal.alarm, 0)
         signal.alarm(60)  # without a retry the VM would stay paused for ever
-        paused = "the disk of this computer is full. The qube is paused until there is space"
+        paused, other = (f"the disk with {place} is full. The qube is paused until there is space"
+                         for place in (self.settings["private"], disks.TEMPORARY))
+        again = "there is space again. The qube continues"
         warning = "the qube cannot stop cleanly before there is space"
-        self.assertEqual(self.run_full("io-error"), (
-            [paused, "there is space again. The qube continues"], 0, 4))
+        self.assertEqual(self.run_full("io-error 3"), ([paused, other, again], 0, 4))
         self.assertEqual(" ".join(self.arguments).count("werror=enospc"), 5)
-        said, result, tries = self.run_full("io-error", 60, signals=[1])
+        said, result, tries = self.run_full("io-error 3", 60, signals=[1])
         self.assertEqual((sorted(said)[1:], tries), ([paused, warning], 1))
         self.assertIn("did not stop within 3 seconds and was killed", result)
+        # Space came back just before the stop. The runner must not wait for its next try, not say
+        # that the qube cannot stop, and still say that the qube went on.
+        signals = []
+        later = threading.Timer(1, signals.append, [1])
+        later.start()
+        said, result, tries = self.run_full("io-error 1", 60, signals=signals)
+        self.assertEqual((said[0], said[2:], result, tries), (paused, [again], 0, 2))
         # Another reason for a pause: the runner must not let the VM go on.
-        said, result, tries = self.run_full("internal-error", signals=[1])
+        said, result, tries = self.run_full("internal-error 3", signals=[1])
         self.assertEqual((len(said), tries), (1, 1))
         self.assertIn("was killed", result)

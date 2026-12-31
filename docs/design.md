@@ -251,9 +251,10 @@ Known limits:
 - **The layer and the swap disk are files without a name in `/var/tmp`.** They are gone when
   QEMU ends, whatever the cause. The runner needs 2 GiB free there to start.
 - **When the host's disk is full, the qube pauses.** QEMU keeps the write that
-  failed. The runner says so and lets the qube continue every 3 seconds; QEMU pauses it again at
-  once while there is still no space. It says when the qube runs again. This holds for the
-  private disk, the layer and the swap disk. A pause for any other reason is not ended.
+  failed. The runner names the full disk, and lets the qube continue every 3 seconds and at the
+  start of a stop. QEMU pauses it again at once while there is still no space. The runner says when
+  the qube runs again. This holds for the private disk, and for the layer and the swap disk in
+  `/var/tmp`. A pause for any other reason is not ended.
 - **The runner shows the repairs and refusals that the VM reports**, marked as said by the VM.
   The VM can write such lines itself, so only printable ASCII, 200 characters per line and
   100 repair lines are shown. A refusal can turn success into an error, and nothing else

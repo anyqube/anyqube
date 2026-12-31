@@ -629,6 +629,7 @@ def full():
     filler, writer = pause(1, "first")
     found = ticks(10)  # the runner tries again in this time, so a few are right
     check(f"  and the clock stands still: {found}", found < 10)
+    check("  and it names the private disk", f"the disk with {private} is full" in a.said())
     check("  and it says so only once, and the write waits", writer.poll() is None
           and a.said().count("is paused") == 1 and "continues" not in a.said())
     filler.unlink()
@@ -648,6 +649,7 @@ def full():
     check("  and the qube still waits", a.runner.poll() is None)
     filler.unlink()
     a.ends("space during the stop", 0, "stopping")
+    check("  and the runner said that it continued", a.said().count("The qube continues") == 2)
     cut_off("Fedora stops", [clock])
     writer.wait(30)
     check("  and the disk was stopped cleanly", not needs_recovery(private))
