@@ -62,6 +62,16 @@ class Guid(unittest.TestCase):
             which.return_value = None
             self.assertRaisesRegex(ValueError, "not in PATH", guid.find)
 
+    def test_advice_names_the_commands_that_the_user_knows(self):
+        with mock.patch.dict(os.environ):
+            os.environ.pop("ANYQUBE_COMMAND", None)
+            self.assertIn("runner/command.py --terminal a", guid.advice("a", {}))
+            os.environ["ANYQUBE_COMMAND"] = "1"
+            text = guid.advice("a", {})
+        self.assertIn("./bin/anyqube start --no-windows a.", text)
+        self.assertIn("./bin/anyqube terminal a ", text)
+        self.assertNotIn("runner/", text)
+
     def windows(self):
         """A program in place of qubes-guid. Returns it and what spawn got."""
         process = subprocess.Popen(["sleep", "60"])
@@ -71,6 +81,22 @@ class Guid(unittest.TestCase):
         with window_memory.create(64, os.getgid()) as memory:
             found = guid.Windows(spawn, ("qubes-guid", ":1", b"c"), "a", "blue", 5, memory, None)
         return found, spawn.call_args
+
+    def test_ready_is_said_once(self):
+        windows, _ = self.windows()
+        self.assertFalse(windows.ready(True))
+        windows.connected = True
+        self.assertEqual([windows.ready(said) for said in (False, None, True, True)],
+                         [False, False, True, False])
+        windows.close()
+
+    def test_a_lost_line_delays_ready(self):
+        windows, _ = self.windows()
+        windows.connected = True
+        with mock.patch("time.monotonic", side_effect=lambda: now):
+            for now, wanted in (100, False), (129, False), (130, True), (131, False):
+                self.assertEqual(windows.ready(False), wanted, now)
+        windows.close()
 
     def test_news(self):
         for connected, text in (False, "do not work: .* screen :1 ended with code -9"), (True, "are gone"):

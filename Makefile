@@ -14,7 +14,7 @@ VCHAN_SRC := $(addprefix vchan-vsock/,init.c io.c ring.c socket.c)
 VCHAN_HDR := $(wildcard vchan-vsock/*.h)
 
 # Everything that a Fedora qube needs.
-all: $(B)/template/done $(PROGRAMS)/initrd
+all: $(B)/packages-checked $(B)/template/done $(PROGRAMS)/initrd
 
 test: $(B)/unit_hello $(B)/unix_client $(B)/unit_vchan $(B)/vchan_host $(B)/unit_memory $(B)/unit_xengnttab
 	$(B)/unit_hello
@@ -81,19 +81,25 @@ test-passt:
 
 $(B):
 	mkdir -p $@
+# First of all, so that a missing package gives a message that helps.
+$(B)/packages-checked: runner/packages.py | $(B)
+	runner/packages.py
+	touch $@
 # These files are in the directories that they stand for, so they are gone when those are.
 $(B)/template/done: $(addprefix template/,fetch.sh modules.sh verify.sh unpacked.sha256) $(wildcard template/keys/*)
 	$(if $(PACKAGES),mkdir -p $(PACKAGES))
 	template/fetch.sh $(B)/template $(PACKAGES)
 	touch $@
 # In a new directory, because a running qube still uses the files of the old one.
-$(PROGRAMS)/done: tests/qubesdb/build.sh tests/qrexec/build.sh $(B)/libvchan.so
+$(PROGRAMS)/done: tests/qubesdb/build.sh tests/qrexec/build.sh tests/windows/build.sh $(wildcard patches/*/*) $(B)/libvchan.so
 	SYSTEMD=1 tests/qubesdb/build.sh
 	HOST_ONLY=1 tests/qrexec/build.sh
+	tests/windows/build.sh
 	rm -rf $(PROGRAMS).new
 	mkdir $(PROGRAMS).new
 	cp $(B)/libvchan.so $(QDB)/daemon/qubesdb-daemon $(QDB)/client/qubesdb-cmd $(QDB)/client/libqubesdb.so \
 		$(addprefix $(B)/qrexec/src/,daemon/qrexec-daemon daemon/qrexec-client libqrexec/libqrexec-utils.so.*[0-9]) \
+		$(addprefix $(B)/windows/,qubes-guid libqubes-pure.so.0) \
 		$(PROGRAMS).new
 	touch $(PROGRAMS).new/done
 	rm -rf $(PROGRAMS)

@@ -15,6 +15,7 @@ LABELS = {"red": 0xcc0000, "orange": 0xf57900, "yellow": 0xedd400, "green": 0x73
           "gray": 0x555753, "blue": 0x3465a4, "purple": 0x75507b, "black": 0x000000}
 LAST_CID = 32751  # qubes-guid takes no higher one
 WAIT = 300  # seconds for the qube to start its window program; Fedora needed up to 110 in CI
+SESSION = 30  # seconds from the answer of the window program to the session of the user
 CONFIG = pathlib.Path(__file__).resolve().with_name("guid.conf")
 MAX_COOKIES = 65536
 LOCAL, ANY = 256, 65535  # which computer a cookie is for
@@ -25,6 +26,9 @@ class NoWindows(ValueError):
 
 
 def advice(name, settings):
+    if os.environ.get("ANYQUBE_COMMAND"):  # set by bin/anyqube and runner/enter.sh
+        return (f"To start it once without windows: ./bin/anyqube start --no-windows {name}. "
+                f"In another terminal, ./bin/anyqube terminal {name} then opens its terminal")
     remove = " and remove \"window_memory\"" if "window_memory" in settings else ""
     return (f"To start it without windows, set \"windows\": false in its settings{remove}. "
             f"\"sudo runner/command.py --terminal {name}\" then opens a terminal")
@@ -53,15 +57,13 @@ def cookies(path, number):
     return found
 
 
-def find():
-    """The program, the display and its cookies. An error says why the qube cannot have windows."""
+def screen():
+    """The display and its cookies. An error says why the qube cannot have windows."""
     display = os.environ.get("DISPLAY", "")
     number = re.fullmatch(r":([0-9]{1,5})(\.[0-9]+)?", display)
     if not number:
-        raise NoWindows("DISPLAY does not name a screen of this computer")
-    program = shutil.which("qubes-guid")
-    if not program:
-        raise NoWindows("qubes-guid is not in PATH")
+        raise NoWindows("there is no desktop to show its windows on, as in a login over SSH: "
+                        "DISPLAY does not name a screen of this computer")
     path = os.environ.get("XAUTHORITY")
     if not path:
         raise NoWindows("XAUTHORITY is not set")
@@ -71,7 +73,15 @@ def find():
         raise NoWindows(error) from None
     if not cookie:
         raise NoWindows(f"{path} has no cookie for the screen {display}")
-    return program, display, cookie
+    return display, cookie
+
+
+def find():
+    """The program, the display and its cookies. An error says why the qube cannot have windows."""
+    program = shutil.which("qubes-guid")
+    if not program:
+        raise NoWindows("qubes-guid is not in PATH")
+    return program, *screen()
 
 
 class Windows:
@@ -102,7 +112,8 @@ class Windows:
         with contextlib.suppress(OSError):  # it has ended already
             self.folder = os.open(f"/proc/{self.process.pid}/root{lockdown.PRIVATE}", os.O_RDONLY)
         self.limit = None
-        self.connected, self.told, self.since = False, False, None
+        self.connected, self.told, self.since, self.greeted = False, False, None, False
+        self.since_connected = None
 
     def start_clock(self):
         """From now on the qube has WAIT seconds to connect. A disk check before does not count."""
@@ -115,6 +126,15 @@ class Windows:
         if self.folder is not None and not self.connected:
             files = os.listdir(self.folder)
             self.connected = "appviewer.lock" in files and self.booting not in files
+
+    def ready(self, session):
+        """True once, when programs in the qube can open windows. session: the qube has said that
+        its user is logged in. That line can get lost, so SESSION seconds are enough too."""
+        if not self.connected or self.greeted:
+            return False
+        self.since_connected = self.since_connected or time.monotonic()
+        self.greeted = bool(session) or time.monotonic() - self.since_connected >= SESSION
+        return self.greeted
 
     def close(self):
         """Without this its private directory, with the cookie, would outlive qubes-guid."""

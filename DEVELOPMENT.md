@@ -126,7 +126,7 @@ have worked, the qube runs on without windows, and the runner says so; a new sta
 Start a qube from the template with `"windows": true` and a `label`, from a terminal of your desktop.
 Its first start can take a minute or more. Then `sudo runner/command.py NAME xterm`, with the `PATH` and
 `LD_LIBRARY_PATH` from above, opens a terminal of Fedora in a window. The command ends when you close it.
-If it says `Can't open display`, Fedora is not ready yet: try again some seconds later.
+Wait until the runner says that programs can open windows; before that, xterm can say `Can't open display`.
 
 The qube has the keyboard layout from `/etc/default/keyboard` of this computer, with its variant and
 options, as it was when the qube started. Another layout in the settings of the desktop does not

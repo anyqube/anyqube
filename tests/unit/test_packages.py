@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""What is said if a package of Ubuntu or KVM is missing."""
+import pathlib
+import sys
+import unittest
+from unittest import mock
+
+TOP = pathlib.Path(__file__).parents[2]
+sys.path.insert(0, str(TOP / "runner"))
+import packages  # noqa: E402
+
+
+class Packages(unittest.TestCase):
+    def test_missing(self):
+        self.assertIsNone(packages.missing({"bash": "sh", "sbin": "sh"}))
+        said = packages.missing({"bash": "sh", "one": "no-such-program", "two": "no/such.h"})
+        self.assertIn("missing: one, two.", said)
+        self.assertTrue(said.endswith("sudo apt install one two"))
+
+    def test_no_kvm(self):
+        with mock.patch.object(packages, "KVM", pathlib.Path("/no/such/device")):
+            self.assertIn("virtualization", packages.no_kvm())
+        with mock.patch.object(packages, "KVM", pathlib.Path("/dev/null")):
+            self.assertIsNone(packages.no_kvm())
+
+
+if __name__ == "__main__":
+    unittest.main()
