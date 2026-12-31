@@ -163,22 +163,34 @@ class AnyQube(unittest.TestCase):
 
     def test_delete_waits_for_its_turn(self):
         self.call("create", "work", "--disk", "256M")
-        for name, said in ("work", "deleted work"), ("half", "half is already gone"):
-            (self.qubes / name).mkdir(exist_ok=True)
+        outside = self.home / "outside"
+        outside.mkdir()
+        half = self.qubes / "half"
+        for change, said in (
+                (None, "deleted work"), (lambda: None, "half is gone"), (half.touch, "half is gone"),
+                (lambda: half.symlink_to(self.home / "nowhere"), "is a link"),
+                (lambda: half.symlink_to(outside), "is a link")):
+            name = "half" if change else "work"
+            if change:
+                half.unlink(missing_ok=True)
+                half.mkdir()
             turn = os.open(self.qubes, os.O_RDONLY)
             fcntl.flock(turn, fcntl.LOCK_EX)
-            with self.subTest(name), self.start("delete", name) as process:
-                process.stdin.write("yes\n")
-                process.stdin.flush()
+            with self.subTest(said), self.start("delete", name) as process:
                 try:
+                    self.assertIn("Delete the qube", process.stdout.readline())
+                    process.stdin.write("yes\n")
+                    process.stdin.flush()
                     with self.assertRaises(subprocess.TimeoutExpired):
                         process.wait(1)
                     self.assertTrue((self.qubes / name).exists())
-                    if name == "half":  # as if the one before had deleted it
-                        (self.qubes / name).rmdir()
+                    if change:  # something else takes the place of the folder
+                        half.rmdir()
+                        change()
                 finally:
                     os.close(turn)
                 self.assertIn(said, process.communicate(timeout=30)[0])
+        self.assertTrue(outside.exists())
 
     def test_delete_names_what_is_wrong_with_the_disk(self):
         for name, make in ("pipe", os.mkfifo), ("folder", os.mkdir):

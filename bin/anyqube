@@ -124,8 +124,10 @@ def delete(options):
     if answer != "yes":
         return f"kept {options.name}"
     wait_for_turn()
+    if folder.is_symlink():  # again, because the answer took time
+        raise Refused(f"{folder} is a link; nothing was deleted")
     if not folder.is_dir():
-        raise Refused(f"{options.name} is already gone: it was deleted during the question")
+        raise Refused(f"{options.name} is gone: {folder} is no longer a folder")
     if not same_disk(folder, lock):  # another disk may be in use
         raise Refused(f"the private disk of {options.name} was changed during the question: "
                       "replaced, added or removed. Nothing was deleted. Check the qube with "

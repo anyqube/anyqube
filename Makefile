@@ -2,7 +2,7 @@
 CFLAGS ?= -std=c11 -O2 -g -Wall -Wextra -Werror
 B := build
 QDB := $(B)/qubesdb/src
-# What "make" builds for real qubes. No test writes there.
+# What "make" builds for real qubes. No test puts its own programs there.
 PROGRAMS := $(B)/programs
 # A directory that keeps the downloaded packages for the next run. Without it, none is kept.
 PACKAGES ?=
