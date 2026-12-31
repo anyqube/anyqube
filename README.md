@@ -77,8 +77,8 @@ up earlier commands, not earlier output. Other windows may do something else.
 The tests that start such a qube refuse to run on a Qubes computer.
 
 `"windows": true` gives a qube memory that it shares with the host, for the pictures of its windows.
-Nothing shows them yet. `window_memory` sets its size in MiB: an even number from 64 to 4096. The
-default is 512.
+An X server in Fedora can draw there, but nothing on the host shows it yet. `window_memory` sets its
+size in MiB: an even number from 64 to 4096. The default is 512.
 
 `"network": true` gives a qube the internet over IPv4, and nothing else: not this computer, not the
 home network, no other qube. It needs `nft` and `passt` in root's `PATH`, `passt` from Ubuntu 26.04

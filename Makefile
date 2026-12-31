@@ -7,10 +7,11 @@ QDB := $(B)/qubesdb/src
 VCHAN_SRC := $(addprefix vchan-vsock/,init.c io.c ring.c socket.c)
 VCHAN_HDR := $(wildcard vchan-vsock/*.h)
 
-test: $(B)/unit_hello $(B)/unix_client $(B)/unit_vchan $(B)/vchan_host $(B)/unit_memory
+test: $(B)/unit_hello $(B)/unix_client $(B)/unit_vchan $(B)/vchan_host $(B)/unit_memory $(B)/unit_xengnttab
 	$(B)/unit_hello
 	$(B)/unit_vchan
 	$(B)/unit_memory
+	$(B)/unit_xengnttab
 	python3 -m unittest discover -s tests/unit -v
 	for f in tests/vsock/*.sh tests/memory/run.sh tests/qubesdb/*.sh tests/qrexec/*.sh tests/runner/*.sh tests/runner/network-files/etc/*.sh tests/passt/run.sh tests/windows/*.sh scripts/*.sh template/*.sh template/files/etc/*.sh tests/template/*.sh tests/template/files/etc/*.sh; do bash -n $$f || exit 1; done
 
@@ -34,11 +35,11 @@ test-qrexec: $(B)/libvchan.so $(B)/qrexec_adapter.so $(B)/standin.so
 	tests/qrexec/build.sh
 	tests/qrexec/run.sh
 
-test-template: $(B)/template_init $(B)/libvchan.so
+test-template: $(B)/template_init $(B)/libvchan.so $(B)/libxengnttab.so
 	tests/template/refuse.sh
 	tests/template/run.sh
 
-test-runner-fedora: $(B)/template_init $(B)/libvchan.so
+test-runner-fedora: $(B)/template_init $(B)/libvchan.so $(B)/libxengnttab.so
 	template/fetch.sh
 	SYSTEMD=1 tests/qubesdb/build.sh
 	HOST_ONLY=1 tests/qrexec/build.sh
@@ -46,6 +47,7 @@ test-runner-fedora: $(B)/template_init $(B)/libvchan.so
 	tests/runner/run.sh network
 	tests/runner/run.sh qrexec
 	tests/runner/run.sh windows
+	tests/runner/run.sh xorg
 	tests/runner/run.sh full
 	tests/runner/run.sh fedora
 	template/fetch.sh # checks that the template is unmodified
@@ -67,6 +69,8 @@ $(B)/unit_vchan: tests/unit/unit_vchan.c $(VCHAN_SRC) $(VCHAN_HDR) | $(B)
 	$(CC) $(CFLAGS) -pthread -Ivchan-vsock tests/unit/unit_vchan.c $(VCHAN_SRC) -o $@
 $(B)/unit_memory: tests/unit/unit_memory.c tests/memory/pattern.h | $(B)
 	$(CC) $(CFLAGS) -Itests/memory $< -o $@
+$(B)/unit_xengnttab: tests/unit/unit_xengnttab.c template/xengnttab.c | $(B)
+	$(CC) $(CFLAGS) -D_GNU_SOURCE $< -o $@
 $(B)/memory.cpio: tests/memory/speed.c tests/memory/pattern.h $(B)/init
 	rm -rf $(B)/memory-initramfs
 	mkdir -p $(B)/memory-initramfs
@@ -79,6 +83,9 @@ $(B)/vchan_host: tests/vsock/vchan_host.c tests/vsock/bulk.h $(VCHAN_SRC) $(VCHA
 	$(CC) $(CFLAGS) -pthread -Itests/vsock -Ivchan-vsock tests/vsock/vchan_host.c $(VCHAN_SRC) -o $@
 $(B)/libvchan.so: $(VCHAN_SRC) $(VCHAN_HDR) | $(B)
 	$(CC) $(CFLAGS) -fPIC -shared -pthread -Wl,-soname,libvchan.so $(VCHAN_SRC) -o $@
+$(B)/libxengnttab.so: template/xengnttab.c template/xengnttab.map | $(B)
+	$(CC) $(CFLAGS) -D_GNU_SOURCE -fPIC -shared -Wl,-soname,libxengnttab.so.1 \
+		-Wl,--version-script,template/xengnttab.map $< -o $@
 $(B)/standin.so: tests/qubesdb/standin.c $(VCHAN_HDR) $(B)/libvchan.so | $(B)
 	$(CC) $(CFLAGS) -fPIC -shared -Ivchan-vsock $< -L$(B) -lvchan -o $@
 $(B)/qrexec_adapter.so: tests/qrexec/adapter.c $(VCHAN_HDR) $(B)/libvchan.so | $(B)

@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The X server, as the Qubes agent starts it. -ac lets every program in the VM use it: a test only.
+[Service]
+User=user
+StandardInput=tty
+TTYPath=/dev/tty7
+StandardOutput=journal
+StandardError=journal
+ExecStart=/usr/libexec/Xorg :0 -nolisten tcp vt07 -wr -ac -config anyqube-xorg.conf

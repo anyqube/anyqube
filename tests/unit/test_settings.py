@@ -47,7 +47,8 @@ class Settings(unittest.TestCase):
         self.assertNotEqual(one.pop("/qubes-random-seed"), two.pop("/qubes-random-seed"))
         self.assertEqual(one, {
             "/name": "a", "/qubes-timezone": "Area/City", "/qubes-vm-type": "AppVM",
-            "/qubes-vm-persistence": "rw-only", "/qubes-service/meminfo-writer": "0"})
+            "/qubes-vm-persistence": "rw-only", "/qubes-service/meminfo-writer": "0",
+            "/qubes-gui-enabled": "False"})
 
     def test_xen_wait(self):
         script, copy = self.folder / "script", self.folder / "copy"
