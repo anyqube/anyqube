@@ -4,6 +4,7 @@ import contextlib
 import json
 import os
 import select
+import signal
 import socket
 import subprocess
 import time
@@ -236,12 +237,14 @@ def start(spawn, settings, vhost, cid, console, files=None, windows=None):
                 control.send("system_powerdown")
                 pressed = now
         result = ENDS.get(reason, "the VM or its QubesDB was stopped")
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            process.wait(5)
+            for _ in range(100):  # what it wrote last; a pipe holds less than this
+                if not copy or not copy.read():
+                    break
+        if reason is None and not why and process.returncode == -signal.SIGKILL:
+            return "QEMU was killed, probably because this computer ran out of memory"
         if copy:
-            with contextlib.suppress(subprocess.TimeoutExpired):
-                process.wait(5)
-                for _ in range(100):  # what it wrote last; a pipe holds less than this
-                    if not copy.read():
-                        break
             # A VM that refuses to go on resets, which is an error already. This text may turn
             # success into an error, and nothing else: the VM can write what it wants.
             if copy.failed and result == 0:

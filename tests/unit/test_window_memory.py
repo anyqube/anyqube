@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
+import fcntl
 import json
 import os
 import pathlib
@@ -59,6 +60,8 @@ class WindowMemory(unittest.TestCase):
             for wrong in MB, (size + 3) * MB:
                 with self.subTest(wrong), self.assertRaises(PermissionError):
                     file.truncate(wrong)
+            with self.assertRaises(PermissionError):  # QEMU could forbid the host to write
+                fcntl.fcntl(file, fcntl.F_ADD_SEALS, fcntl.F_SEAL_WRITE)
 
     def test_options(self):
         def arguments(windows=None):

@@ -136,6 +136,12 @@ class Disks(unittest.TestCase):
         said, result = self.run_fake(fail, SHUTDOWN)
         self.assertEqual((said, result), (["the VM says: first"], "the VM reported a failure"))
 
+    def test_killed_from_outside(self):
+        killed = FAKE + "os.kill(os.getpid(), 9)\n"
+        self.assertIn("ran out of memory", self.run_fake("", "", program=killed)[1])
+        self.assertIn("QubesDB was stopped", self.run_fake("", "")[1])
+        self.assertEqual(self.run_fake("", SHUTDOWN, program=killed)[1], 0)
+
     def test_half_a_message_does_not_delay_the_kill(self):
         now = time.monotonic()
         with mock.patch.object(qemu, "STOP_SECONDS", 1):

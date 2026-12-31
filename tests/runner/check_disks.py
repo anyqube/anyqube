@@ -2,10 +2,12 @@
 """Starts qubes with disks. Called by run.sh: "disks" uses the tiny VM, which ignores the
 power button, and "fedora", "full", "qrexec", "terminal" and "windows" the template. All private
 disks are fake and made here."""
+import contextlib
 import errno
 import fcntl
 import hashlib
 import json
+import mmap
 import os
 import pathlib
 import re
@@ -825,27 +827,34 @@ def terminal():
 
 
 def holders():
-    """Every process that has window memory open, and the path of that open file."""
-    found = []
-    for link in pathlib.Path("/proc").glob("[0-9]*/fd/*"):
+    """Every process that has window memory, and the path of its open file or of its mappings.
+    The kernel frees the memory when there is none."""
+    found, name = [], "/memfd:anyqube-windows"
+    for process in filter(str.isdigit, os.listdir("/proc")):
+        folder = pathlib.Path("/proc", process)
         try:
-            if os.readlink(link).startswith("/memfd:anyqube-windows"):
-                found.append((int(link.parts[2]), link))
-        except OSError:  # it has ended
+            if name in (folder / "maps").read_text(errors="replace"):
+                found.append((int(process), folder / "maps"))
+            for number in os.listdir(folder / "fd"):
+                with contextlib.suppress(FileNotFoundError):  # it has closed this one
+                    if os.readlink(folder / "fd" / number).startswith(name):
+                        found.append((int(process), folder / "fd" / number))
+        except (FileNotFoundError, ProcessLookupError):  # it has ended
             continue
     return found
 
 
-def shared():
-    """The shared memory in use on this computer, in MB."""
-    text = pathlib.Path("/proc/meminfo").read_text(encoding="utf-8")
-    return int(re.search(r"^Shmem: +(\d+) kB$", text, re.MULTILINE)[1]) >> 10
+def used(file):
+    """How much memory of the host this file takes, in MB. That of other programs, which
+    changes all the time, does not count."""
+    return os.stat(file).st_blocks * 512 >> 20
 
 
 def window_file(qube):
     """The memory of this qube, as its QEMU has it open: inherited, and opened again."""
     def found():
-        return [link for process, link in holders() if process in processes("-nodefaults")]
+        return [link for process, link in holders()
+                if link.name != "maps" and process in processes("-nodefaults")]
     links = wait_for(found, 20)
     check(f"{qube.name}: one QEMU has the window memory: {links}",
           links and len({link.parts[2] for link in links}) == 1)
@@ -888,7 +897,7 @@ def share(qube, link, size):
     """Host and Fedora each read what the other wrote. Afterwards all of the memory is in use."""
     mb, start = window_memory.MB, window_memory.START
     first, last, block = os.urandom(4096), os.urandom(4096), os.urandom(mb)
-    before = shared()
+    check(f"{qube.name}: unused memory takes nothing of the host: {used(link)} MB", used(link) < 8)
     with open(link, "r+b", buffering=0) as file:
         os.pwrite(file.fileno(), first, start)
         os.pwrite(file.fileno(), last, start + size * mb - 4096)
@@ -900,14 +909,23 @@ def share(qube, link, size):
         file.seek(start)
         check("  and the host reads what Fedora wrote",
               all(file.read(mb) == block for _ in range(size)) and not file.read(1))
-    used = shared() - before
-    check(f"  and it takes memory of the host: {used} MB", used > size * 3 // 4)
-    return shared()
+    check(f"  and now all of it takes memory of the host: {used(link)} MB", used(link) >= size)
 
 
-def freed(what, full, size):
-    found = wait_for(lambda: not holders() and full - shared() > size * 3 // 4, 10)
-    check(f"{what}: nobody has the memory, and {full - shared()} MB are free again", found)
+def freed(what, link, stop):
+    """Nobody has the memory after stop(). First this test itself keeps it, once as an open file
+    and once only mapped, to show that the check notices both."""
+    me = os.getpid()
+    with open(link, "rb") as file:
+        with mmap.mmap(file.fileno(), 4096, prot=mmap.PROT_READ, trackfd=False):
+            stop()
+            found = wait_for(lambda: {process for process, _ in holders()} == {me}, 10)
+            check(f"{what}: only this test still has the memory: {holders()}",
+                  found and used(file.fileno()) > 100)
+            file.close()
+            check("  and it is noticed when only mapped",
+                  [(process, path.name) for process, path in holders()] == [(me, "maps")])
+    check(f"  and then nobody has it, so it is free again: {holders()}", not holders())
 
 
 def windows():
@@ -923,7 +941,7 @@ def windows():
     check(f"b: Fedora has no such device: {found}", found[:2] == (1, b""))
     check("  and QEMU has none", len(processes("-nodefaults")) == 2 and len(
         processes("nvdimm,memdev=windows")) == 1)
-    full = share(a, link, 130)
+    share(a, link, 130)
 
     own, other = (pathlib.Path(lockdown.QREXEC, name).stat().st_uid - lockdown.FIRST_QREXEC
                   for name in "ab")
@@ -940,21 +958,22 @@ def windows():
         found = attempt(user)
         check(f"  and the user of {what} cannot open it",
               not found.stdout and "PermissionError" in found.stderr)
-    b.runner.send_signal(signal.SIGTERM)
-    a.runner.send_signal(signal.SIGTERM)
-    a.ends("SIGTERM", 0, "stopping")
-    b.ends("SIGTERM", 0, "stopping")
-    freed("a clean stop", full, 130)
+
+    def stop():
+        b.runner.send_signal(signal.SIGTERM)
+        a.runner.send_signal(signal.SIGTERM)
+        a.ends("SIGTERM", 0, "stopping")
+        b.ends("SIGTERM", 0, "stopping")
+    freed("a clean stop", link, stop)
 
     a = Qube("a", private=first, windows=True)
     link = window_file(a)
     new = only_zeros(link)
     check("  and the header is new", new != old)
     check("Fedora starts again", wait_for(lambda: command("a", "true")[0] == 0, 150))
-    full = share(a, link, 512)
-    a.runner.kill()
-    check(f"the runner is killed: nothing is left: {alive()}", wait_for(lambda: not alive(), 10))
-    freed("  and", full, 512)
+    share(a, link, 512)
+    freed("the runner is killed", link, a.runner.kill)
+    check("  and no process of the qube is left", wait_for(lambda: not alive(), 10))
 
     a = Qube("a", private=first, windows=True)
     check("  and after a new start the header is new", only_zeros(window_file(a)) not in (old, new))
