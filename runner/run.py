@@ -31,6 +31,7 @@ import uuid
 import disks
 import lockdown
 import qemu
+import window_memory
 
 STATE = "/run/anyqube"
 STOP_SIGNALS = signal.SIGTERM, signal.SIGINT, signal.SIGHUP
@@ -76,15 +77,24 @@ def read_settings(path):
         raise Refused(f"{path}: not a JSON object")
     disk_keys = {"template", "modules", "private"}
     paths = {"kernel", "initrd"} | (disk_keys if disk_keys & settings.keys() else set())
-    wanted = {"version", "memory"} | paths
+    wanted, optional = {"version", "memory"} | paths, {"windows", "window_memory"}
     wrong = [f"{what}: {', '.join(sorted(keys))}" for what, keys in (
-        ("missing", wanted - settings.keys()), ("unknown", settings.keys() - wanted)) if keys]
+        ("missing", wanted - settings.keys()),
+        ("unknown", settings.keys() - wanted - optional)) if keys]
     if wrong:
         raise Refused(f"{path}: {'; '.join(wrong)}")
     if type(settings["version"]) is not int or settings["version"] != 1:
         raise Refused(f"{path}: version must be 1")
     if type(settings["memory"]) is not int or not 64 <= settings["memory"] <= 1 << 20:
         raise Refused(f"{path}: memory must be 64 to {1 << 20} (MiB)")
+    windows = settings.get("windows", False)
+    if type(windows) is not bool:
+        raise Refused(f"{path}: windows must be true or false")
+    if "window_memory" in settings and not windows:
+        raise Refused(f"{path}: window_memory needs \"windows\": true")
+    size = settings.get("window_memory", window_memory.DEFAULT)
+    if type(size) is not int or size not in window_memory.SIZES:
+        raise Refused(f"{path}: window_memory must be an even number from 64 to 4096 (MiB)")
     for key in sorted(paths):
         value = settings[key]
         if not (isinstance(value, str) and os.path.isabs(value) and os.path.isfile(value)):
@@ -223,7 +233,7 @@ def start_qrexec(spawn, program, name, cid):
 
 
 def run(name, settings, console):
-    children, files, signals = [], None, None
+    children, files, windows, signals = [], None, None, None
     program, zone = find_qubesdb(), host_zone()
     qrexec = shutil.which("qrexec-daemon")
     if "private" in settings and not qrexec:
@@ -241,8 +251,12 @@ def run(name, settings, console):
             files = disks.open_all(settings)
             if disks.needs_recovery(files["private"]):
                 qemu.say("the private disk was not stopped cleanly the last time")
+        if settings.get("windows"):
+            windows = window_memory.create(settings.get("window_memory", window_memory.DEFAULT),
+                                           lockdown.identity(cid)["group"])
         _, resume, wait = qemu.start(
-            functools.partial(spawn, lock_down=cid), settings, vhost, cid, console, files)
+            functools.partial(spawn, lock_down=cid), settings, vhost, cid, console, files,
+            windows)
         daemons = {"QubesDB": start_qubesdb(spawn, program, name, cid)}
         if spawn(["qubesdb-cmd", "-c", "write", "-d", name,
                   *itertools.chain(*qube_settings(name, zone).items())]).wait(10):
