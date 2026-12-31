@@ -190,6 +190,14 @@ free, a second daemon starts, and the qube moves to it when the first one stops.
   the screen itself, so window titles, clipboard, links and unknown sequences of the qube end there.
   Its last line shows the name of the qube, so the qube has one row less than the host. tmux and
   `runner/terminal.py` run as the user of the daemon, and end with the session.
+- **The mouse wheel shows up to 2000 lines of earlier output.** They stay in tmux. In the history of
+  the host's terminal, lines of a qube could look like the person's own commands. Wheel down to the
+  end, Enter, Escape or typing leads back. Programs such as `less` and `vi` get arrow keys, or the
+  wheel itself if they asked for the mouse; they then see clicks too.
+- **Selecting text with the mouse needs Shift**, and so does pasting with the middle button,
+  because tmux gets the mouse.
+- **tmux has only the keys in `runner/terminal.conf` and the letters from `runner/terminal.py`.** None
+  opens a prompt, a menu or a command, and a test compares the full list.
 - **A second qrexec command sets the size of the terminal**, because qrexec does not pass it on. It
   finds the terminal through a link with a random name in `/tmp` of the qube.
 - In Fedora, one of our files removes the start of a Xen module from the unit of the agent.
@@ -210,6 +218,10 @@ Known limits:
 - `tmux` has the same user as the `qrexec-daemon` of its qube. The qube cannot change the last line,
   but a hijacked daemon could. With only one row, tmux does not show that line. `command.py` refuses
   such a terminal, but the owner can make it that small later.
+- While scrolled back, tmux ignores a marked paste, and keys without a line in our settings, such as
+  Ctrl-A or letters outside ASCII and Latin (U+00C0 to U+017F). The view stays scrolled back.
+- Pasted lines run at once if the program in the qube did not ask for marked pastes, as in any
+  terminal.
 - Once a rule exists: if the runner is killed, a host service that is running then lives on.
 
 ## Runner

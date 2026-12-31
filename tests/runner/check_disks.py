@@ -945,6 +945,7 @@ def scroll():
         back()
     client.terminate()
     check(f"SIGTERM ends it: {client.wait(20)}", client.returncode == 255)
+    screen.shows("  and the program says so", b"the connection to alone broke")
     screen.restored()
     check("  and nothing of that user is left", wait_for(lambda: not processes_of(user), 10))
     lockdown.remove_qrexec("alone")

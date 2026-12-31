@@ -24,7 +24,10 @@ def main():
     parser.add_argument("command", metavar="COMMAND", nargs="?",
                         help="one argument, for the shell there")
     parser.add_argument("--root", action="store_true", help="run it as root in the qube")
-    parser.add_argument("--terminal", action="store_true", help="open a terminal; needs tmux")
+    parser.add_argument("--terminal", action="store_true", help="open a terminal; needs tmux. The "
+                        "mouse wheel shows earlier output, and typing leads back. Hold Shift to "
+                        "select text or to paste with the mouse. While scrolled back, a paste "
+                        "can be ignored: lead back first")
     options = parser.parse_args()
     if options.terminal == (options.command is not None):
         parser.error("give either COMMAND or --terminal")
