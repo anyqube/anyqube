@@ -1,0 +1,294 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+Takes the pictures of the qube from one memory that qubes-guid gets as a file, instead of
+pages of a Xen domain. For QubesOS/qubes-gui-daemon 89e98a401e7da1ae8958dd0f502f3a8a95c6afd9.
+
+diff --git a/gui-daemon/xside.c b/gui-daemon/xside.c
+index 845d1b2..243e2b6 100644
+--- a/gui-daemon/xside.c
++++ b/gui-daemon/xside.c
+@@ -55,8 +55,6 @@
+ #include <libconfig.h>
+ #include <libnotify/notify.h>
+ #include <qubes-xorg-tray-defs.h>
+-#include <xen/grant_table.h>
+-#include <xen/gntdev.h>
+ #include "xside.h"
+ #include "txrx.h"
+ #include "double-buffer.h"
+@@ -227,26 +225,6 @@ static int ask_whether_verify_failed(Ghandles * g, const char *cond)
+     abort();
+ }
+ 
+-static void
+-qubes_xcb_handler(Ghandles *g, const char *msg, struct windowdata *vm_window,
+-                  xcb_generic_error_t *error) {
+-    fprintf(stderr,
+-        "%s failed for window 0x%lx(remote 0x%lx)\n",
+-        msg,
+-        vm_window->local_winid,
+-        vm_window->remote_winid);
+-    XErrorEvent err = {
+-       .type = error->response_type,
+-       .display = g->display,
+-       .error_code = error->error_code,
+-       .resourceid = error->resource_id,
+-       .serial = error->full_sequence,
+-       .request_code = error->major_code,
+-       .minor_code = error->minor_code,
+-    };
+-    dummy_handler(g->display, &err);
+-}
+-
+ static int x11_error_handler(Display * dpy, XErrorEvent * ev)
+ {
+     /* log the error */
+@@ -664,6 +642,30 @@ retry:
+     return true;
+ }
+ 
++/* Anyqube: all pictures of the qube are in one memory, a file that comes from whoever starts
++ * us. The X server maps it once, and xcb closes our file when it has passed it on. */
++static void attach_windows(Ghandles *g)
++{
++    const char *const number = getenv("ANYQUBE_WINDOWS");
++    if (!number)
++        errx(1, "ANYQUBE_WINDOWS is not set");
++    const int fd = atoi(number), flags = fcntl(fd, F_GETFL), seals = fcntl(fd, F_GET_SEALS);
++    struct stat st;
++    if (flags < 0 || (flags & O_ACCMODE) != O_RDONLY)
++        errx(1, "the window memory is not open for reading only");
++    if (seals < 0 || !(seals & F_SEAL_SHRINK) || !(seals & F_SEAL_GROW))
++        errx(1, "the size of the window memory can change");
++    /* An offset in the X protocol has 32 bits. */
++    if (fstat(fd, &st) || st.st_size <= WINDOWS_START || st.st_size > UINT32_MAX)
++        errx(1, "the window memory has a wrong size");
++    g->windows_pages = (st.st_size - WINDOWS_START) / 4096;
++    g->windows_seg = xcb_generate_id(g->cb_connection);
++    xcb_generic_error_t *const error = xcb_request_check(g->cb_connection,
++        xcb_shm_attach_fd_checked(g->cb_connection, g->windows_seg, fd, true));
++    if (error || xcb_connection_has_error(g->cb_connection))
++        errx(1, "the X server refuses the window memory");
++}
++
+ /* prepare global variables content:
+  * most of them are handles to local Xserver structures */
+ static void mkghandles(Ghandles * g)
+@@ -684,10 +686,7 @@ static void mkghandles(Ghandles * g)
+         err(1, "XOpenDisplay");
+     if (!(g->cb_connection = XGetXCBConnection(g->display)))
+         err(1, "XGetXCBConnection");
+-    if ((g->xen_dir_fd = open("/dev/xen", O_DIRECTORY|O_CLOEXEC|O_NOCTTY|O_RDONLY)) == -1)
+-        err(1, "open /dev/xen");
+-    if ((g->xen_fd = openat(g->xen_dir_fd, "gntdev", O_PATH|O_CLOEXEC|O_NOCTTY)) == -1)
+-        err(1, "open /dev/xen/gntdev");
++    attach_windows(g);
+     g->screen = DefaultScreen(g->display);
+     g->root_win = RootWindow(g->display, g->screen);
+     g->gc = xcb_generate_id(g->cb_connection);
+@@ -3710,79 +3709,31 @@ static void release_mapped_mfns(Ghandles * g, struct windowdata *vm_window)
+ {
+     if (g->invisible || vm_window->shmseg == QUBES_NO_SHM_SEGMENT)
+         return;
+-    check_xcb_void(
+-        xcb_shm_detach(g->cb_connection, vm_window->shmseg),
+-        "xcb_shm_detach");
+     vm_window->shmseg = QUBES_NO_SHM_SEGMENT;
++    /* Anyqube: the qube may use the pages again when we answer, so the X server must have
++     * finished reading them. */
++    xcb_aux_sync(g->cb_connection);
+ }
+ 
+ static void
+-qubes_xcb_send_xen_fd(Ghandles *g,
+-                      struct windowdata *vm_window,
+-                      struct shm_args_hdr *shm_args,
+-                      size_t shm_args_len)
++use_window_memory(Ghandles *g,
++                  struct windowdata *vm_window,
++                  struct shm_args_hdr *shm_args)
+ {
+-    xcb_generic_error_t *error = NULL;
+     if (g->invisible)
+         goto ack;
+-    shm_args->domid = g->domid;
+-    vm_window->shmseg = xcb_generate_id(g->cb_connection);
+-    if (vm_window->shmseg == QUBES_NO_SHM_SEGMENT) {
+-        fputs("xcb_generate_id returned QUBES_NO_SHM_SEGMENT!\n", stderr);
+-        abort();
+-    }
+-    if (shm_args_len > SHM_ARGS_SIZE)
+-        errx(1, "shm_args_len is %zu, exceeding maximum of %zu", shm_args_len,
+-             (size_t)SHM_ARGS_SIZE);
+-    inter_appviewer_lock(g, 1);
+-    int dup_fd;
+-    switch (shm_args->type) {
+-    case SHM_ARGS_TYPE_MFNS:
+-        if ((dup_fd = fcntl(g->xen_fd, F_DUPFD_CLOEXEC, 3)) < 3) {
+-            assert(dup_fd == -1);
+-            err(1, "fcntl(F_DUPFD_CLOEXEC)");
+-        }
+-        break;
+-    default:
+-        fputs("internal wrong command type (this is a bug)\n", stderr);
+-        abort();
+-    case SHM_ARGS_TYPE_GRANT_REFS:
+-        if ((dup_fd = openat(g->xen_dir_fd, "gntdev", O_RDWR|O_CLOEXEC|O_NOCTTY)) == -1)
+-            err(1, "open(\"/dev/xen/gntdev\")");
+-        struct shm_args_grant_refs *s =
+-            (struct shm_args_grant_refs *)((uint8_t *)shm_args + sizeof(struct shm_args_hdr));
+-        struct ioctl_gntdev_map_grant_ref *gref = malloc(
+-                s->count * sizeof(struct ioctl_gntdev_grant_ref) +
+-                offsetof(struct ioctl_gntdev_map_grant_ref, refs));
+-        if (!gref)
+-            err(1, "malloc failed");
+-        gref->count = s->count;
+-        gref->pad = 0;
+-        gref->index = UINT64_MAX;
+-        for (size_t i = 0; i < s->count; ++i) {
+-            gref->refs[i].domid = g->domid;
+-            gref->refs[i].ref = s->refs[i];
+-        }
+-        if (ioctl(dup_fd, IOCTL_GNTDEV_MAP_GRANT_REF, gref) != 0)
+-            err(1, "ioctl(IOCTL_GNTDEV_MAP_GRANT_REF)");
+-        if (gref->index != 0)
+-            fprintf(stderr,
+-                    "ioctl(IOCTL_GNTDEV_MAP_GRANT_REF) set index to nonzero value %" PRIu64 "\n",
+-                    (uint64_t)gref->index);
+-        s->off = gref->index;
+-        free(gref);
+-    }
+-    memcpy(g->shm_args, shm_args, shm_args_len);
+-    memset(((uint8_t *) g->shm_args) + shm_args_len, 0,
+-           SHM_ARGS_SIZE - shm_args_len);
+-    const xcb_void_cookie_t cookie =
+-        check_xcb_void(
+-            xcb_shm_attach_fd_checked(g->cb_connection, vm_window->shmseg,
+-                                      dup_fd, true),
+-            "xcb_shm_attach_fd_checked");
+-    xcb_aux_sync(g->cb_connection);
+-    error = xcb_request_check(g->cb_connection, cookie);
+-    inter_appviewer_lock(g, 0);
++    if (shm_args->type != SHM_ARGS_TYPE_GRANT_REFS)
++        errx(1, "the qube sent an old kind of picture");
++    const struct shm_args_grant_refs *const s =
++        (struct shm_args_grant_refs *)((uint8_t *)shm_args + sizeof(struct shm_args_hdr));
++    /* Page 0 is the first one after the header. All pages must be in one piece. */
++    if (!s->count || s->refs[0] >= g->windows_pages || s->count > g->windows_pages - s->refs[0])
++        errx(1, "the picture is not in the window memory");
++    for (uint32_t i = 0; i < s->count; i++)
++        if (s->refs[i] != s->refs[0] + i)
++            errx(1, "the picture is not in one piece");
++    vm_window->shm_offset = WINDOWS_START + s->refs[0] * 4096;
++    vm_window->shmseg = g->windows_seg;
+ ack:
+     if (g->protocol_version >= QUBES_GUID_MIN_MSG_WINDOW_DUMP_ACK) {
+         struct msg_hdr hdr;
+@@ -3791,11 +3742,6 @@ ack:
+         hdr.untrusted_len = 0;
+         write_struct(g->vchan, hdr);
+     }
+-    if (error) {
+-        qubes_xcb_handler(g, "xcb_shm_attach_fd", vm_window, error);
+-        free(error);
+-        vm_window->shmseg = QUBES_NO_SHM_SEGMENT;
+-    }
+ }
+ 
+ __attribute__((cold)) _Noreturn static void
+@@ -3903,7 +3849,7 @@ static void handle_mfndump(Ghandles * g, struct windowdata *vm_window, uint32_t
+             (int) vm_window->local_winid,
+             (int) vm_window->remote_winid, num_mfn);
+     }
+-    qubes_xcb_send_xen_fd(g, vm_window, shm_args, shm_args_len);
++    use_window_memory(g, vm_window, shm_args);
+     free(shm_args);
+ }
+ 
+@@ -4008,7 +3954,7 @@ static void handle_window_dump(Ghandles *g, struct windowdata *vm_window,
+         exit(1);
+     }
+ 
+-    qubes_xcb_send_xen_fd(g, vm_window, shm_args, shm_args_len);
++    use_window_memory(g, vm_window, shm_args);
+     free(shm_args);
+ }
+ 
+@@ -4931,7 +4877,6 @@ int main(int argc, char **argv)
+     int pipe_notify[2];
+     char dbg_log[256];
+     char dbg_log_old[256];
+-    char shmid_filename[SHMID_FILENAME_LEN];
+     int logfd;
+     char cmd_tmp[256];
+     struct stat stat_buf;
+@@ -4979,22 +4924,6 @@ int main(int argc, char **argv)
+             fprintf(stderr, "DISPLAY parse error, expected format like :0 or :0.0\n");
+             exit(1);
+         }
+-        if ((unsigned)snprintf(shmid_filename, SHMID_FILENAME_LEN,
+-             SHMID_FILENAME_PREFIX "%d", display_num) >= SHMID_FILENAME_LEN)
+-            abort();
+-        int f = open(shmid_filename, O_RDWR|O_NOCTTY|O_NOFOLLOW /* should not be symlink */|O_CLOEXEC);
+-        if (f < 0) {
+-            if (errno != ENOENT)
+-                err(1, "Cannot open %s", shmid_filename);
+-            fprintf(stderr,
+-                    "Missing %s; run X with preloaded shmoverride\n",
+-                    shmid_filename);
+-            exit(1);
+-        }
+-        ghandles.shm_args = mmap(NULL, SHM_ARGS_SIZE, PROT_READ|PROT_WRITE,
+-                                 MAP_SHARED_VALIDATE, f, 0);
+-        if (ghandles.shm_args == MAP_FAILED)
+-            err(1, "Could not map shared memory file %s", shmid_filename);
+     }
+ 
+     /* prepare argv for possible restarts */
+diff --git a/gui-daemon/xside.h b/gui-daemon/xside.h
+index bd56193..6cbfe9f 100644
+--- a/gui-daemon/xside.h
++++ b/gui-daemon/xside.h
+@@ -53,6 +53,7 @@
+ 
+ /* default width of forced colorful border */
+ #define BORDER_WIDTH 2
++#define WINDOWS_START (2 << 20) /* Anyqube: the header comes first, see window_memory.py */
+ 
+ /* maximum percentage of the screen that an override_redirect window can cover */
+ #define MAX_OVERRIDE_REDIRECT_PERCENTAGE 90
+@@ -124,6 +125,7 @@ struct windowdata {
+     Window local_frame_winid; /* window id of frame window created by window manager */
+     struct windowdata *transient_for;    /* transient_for hint for WM, see http://tronche.com/gui/x/icccm/sec-4.html#WM_TRANSIENT_FOR */
+     int override_redirect;    /* see http://tronche.com/gui/x/xlib/window/attributes/override-redirect.html */
++    uint32_t shm_offset; /* Anyqube: of the picture, in shmseg */
+     xcb_shm_seg_t shmseg; /* X Shared Memory segment, or ((xcb_shm_seg_t)-1) if there is none */
+     int image_height;    /* size of window content, not always the same as window in dom0! */
+     int image_width;
+@@ -199,7 +201,6 @@ struct _global_handles {
+     Atom manager; /* Atom: MANAGER */
+     int shm_major_opcode;   /* MIT-SHM extension opcode */
+     /* shared memory handling */
+-    struct shm_args_hdr *shm_args;    /* shared memory with Xorg */
+     uint32_t cmd_shmid;        /* shared memory id - received from shmoverride.so through shm.id.$DISPLAY file */
+     int inter_appviewer_lock_fd; /* FD of lock file used to synchronize shared memory access */
+     /* Client VM parameters */
+@@ -263,8 +264,8 @@ struct _global_handles {
+     Atom qubes_label, qubes_label_color, qubes_vmname, qubes_vmwindowid, net_wm_icon;
+     bool in_dom0; /* true if we are in dom0, otherwise false */
+     Atom net_supported;
+-    int xen_fd; /* O_PATH file descriptor to /dev/xen/gntdev */
+-    int xen_dir_fd; /* file descriptor to /dev/xen */
++    xcb_shm_seg_t windows_seg; /* Anyqube: the memory for all pictures of the qube */
++    uint32_t windows_pages;
+     bool permit_subwindows : 1; /* Permit subwindows */
+     uint32_t ebuf_max_delay;
+     /* ebuf state */
+@@ -332,7 +333,7 @@ static inline void put_shm_image(
+                       XCB_IMAGE_FORMAT_Z_PIXMAP,
+                       0,
+                       vm_window->shmseg,
+-                      0),
++                      vm_window->shm_offset),
+         "xcb_shm_put_image");
+ }
+ 

@@ -1,0 +1,53 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+A qube can have 500 windows. qubes-guid ends when it opens one more.
+
+diff --git a/gui-daemon/xside.c b/gui-daemon/xside.c
+index 243e2b6..9816d20 100644
+--- a/gui-daemon/xside.c
++++ b/gui-daemon/xside.c
+@@ -2996,6 +2996,8 @@ static void handle_create(Ghandles * g, XID window)
+     struct windowdata *vm_window;
+     struct msg_create untrusted_crt;
+ 
++    if (g->windows_count >= MAX_WINDOWS)
++        errx(1, "the qube opens more than %d windows", MAX_WINDOWS);
+     vm_window =
+         (struct windowdata *) calloc(1, sizeof(struct windowdata));
+     if (!vm_window) {
+@@ -3029,6 +3031,7 @@ static void handle_create(Ghandles * g, XID window)
+         fprintf(stderr, "list_insert(g->remote2local) failed\n");
+         exit(1);
+     }
++    g->windows_count++;
+     vm_window->transient_for = NULL;
+     vm_window->local_winid = mkwindow(&ghandles, vm_window);
+     if (g->log_level > 0)
+@@ -3089,6 +3092,7 @@ static void handle_destroy(Ghandles * g, struct genlist *l)
+     l2 = list_lookup(g->wid2windowdata, vm_window->local_winid);
+     list_remove(l);
+     list_remove(l2);
++    g->windows_count--;
+     if (vm_window == g->screen_window)
+         g->screen_window = NULL;
+     /* Inform the agent that the window has been destroyed.
+diff --git a/gui-daemon/xside.h b/gui-daemon/xside.h
+index 6cbfe9f..2058e21 100644
+--- a/gui-daemon/xside.h
++++ b/gui-daemon/xside.h
+@@ -55,6 +55,8 @@
+ #define BORDER_WIDTH 2
+ #define WINDOWS_START (2 << 20) /* Anyqube: the header comes first, see window_memory.py */
+ 
++#define MAX_WINDOWS 500 /* Anyqube: of one qube */
++
+ /* maximum percentage of the screen that an override_redirect window can cover */
+ #define MAX_OVERRIDE_REDIRECT_PERCENTAGE 90
+ 
+@@ -266,6 +268,7 @@ struct _global_handles {
+     Atom net_supported;
+     xcb_shm_seg_t windows_seg; /* Anyqube: the memory for all pictures of the qube */
+     uint32_t windows_pages;
++    unsigned int windows_count;
+     bool permit_subwindows : 1; /* Permit subwindows */
+     uint32_t ebuf_max_delay;
+     /* ebuf state */

@@ -1,0 +1,54 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+qubes-guid ends when the qube has gone, instead of starting itself again.
+
+diff --git a/gui-daemon/xside.c b/gui-daemon/xside.c
+index 48f6095..d96a70e 100644
+--- a/gui-daemon/xside.c
++++ b/gui-daemon/xside.c
+@@ -4864,11 +4864,11 @@ static void cleanup() {
+     close(ghandles.inter_appviewer_lock_fd);
+ }
+ 
+-static char** restart_argv;
+-static void restart_guid() {
++/* Anyqube: a new start of the qube has new window memory, so it needs a new qubes-guid.
++ * The vchan is closed already, and the exit handlers would close it again. */
++static void end_guid() {
+     cleanup();
+-    execv("/usr/bin/qubes-guid", restart_argv);
+-    perror("execv");
++    _exit(0);
+ }
+ 
+ int main(int argc, char **argv)
+@@ -4927,21 +4927,6 @@ int main(int argc, char **argv)
+         }
+     }
+ 
+-    /* prepare argv for possible restarts */
+-    if (ghandles.nofork) {
+-        /* "-f" option already given, use the same argv */
+-        restart_argv = argv;
+-    } else {
+-        /* append "-f" option */
+-        static char f[3] = "-f";
+-
+-        if (!(restart_argv = malloc((argc+2) * sizeof(char*))))
+-            err(1, "malloc");
+-        restart_argv[0] = argv[0];
+-        restart_argv[1] = f;
+-        memcpy(restart_argv + 2, argv + 1, argc * sizeof(char *));
+-    }
+-
+     if (!ghandles.nofork) {
+         int fd;
+         /* output redirection only when started as daemon, if "nofork" option
+@@ -5051,7 +5036,7 @@ int main(int argc, char **argv)
+     } else {
+         ghandles.in_dom0 = false;
+     }
+-    vchan_register_at_eof(restart_guid);
++    vchan_register_at_eof(end_guid);
+ 
+     get_protocol_version(&ghandles);
+     send_xconf(&ghandles);

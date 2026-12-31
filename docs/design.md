@@ -339,6 +339,41 @@ Known limits:
 - A hostile qube can use up free UDP ports of Ubuntu. A hijacked `passt` could reach other qubes
   over vsock, like a hijacked QubesDB daemon.
 
+## Windows
+
+`qubes-guid` of Qubes OS shows the windows of a qube. So far it is only built. The runner does not
+start it yet. Our changes are in `patches/qubes-gui-daemon`:
+
+- **All pictures are in the window memory of the qube** (see Runner), not in pages of a Xen
+  domain. `qubes-guid` gets it as an open file; `ANYQUBE_WINDOWS` holds its number. It refuses a
+  file that is not read-only or whose size can change. The X server maps it once, read-only.
+- **The qube names a picture by its pages**, in the message that carried Xen's grant references.
+  Page 0 is the first one after the header of 2 MiB. The pages must follow each other. `qubes-guid`
+  ends if one is outside the memory. It never reads the header.
+- **`qubes-guid` answers a new picture only when the X server no longer reads the old one**, so the
+  qube can use those pages again.
+- **Every window has a border in the colour of the qube. It covers the outer 2 pixels of the
+  picture.** On Qubes OS the window manager draws it around normal windows; Ubuntu's cannot.
+- **The title of every window starts with the name of the qube**, also before the qube sends one.
+- **A qube can have 500 windows.** `qubes-guid` ends when it opens one more.
+- **`qubes-guid` ends when the qube has gone.** The one of Qubes OS starts itself again, but it
+  would not have the window memory then. Each start of a qube needs a new `qubes-guid`.
+
+**Decision of the owner, 31 December 2026:** for test qubes it is acceptable that a hijacked
+`qubes-guid` could spy on older (X11) programs on the Ubuntu desktop, or send keys to them. This is
+decided again before real data.
+
+Known limits:
+
+- `qubes-guid` takes only qube numbers (CIDs) below 32752, but the runner picks one up to 65535.
+  This must be solved when the runner starts `qubes-guid`.
+- It refuses a window memory of more than 4092 MiB, because an offset in the X protocol has 32 bits.
+  The runner allows up to 4096.
+- How the user of `qubes-guid` gets access to the X server of the desktop is not decided.
+- 500 very large windows could use up the memory of the computer: Xwayland probably keeps a copy of
+  each. This is not tested.
+- When a qube stops in the middle of a message, `qubes-guid` waits and its windows freeze.
+
 ## Test levels
 
 | Level | What | Where |
