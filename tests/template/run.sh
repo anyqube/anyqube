@@ -1,13 +1,16 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
+# Usage: run.sh [PACKAGES]
 # Boots the template with a fake private disk that this test makes. Each boot must give exactly
 # the expected report: the same failed services, and no trace of the file that the boot before
 # wrote to /etc. A file in /home must survive a restart with the disks in another order, and
 # a rebuild of the template: the test deletes build/template and unpacks it again from the
 # packages of the first time. They are checked again, and a changed one is refused.
 # Another boot, with a mount whose disk does not exist, must give another report.
-# With missing, unknown or damaged disks the VM must stop and say why. It must not change
-# them, unless only the repair program can find the damage. The host must see each repair.
+# With a missing disk, one for another kernel or a damaged one the VM must stop and say why. It
+# must not change them, unless only the repair program can find the damage. The host must see
+# each repair. tests/disks/run.sh tries many more wrong disks, without Fedora.
+# PACKAGES is a directory with packages from an earlier run. This test changes only its copy.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 expected=tests/template/expected-report.txt
@@ -16,6 +19,7 @@ packages=
 trap 'wait; rm -rf "$tmp" "$packages"' EXIT
 mkdir -p build
 packages=$(mktemp -d build/packages.XXXXXX)
+for package in ${1:+"$1"/*.rpm}; do [ ! -e "$package" ] || cp "$package" "$packages/"; done
 
 boot() { # NAME PRIVATE EXTRA_FILES [KERNEL_OPTIONS [QEMU_OPTIONS...]]; leaves the report in $tmp/NAME
     local log=build/template-boot-$1.log start=$SECONDS
@@ -93,15 +97,8 @@ echo "refused: new-private.sh on a file that exists"
 
 cp "$private" "$tmp/bare.img"
 cp build/template/modules.img.sha256 "$tmp/modules.sum"
-truncate --size 64M "$tmp"/{layer,swap,empty}.img
+truncate --size 64M "$tmp"/{layer,swap}.img
 PATH=$PATH:/usr/sbin:/sbin mkswap "$tmp/swap.img" > /dev/null 2>&1
-put() { printf data | dd of="$tmp/$1.img" bs=1 seek="$2" conv=notrunc status=none; } # NAME BYTE
-cp "$tmp/layer.img" "$tmp/used-layer.img" && put used-layer $((64 * 1024 * 1024 - 5))
-cp "$tmp/swap.img" "$tmp/used-swap.img" && put used-swap 40000000
-cp "$tmp/swap.img" "$tmp/mixed-swap.img" && put mixed-swap 1080 # the ext4 signature is here
-yes "not a file system" | head -c 64M > "$tmp/garbage.img" || true
-cp "$private" "$tmp/short.img" && truncate --size 128M "$tmp/short.img"
-cp "$private" "$tmp/bad-super.img" && put bad-super 1056
 change() { # NAME COMMAND...; makes NAME.img, a private disk changed by these debugfs commands
     cp "$private" "$tmp/$1.img"
     printf '%s\n' "${@:2}" | PATH=$PATH:/usr/sbin:/sbin debugfs -w -f - "$tmp/$1.img" > /dev/null 2>&1
@@ -111,39 +108,11 @@ change home-file 'write AGENTS.md home'
 change damaged 'write AGENTS.md lost-file' 'clri lost-file'
 system=(layer.img:anyqube-layer swap.img:anyqube-swap)
 good=private.img:anyqube-private
+# Two of the 18 cases of tests/disks/run.sh, here with the template's kernel and real initramfs.
 refused none "no disk has the serial 'anyqube-private'" "${system[@]}"
-refused serial "disk vdd has the unknown serial 'other'" "${system[@]}" private.img:other
-refused no-serial "disk vdd has the unknown serial ''" "${system[@]}" private.img:
-refused extra "disk vde has the unknown serial 'other'" "${system[@]}" "$good" other.img:other
-refused two "two disks have the serial 'anyqube-private'" "${system[@]}" "$good" \
-    other.img:anyqube-private
-PATH=$PATH:/usr/sbin:/sbin mkfs.ext4 -q "$tmp/no-label.img" 64M
-refused no-label "the private disk does not have the label 'anyqube-private'" "${system[@]}" \
-    no-label.img:anyqube-private
-for name in empty garbage; do
-    refused "$name" "the private disk is empty or has no ext4 file system" "${system[@]}" \
-        "$name.img:anyqube-private"
-done
-refused short "the private disk is smaller than its file system" "${system[@]}" \
-    short.img:anyqube-private
-refused bad-super "the private disk is damaged: wrong checksum" "${system[@]}" \
-    bad-super.img:anyqube-private
-# The VM writes to these two, so a disk of another kind must not get their serials.
-for name in other used-layer; do
-    refused "layer-$name" "the layer disk already contains data" "$name.img:anyqube-layer" \
-        "${system[1]}" "$good"
-done
-refused swap-other "the swap disk has no swap header" "${system[0]}" other.img:anyqube-swap "$good"
-for name in used-swap mixed-swap; do
-    refused "$name" "the swap disk already contains data" "${system[0]}" \
-        "$name.img:anyqube-swap" "$good"
-done
-MODULES=none refused no-modules "no disk has the serial 'anyqube-modules'" "${system[@]}" "$good"
 mkdir -p "$tmp/tree/lib/modules/6.19.10-other"
 template/modules.sh "$tmp/other-kernel.img" test 6.19.10-other "$tmp/tree"
 MODULES=$tmp/other-kernel.img refused other-kernel "the modules disk has no modules for the kernel" \
-    "${system[@]}" "$good"
-MODULES=$tmp/garbage.img refused bad-modules "the modules disk has no usable ext4 file system" \
     "${system[@]}" "$good"
 
 cp -r tests/template/files "$tmp/files"

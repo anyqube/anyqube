@@ -343,10 +343,22 @@ Known limits:
 
 | Level | What | Where |
 | --- | --- | --- |
-| 1 | Build, unit tests, QubesDB and qrexec without a VM | Every push |
-| 2 | Tiny VM on KVM | Every push |
+| 1 | Build, unit tests, QubesDB and qrexec without a VM | Every pull request, and `main` |
+| 2 | Tiny VM on KVM | Every pull request, and `main` |
 | 3 | A window on a virtual screen | Not written yet |
 | 4 | The official template | Every pull request, and `main` |
 | 5 | GPU, webcam, real USB | By hand, on reviewed code only |
+
+A branch without a pull request gets no CI. Open a draft pull request to get it.
+
+**Use the real Fedora only to test something of Fedora**: its systemd, its services, the scripts and
+programs of Qubes OS in it, or its kernel. Everything else belongs in level 2, with the tiny VM. It
+starts in 1 to 2 seconds, Fedora in 10 to 20. For example, `template/init.c` checks the disks before
+anything of Fedora runs, so `tests/disks/run.sh` tests that with the kernel of the host.
+
+The check of level 4 runs as three jobs at the same time, each with its own template. The required
+check `template` passes only if all three passed. The downloaded packages stay in GitHub's cache.
+Only a run on `main` fills it, and `template/fetch.sh` checks every package from it like a new one.
+If one in the cache is damaged, the check fails until someone deletes that entry of the cache.
 
 Do not attach a personal PC as a CI runner to a public repository.

@@ -23,7 +23,7 @@ make test-qrexec   # level 1: qrexec's own socket tests with our vchan library, 
 make test-template  # level 4: downloads the official template (650 MB) and boots it
 ```
 
-`make test-vm` needs `qemu-system-x86`, `gcc`, `cpio`, `zstd`, `sudo`, `gdb`,
+`make test-vm` needs `qemu-system-x86`, `gcc`, `cpio`, `zstd`, `sudo`, `gdb`, `kmod`, `e2fsprogs`, `fdisk`,
 `libsystemd-dev` and what `make test-qubesdb` needs, except user namespaces.
 Run nothing beside `make test-memory`: it measures.
 `make test-qubesdb` needs `git`, `pkg-config`, network access and unprivileged user
@@ -38,6 +38,10 @@ the PAM headers and Python's `psutil`.
 `make test-template` needs `qemu-system-x86`, `gcc`, `cpio`, `rpm`, `kmod`, `e2fsprogs` and
 network access. It is slow without KVM. It deletes `build/template`, downloads the packages
 once and unpacks them twice.
+
+`PACKAGES=build/packages` after `make test-template` or `make test-runner-fedora` uses the packages
+in that directory. `make test-runner-fedora` also keeps there what it downloads.
+`FEDORA_TESTS="windows fedora"` runs only these parts of it.
 
 ## Run a VM
 

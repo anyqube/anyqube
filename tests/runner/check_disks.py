@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Starts qubes with disks. Called by run.sh: "disks" uses the tiny VM, which ignores the
-power button, and "fedora", "full", "network", "qrexec", "terminal" and
-"windows" the template. All private disks are fake and made here."""
+"""Starts qubes with disks. Called by run.sh: "disks" and "full" use the tiny VM, and "fedora",
+"network", "qrexec", "terminal" and "windows" the template. All private disks are fake and made
+here."""
+import array
 import contextlib
 import errno
 import fcntl
@@ -334,6 +335,15 @@ def alive(*words):
         and set(words) <= set(re.split(r"[ /]", line))]
 
 
+def family(*parents):
+    """The exact process IDs of these processes and of everything that they started."""
+    lines = subprocess.check_output(["ps", "-eo", "pid=,ppid="], text=True).splitlines()
+    pairs, found = [tuple(map(int, line.split())) for line in lines], set(parents)
+    while more := {pid for pid, parent in pairs if parent in found} - found:
+        found |= more
+    return found
+
+
 def cut_off(what, clients):
     codes = [client.wait(30) for client in clients]
     check(f"{what}: no command looks like success: {codes}", 0 not in codes)
@@ -427,6 +437,11 @@ exec REAL "$@"
                      command("a", "echo ready")[:2] == (0, b"ready\n"), 150)
     check(f"Fedora runs commands after {time.monotonic() - began:.0f} s",
           ready and a.runner.poll() is None)
+    worked(c)
+    # The answer takes 60 seconds. The checks up to its end run at the same time.
+    called = time.monotonic()
+    silent = subprocess.Popen(["runner/command.py", "c", "true"], stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     found = command("a", "echo hello; exit 7")
     check(f"output and exit code arrive: {found}", found == (7, b"hello\n", b""))
     found = command("a", "echo out; echo err >&2; exit 3")
@@ -457,13 +472,6 @@ exec REAL "$@"
     check_socket("a", "b")
     check_rights("a")
 
-    worked(c)
-    found = command("c", "true")
-    check(f"Fedora runs but never answers: {found}",
-          found[0] == 125 and b"does not answer" in found[2])
-    c.runner.send_signal(signal.SIGTERM)
-    c.ends("SIGTERM without an answer", 0, "stopping")
-
     # Each shell could see its own program end first, and go on to a real exit code 0.
     ends = ["exec sleep 1000", "sleep 1000; exit 0", "sleep 1000 | cat; echo done"]
     clients = [running("a", text) for text in ends * 5]
@@ -472,9 +480,12 @@ exec REAL "$@"
     a.ends("SIGTERM", 0, "stopping")
 
     clients = [running("b", text) for text in ends]
+    # Only these exact processes may still be there, and only while that call waits.
+    waiting = family(silent.pid, c.runner.pid)
     b.runner.kill()
     cut_off("the runner is killed", clients)
-    check(f"  and nothing is left: {alive()}", wait_for(lambda: not alive(), 10))
+    check(f"  and nothing is left but the call that waits: {alive()} {sorted(waiting)}", wait_for(
+        lambda: not set(alive()) - (waiting if silent.poll() is None else set()), 10))
 
     a, b = Qube("a", private=first), Qube("b", private=second)
     check("both start again, one after its runner was killed",
@@ -490,6 +501,15 @@ exec REAL "$@"
     a.ends("its qrexec-daemon died", 1, "stopped cleanly because its qrexec-daemon ended")
     check("  and the disk was stopped cleanly", not needs_recovery(first))
     cut_off("qrexec-daemon died", clients)
+
+    output, error = silent.communicate(timeout=120)
+    check(f"Fedora runs but never answers, for {time.monotonic() - called:.0f} s: "
+          f"{silent.returncode} {output} {error}",
+          silent.returncode == 125 and b"does not answer" in error)
+    c.runner.send_signal(signal.SIGTERM)
+    c.ends("SIGTERM without an answer", 0, "stopping")
+    check("  and the processes that were left out are gone too", wait_for(
+        lambda: not waiting & set(alive()), 10))
     check(f"nothing of any qube is left: {alive()} {os.listdir(lockdown.QREXEC)}",
           not alive() and not os.listdir(lockdown.QREXEC))
 
@@ -587,6 +607,20 @@ def fill(folder):
     return path
 
 
+def database(qube, command, *arguments):
+    """The answer of the QubesDB of this qube, or None."""
+    done = subprocess.run(["qubesdb-cmd", "-c", command, "-d", qube.name, *arguments],
+                          capture_output=True, text=True, timeout=10, check=False)
+    return done.stdout.strip() if done.returncode == 0 else None
+
+
+def written_by_guest(name):
+    """The 20 MiB that tests/runner/guest.c writes into the file with this name."""
+    words = array.array("Q", ((number + ord(name[0])) * 0x9e3779b97f4a7c15 & (1 << 64) - 1
+                              for number in range((20 << 20) // 8)))
+    return words.tobytes()
+
+
 def full():
     small, other = DISKS / "small", DISKS / "other"
     small.mkdir()
@@ -603,50 +637,52 @@ def full():
                            check=True)
     subprocess.run(["mount", "-t", "tmpfs", "-o", f"size={SMALL}", "tmpfs", small], check=True)
 
-    use_template()
+    template = DISKS / "template"
+    template.write_bytes(bytes(1 << 20))
+    FIX["modules"] = str(shutil.copy(template, DISKS / "modules"))
     private = new_private("small/a", "256M")
-    a = Qube("a", private=private)
-    check("Fedora runs commands", wait_for(lambda: a.runner.poll() is not None or
-                                           command("a", "true")[0] == 0, 150)
+    a = Qube("a", private=private, template=template)
+    check("the tiny VM runs", wait_for(lambda: a.runner.poll() is not None or
+                                       database(a, "read", "/seen") == "a", 30)
           and a.runner.poll() is None)
-    data = os.urandom(20 << 20)
-    check("Fedora has the data in its memory",
-          command("a", "cat > /dev/shm/data", data=data)[0] == 0)
-    clock = running("a", "while echo; do sleep 0.1; done")
-    os.set_blocking(clock.stdout.fileno(), False)
+    database(a, "write", "/disk", "use it")
+    found = wait_for(lambda: database(a, "read", "/mounted"), 10)
+    check(f"  and has mounted the private disk: {found}", found == "yes")
 
     def ticks(seconds):
-        clock.stdout.read()
+        before = int(database(a, "read", "/clock") or 0)
         time.sleep(seconds)
-        return len(clock.stdout.read() or b"")
+        return int(database(a, "read", "/clock") or 0) - before
 
     def pause(count, name):
-        # First the command: Fedora also writes by itself, and once paused it starts nothing.
-        writer = running("a", "sleep 3; "
-                         f"dd if=/dev/shm/data of=/home/user/{name} bs=1M conv=fsync")
+        # First the command: once paused, the VM reads none. It waits 3 seconds before it writes.
+        database(a, "write", "/write", name)
+        check(f"the VM will write {name}", wait_for(
+            lambda: database(a, "read", "/written") == f"{name} starts", 10))
         filler = fill(small)
         check("the runner says that the qube is paused", wait_for(
             lambda: a.said().count("The qube is paused until there is space") == count, 60))
-        return filler, writer
+        return filler
 
     found = ticks(3)
-    check(f"a clock in Fedora runs: {found}", found > 15)
-    filler, writer = pause(1, "first")
+    check(f"a clock in the VM runs: {found}", found > 15)
+    filler = pause(1, "first")
     found = ticks(10)  # the runner tries again in this time, so a few are right
     check(f"  and the clock stands still: {found}", found < 10)
     check("  and it names the private disk", f"the disk with {private} is full" in a.said())
-    check("  and it says so only once, and the write waits", writer.poll() is None
+    found = database(a, "read", "/written")
+    check(f"  and it says so only once, and the write waits: {found}", found == "first starts"
           and a.said().count("is paused") == 1 and "continues" not in a.said())
     filler.unlink()
     check("with space the runner says that the qube continues",
           wait_for(lambda: a.said().count("The qube continues") == 1, 30))
-    check(f"  and the write ends without an error: {writer.wait(60)}", writer.returncode == 0)
+    found = wait_for(lambda: (text := database(a, "read", "/written")) != "first starts" and text,
+                     60)
+    check(f"  and the write ends without an error: {found}", found == "first: no error")
     found = ticks(3)
     check(f"  and the clock runs again: {found}", found > 15)
-    late = time.time() - float(command("a", "date +%s.%N")[1])
-    print(f"the clock of Fedora is {late:.1f} s late")
 
-    filler, writer = pause(2, "second")
+    filler = pause(2, "second")
     a.runner.send_signal(signal.SIGTERM)
     check("a stop with a full disk needs space, and the runner says so",
           wait_for(lambda: "cannot stop cleanly before there is space" in a.said(), 10))
@@ -655,12 +691,11 @@ def full():
     filler.unlink()
     a.ends("space during the stop", 0, "stopping")
     check("  and the runner said that it continued", a.said().count("The qube continues") == 2)
-    cut_off("Fedora stops", [clock])
-    writer.wait(30)
     check("  and the disk was stopped cleanly", not needs_recovery(private))
     subprocess.run(["e2fsck", "-f", "-n", private], check=True)
-    found = subprocess.check_output(["debugfs", "-R", "cat /home/user/first", private])
-    check(f"  and holds the right data: {len(found)}", found == data)
+    for name in "first", "second":
+        found = subprocess.check_output(["debugfs", "-R", f"cat /{name}", private])
+        check(f"  and {name} holds the right data: {len(found)}", found == written_by_guest(name))
     for folder in small, other:
         subprocess.run(["umount", folder], check=True)
 

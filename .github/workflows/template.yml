@@ -1,5 +1,6 @@
 # Boots the official template. In a file of its own, because a job that CI skips on pull
-# requests would count as passed there. The check is called "template".
+# requests would count as passed there. Three jobs share the tests. The required check is the
+# last job, "template", which passes only if all three did.
 name: Template
 on:
   push:
@@ -14,10 +15,24 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  template:
-    # Never upload or cache the image. Only the console logs may leave the job.
+  part:
+    # Never upload or cache the image. Only the console logs may leave the job, and the packages
+    # as they were downloaded go to GitHub's cache.
+    name: "template: ${{ matrix.part }}"
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: boot
+            run: make test-template
+          - part: commands
+            run: make test-runner-fedora FEDORA_TESTS="terminal network qrexec"
+          - part: settings
+            run: make test-runner-fedora FEDORA_TESTS="windows fedora"
     runs-on: ubuntu-26.04
     timeout-minutes: 20
+    env:
+      PACKAGES: build/packages
     steps:
       - uses: actions/checkout@v7
         with:
@@ -34,11 +49,41 @@ jobs:
             sudo apt-get install -y "linux-modules-extra-$(uname -r)"
             sudo modprobe vhost_vsock
           }
-      - run: make test-template
-      - run: make test-runner-fedora
+      # fetch.sh checks the checksum and signature of every package before it unpacks one, also
+      # of those from the cache.
+      - name: Get the packages of an earlier run on main
+        id: packages
+        uses: actions/cache/restore@v6
+        with:
+          path: build/packages
+          key: template-packages-${{ hashFiles('template/fetch.sh') }}
+      - name: Test
+        run: ${{ matrix.run }}
+      # A pull request must not fill the cache. The part "boot" keeps no packages.
+      - name: Keep the packages for later runs
+        if: >-
+          github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          matrix.part == 'commands' && steps.packages.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: build/packages
+          key: template-packages-${{ hashFiles('template/fetch.sh') }}
       - name: Keep the console logs
-        if: always()
+        if: always() && matrix.part == 'boot'
         uses: actions/upload-artifact@v7
         with:
           name: template-logs
           path: build/template-boot-*.log
+
+  template:
+    needs: part
+    if: always() # a skipped job would count as passed
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - name: Pass only if all three parts passed
+        env:
+          RESULT: ${{ needs.part.result }}
+        run: |
+          echo "The three parts together: $RESULT"
+          [ "$RESULT" = success ]

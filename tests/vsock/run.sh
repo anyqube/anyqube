@@ -23,7 +23,9 @@ mkdir -p "$root"
 cp build/init "$root/init"
 "${as_root[@]}" cat "$kernel" > build/vmlinuz
 
-tests/vsock/modules.sh "$kver" "$root/modules" virtio_pci vmw_vsock_virtio_transport
+# tests/runner/run.sh uses them too; its VM also has a disk and a power button.
+tests/vsock/modules.sh "$kver" "$root/modules" virtio_pci vmw_vsock_virtio_transport \
+    virtio_blk ext4 button evdev
 (cd "$root" && find . | cpio -o -H newc --quiet) > build/initramfs.cpio
 
 python3 tests/vsock/host.py "$cid" > build/host.log 2>&1 &
