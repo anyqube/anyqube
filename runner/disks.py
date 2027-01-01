@@ -6,12 +6,18 @@ import pathlib
 import stat
 import subprocess
 import tempfile
+import time
 
+WAIT = 5  # seconds for the QEMU of a killed runner to let go of the private disk
 LABEL = b"anyqube-private\0"
 TEMPORARY = "/var/tmp"
 SIZES = {"layer": 10 << 30, "swap": 1 << 30}  # sparse, so they need space only when used
 MIN_FREE = 2 << 30
 KERNEL_OPTIONS = pathlib.Path(__file__).resolve().parents[1] / "template/kernel-options"
+
+
+class InUse(ValueError):
+    """Another process has the lock on this file."""
 
 
 def open_locked(path, mode, lock):
@@ -23,8 +29,21 @@ def open_locked(path, mode, lock):
     try:
         fcntl.flock(file, lock | fcntl.LOCK_NB)
     except BlockingIOError:
-        raise ValueError(f"{path} is already in use") from None
+        raise InUse(f"{path} is already in use") from None
     return file
+
+
+def wait_for_lock(path, mode, lock):
+    """After its runner was killed, QEMU still has the disk for a moment, and it can let go of the
+    lock on the name of the qube before that. So a new start waits for both."""
+    end = time.monotonic() + WAIT
+    while True:
+        try:
+            return open_locked(path, mode, lock)
+        except InUse:
+            if time.monotonic() >= end:
+                raise
+            time.sleep(0.1)
 
 
 def header(private):
@@ -39,7 +58,7 @@ def needs_recovery(private):
 
 def open_all(settings):
     """All files that QEMU gets, by name. The files must exist and be regular ones."""
-    private = open_locked(settings["private"], "r+b", fcntl.LOCK_EX)
+    private = wait_for_lock(settings["private"], "r+b", fcntl.LOCK_EX)
     found = header(private)
     if len(found) != 1024 or found[0x38:0x3A] != b"\x53\xEF":
         raise ValueError(f"{settings['private']} has no ext4 file system")

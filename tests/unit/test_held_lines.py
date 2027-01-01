@@ -111,6 +111,50 @@ class HeldLines(unittest.TestCase):
         self.assertEqual(found[0], "the private disk was not stopped cleanly\n")
         self.assertEqual(found[-1], "how it ended\n")
         self.assertIn("more lines of QubesDB or qrexec, which are not shown\n", found)
+        for output in outputs:
+            for number in output.pipe, output.end:
+                with self.assertRaises(OSError):  # it is closed
+                    os.fstat(number)
+
+    def test_the_end_while_many_messages_wait(self):
+        """Nothing is called lost that is not, and no piece of a lost line shows."""
+        more = "more lines of QubesDB or qrexec, which are not shown"
+        for text, moment, wanted in (("", False, ["part"]), ("ial\nx\n", False, [more]),
+                                     ("ial\nx\n", True, ["partial", "x"])):
+            self.said.clear()
+            lines = self.lines(held_lines.QUBESDB, "part")
+            os.write(lines.end, text.encode())
+            behind, seconds = [True], []
+
+            def finish(given, behind=behind, seconds=seconds, moment=moment):
+                seconds.append(given)
+                behind[0] = not moment  # whether the terminal takes them in this time
+            with self.subTest(text, moment=moment), mock.patch.object(
+                    qemu, "behind", lambda behind=behind: behind[0]), \
+                    mock.patch.object(qemu, "finish", finish):
+                lines.finish(False)
+                self.assertEqual((self.said, seconds), (wanted, [1] if text else []))
+
+    def test_a_line_while_another_is_shown(self):
+        """A second signal arrives while the first one is handled. say() may use a lock, so it must
+        not run inside itself."""
+        lines, inside, said = held_lines.HeldLines(held_lines.QUBESDB), [], []
+        self.addCleanup(signal.signal, signal.SIGIO, signal.SIG_DFL)
+
+        def say(text):
+            self.assertEqual(inside, [])
+            inside.append(text)
+            if text == "first":
+                os.write(lines.end, b"second\n")
+                time.sleep(0.1)
+            said.append(inside.pop())
+        with mock.patch.object(qemu, "say", say):
+            held_lines.read_at_once([lines])
+            os.write(lines.end, b"first\n")
+            time.sleep(0.1)
+            held_lines.stop_reading_at_once()
+        self.assertEqual(said, ["first", "second"])
+        lines.finish(False)
 
     def test_too_many_are_shown(self):
         lines = self.lines(held_lines.QUBESDB, "vchan closed\n" * held_lines.MAX_HELD)
@@ -140,6 +184,8 @@ class HeldLines(unittest.TestCase):
             return mock.Mock()
 
         def wait(*_):
+            # From here on say() uses a lock, which a signal must not ask for again.
+            self.assertEqual(signal.getsignal(signal.SIGIO), signal.SIG_IGN)
             if isinstance(result, Exception):
                 raise result
             return result

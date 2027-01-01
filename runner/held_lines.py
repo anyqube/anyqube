@@ -5,6 +5,7 @@ import contextlib
 import fcntl
 import os
 import re
+import select
 import signal
 
 import qemu
@@ -64,11 +65,12 @@ class HeldLines:
         wait for its end, and reads no more than a pipe holds. If the terminal takes nothing, it
         stops: these lines must not push the messages of the runner out of the queue."""
         for _ in range(100):
-            if qemu.behind():
+            if qemu.behind() and select.select([self], [], [], 0)[0]:
                 qemu.finish(1)
-            if qemu.behind():
-                qemu.say("more lines of QubesDB or qrexec, which are not shown")
-                break
+                if qemu.behind():
+                    qemu.say("more lines of QubesDB or qrexec, which are not shown")
+                    self.line = b""  # its end is among them
+                    break
             if not self.read():
                 break
         if self.line:

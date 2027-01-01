@@ -176,7 +176,7 @@ never on the original: `e2label COPY.img anyqube-private`.
   nothing. `runner/run.py` itself has no such defaults: it cannot read this file as it is.
 
 The lock on the private disk shows whether a qube runs. `list`, `start`, `run` and `terminal` take a
-shared lock for a moment, so a start in just that moment is refused. `delete` holds the lock of the
+shared lock for a moment, and a start in just that moment waits for it. `delete` holds the lock of the
 runner from before its question until the files are gone, and `list` calls the qube running for that time.
 
 ## How ./bin/anyqube uses sudo
@@ -437,7 +437,9 @@ Known limits:
   again only after a quarter was free. Without the memory, the X server does not start.
 
 The runner, QEMU and the daemons share one lock per qube name, so a name is free only when all of
-them have ended. passt closes it, but ends when QEMU does. A qube
+them have ended. passt closes it, but ends when QEMU does. After a kill of the runner, QEMU can free the name
+before the private disk, 0.3 seconds were seen. So a start waits up to 2 seconds for the name and then up to 5
+for the disk, before it says that they are in use. A qube
 cannot be called `ro` or `*.ro`: its daemon would delete a socket of the computer itself
 or of another qube. Nor `dom0`, which means the host for qrexec.
 
