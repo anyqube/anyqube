@@ -459,8 +459,9 @@ def calls(ran):
 
     def refused(qube, target, reason):
         found = call(qube.name, target)
-        lines = wait_for(lambda: [line for line in qube.said().splitlines() if line.startswith(
-            f"qrexec-policy: refused test.Host from {qube.name} to {target}: {reason}")], 2)
+        time.sleep(1)  # the line goes through the runner, and a second one would too
+        lines = [line for line in qube.said().splitlines() if line.startswith(
+            f"qrexec-policy: refused test.Host from {qube.name} to {target}: {reason}")]
         check(f"{qube.name}: a call to {target} is refused and logged: {found} {lines}",
               found == (126, b"", False) and len(lines) == 1)
     return call, refused

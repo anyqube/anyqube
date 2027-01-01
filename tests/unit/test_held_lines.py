@@ -2,6 +2,7 @@
 """Which lines of QubesDB and qrexec the owner sees, and when."""
 import os
 import pathlib
+import queue
 import signal
 import subprocess
 import sys
@@ -22,7 +23,7 @@ STOP = ["vchan closed", "reconnecting", "terminating"]
 
 class HeldLines(unittest.TestCase):
     def setUp(self):
-        self.said = []
+        self.said, self.say = [], qemu.say
         patch = mock.patch.object(qemu, "say", lambda text, output=2: self.said.append(text))
         patch.start()
         self.addCleanup(patch.stop)
@@ -51,11 +52,17 @@ class HeldLines(unittest.TestCase):
                 (held_lines.QUBESDB, [
                     "vchan data processing failed, reconnecting", "vchan closed ", " terminating",
                     "x vchan closed", "vchan closed\r", "FATAL: vchan data processing failed", "",
+                    "vchan reconnection failed", "FATAL: failed to request DB sync",
+                    "FATAL: vchan error while waiting for DB sync", "vchan buffer allocation failed",
+                    "ppoll: Bad file descriptor", "FATAL: vchan initialization failed",
                     QREXEC, "b\xe4d"]),
                 (held_lines.QREXEC, [
                     "vchan closed", "qrexec-agent has disconnected", QREXEC + " x", "x " + QREXEC,
                     START + "Failed to reconnect to qrexec-agent, terminating",
                     START + "qrexec-agent has reconnected",
+                    START + "cannot connect to qrexec agent: Connection reset by peer",
+                    START + "qrexec-agent has disconnected: Connection reset by peer",
+                    START + "Error while vchan read, exiting",
                     "qrexec-policy: refused qrexec-agent_has_disconnected from a to dom0: no rule"])):
             for text in texts:
                 with self.subTest(text):
@@ -74,6 +81,36 @@ class HeldLines(unittest.TestCase):
         self.lines(held_lines.QUBESDB, "x" * 10000).finish(False)  # it must not grow for ever
         self.assertEqual("".join(self.said), "x" * 10000)
         self.assertGreater(len(self.said), 1)
+
+    def test_the_rest_of_a_long_line(self):
+        """It is no line of its own. The next one is."""
+        for rest in "vchan closed\n", "vchan closed":  # also without an end
+            with self.subTest(rest):
+                self.said.clear()
+                lines = self.lines(held_lines.QUBESDB, "x" * 2 * held_lines.MAX_LINE, rest)
+                if rest.endswith("\n"):
+                    os.write(lines.end, b"reconnecting\n")
+                lines.finish(False)
+                self.assertEqual(self.said, ["x" * 2 * held_lines.MAX_LINE, "vchan closed"])
+
+    def test_the_end_keeps_the_messages_of_the_runner(self):
+        """The terminal takes nothing, and both programs have as many lines as a pipe holds."""
+        messages = queue.Queue(qemu.MAX_WAITING)
+        outputs = [held_lines.HeldLines(known) for known in (held_lines.QUBESDB, held_lines.QREXEC)]
+        for output in outputs:
+            os.set_blocking(output.end, False)
+            with self.assertRaises(BlockingIOError):
+                while True:
+                    os.write(output.end, b"vchan closed\n" * 300)
+        with mock.patch.object(qemu, "say", self.say), mock.patch.object(qemu, "waiting", messages):
+            qemu.say("the private disk was not stopped cleanly")
+            for output in outputs:
+                output.finish(True)
+            qemu.say("how it ended")
+        found = [item[1].decode() for item in messages.queue if isinstance(item, tuple)]
+        self.assertEqual(found[0], "the private disk was not stopped cleanly\n")
+        self.assertEqual(found[-1], "how it ended\n")
+        self.assertIn("more lines of QubesDB or qrexec, which are not shown\n", found)
 
     def test_too_many_are_shown(self):
         lines = self.lines(held_lines.QUBESDB, "vchan closed\n" * held_lines.MAX_HELD)
@@ -126,6 +163,9 @@ class HeldLines(unittest.TestCase):
         self.assertEqual(self.run_qube(dirty=True), 0)
         self.assertEqual(self.said, [
             "early", running, "the private disk was not stopped cleanly", *held])
+        self.assertEqual(self.run_qube(dirty=OSError("x")), 0)
+        self.assertEqual(self.said, [
+            "early", running, "the private disk can no longer be read: x", *held])
         with self.assertRaises(OSError):
             self.run_qube(OSError("x"))
         self.assertEqual(self.said, ["early", running, *held])

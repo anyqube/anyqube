@@ -21,6 +21,7 @@ class HeldLines:
     """The error output of one program. Its known lines wait here, all others are shown at once."""
     def __init__(self, known):
         self.known, self.line, self.held, self.holds = known, b"", [], True
+        self.cut = False  # the start of this line was too long to wait for its end, and is shown
         # Both ends stay open here, so the pipe never looks closed to select().
         self.pipe, self.end = os.pipe()
         os.set_blocking(self.pipe, False)
@@ -35,15 +36,17 @@ class HeldLines:
         except BlockingIOError:
             return False
         *ends, self.line = (self.line + data).split(b"\n")
-        if len(self.line) > MAX_LINE:
-            ends.append(self.line)
-            self.line = b""
         for line in ends:
             self.take(line)
+            self.cut = False
+        if len(self.line) > MAX_LINE:
+            self.cut = True
+            self.take(self.line)
+            self.line = b""
         return True
 
     def take(self, line):
-        if not self.holds or not self.known.fullmatch(line):
+        if self.cut or not self.holds or not self.known.fullmatch(line):
             qemu.say(line.decode(errors="replace"))
             return
         self.held.append(line)
@@ -58,8 +61,14 @@ class HeldLines:
 
     def finish(self, failed):
         """After the end of the program. Another process may still have the pipe, so this does not
-        wait for its end, and reads no more than a pipe holds."""
+        wait for its end, and reads no more than a pipe holds. If the terminal takes nothing, it
+        stops: these lines must not push the messages of the runner out of the queue."""
         for _ in range(100):
+            if qemu.behind():
+                qemu.finish(1)
+            if qemu.behind():
+                qemu.say("more lines of QubesDB or qrexec, which are not shown")
+                break
             if not self.read():
                 break
         if self.line:

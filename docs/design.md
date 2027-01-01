@@ -405,7 +405,8 @@ Known limits:
   then the last messages can be lost; its exit code still tells how the qube ended. Before the VM
   starts there is nothing to watch, and the runner does wait. The lines of `qrexec-daemon`
   and QubesDB take the same way, but the runner reads no more of them while over 500 messages wait. Known
-  limit: such a daemon can then wait, and commands wait too.
+  limit: such a daemon can then wait, and commands wait too. What it still has to say at the end is then lost,
+  and the runner says so.
 - **Four lines are held back** (`runner/held_lines.py`): "vchan closed", "reconnecting" and "terminating" of
   QubesDB, and "qrexec-agent has disconnected" of qrexec. Both also write them when all is well, because the
   qube ends first. They are shown if the qube ends with an error, its start fails or its private disk was
@@ -415,6 +416,7 @@ Known limits:
   sends. It can only cause the real ones, by closing its connections. Known limits: if a program of the qube
   does that while the qube runs on and later ends well, nobody sees it, and if the runner itself is killed,
   the held lines are lost.
+  If the program for commands in the qube stops for good, nothing is shown while the qube runs.
 - **The text of the qube decides little.** A refusal can turn success into an error, and nothing else
   depends on this text. The runner itself reads from the disk whether it was stopped cleanly.
 - **With `"windows": true` a qube shares memory with the host, for the pictures of its windows.**
