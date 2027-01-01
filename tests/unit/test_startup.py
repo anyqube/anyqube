@@ -16,6 +16,7 @@ from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).parents[2] / "runner"))
 import guid  # noqa: E402
+import held_lines  # noqa: E402
 import lockdown  # noqa: E402
 import qemu  # noqa: E402
 import run  # noqa: E402
@@ -145,7 +146,8 @@ class Waiting(unittest.TestCase):
     """qemu.py with a pretended QEMU, in real time."""
     dead = mock.Mock(**{"poll.return_value": 1})  # a helper that has ended
 
-    def run_fake(self, text, stops, events=(), daemons=None, limit=2, connection=None, say=None):
+    def run_fake(self, text, stops, events=(), daemons=None, limit=2, connection=None, say=None,
+                 outputs=()):
         """events: what happens after how many seconds, a signal, "ready" or a function.
         stops: None if the VM resets at the power button. say: in place of keeping the messages."""
         folder = tempfile.TemporaryDirectory()
@@ -169,7 +171,7 @@ class Waiting(unittest.TestCase):
             self.addCleanup(pair[0].close)
             with mock.patch.object(qemu.socket, "socketpair", return_value=pair):
                 _, resume, wait = qemu.start(spawn, {"memory": 64, "kernel": "", "initrd": ""},
-                                             files["root"], 3, log, files)
+                                             files["root"], 3, log, files, outputs=outputs)
             resume()
             start, signals = startup.Startup("work"), []
 
@@ -211,6 +213,34 @@ class Waiting(unittest.TestCase):
         said, result = self.run_fake("", None, daemons={"QubesDB": self.dead})
         self.assertEqual(result, "the VM crashed or restarted. It had to stop because its QubesDB "
                          "ended")
+
+    def test_a_helper_that_is_killed_while_the_vm_ends(self):
+        """The runner sees both at once. One that ends by itself then is normal."""
+        for code, wanted in (-9, "its QubesDB was killed while the VM stopped"), (1, 0):
+            daemon = mock.Mock(**{"poll.return_value": None})
+            real = qemu.Control.read
+
+            def read(control, daemon=daemon, code=code):
+                more = real(control)
+                if not more:
+                    daemon.poll.return_value = code
+                return more
+            with self.subTest(code), mock.patch.object(qemu.Control, "read", read):
+                self.assertEqual(self.run_fake("", True, [(0, "ready"), (0.5, "SIGTERM")],
+                                               {"QubesDB": daemon})[1], wanted)
+
+    def test_lines_of_the_helpers(self):
+        """They show while the VM runs. While too many messages wait, they stay in the pipe, and the
+        runner goes on."""
+        events = [(0, "ready"), (2, "SIGTERM")]
+        for behind in False, True:
+            lines = held_lines.HeldLines(held_lines.QUBESDB)
+            os.write(lines.end, b"vchan closed\nother\n")
+            with self.subTest(behind), mock.patch.object(qemu, "behind", lambda behind=behind: behind):
+                said, result = self.run_fake("", True, events, outputs=[lines])
+                self.assertEqual(("other" in said, result), (not behind, 0))
+                self.assertNotIn("vchan closed", said)
+                self.assertEqual(lines.read(), behind)
 
     def test_what_the_next_ctrl_c_does_when_it_is_ready(self):
         """Each message is right: the next Ctrl-C does what the last one said."""
@@ -313,17 +343,12 @@ class Messages(unittest.TestCase):
         self.assertEqual(len(self.show(slow.format("(1 of 2) "))), 1)
 
     def test_only_some_lines_of_fedora(self):
-        self.assertEqual(self.show("work login: ", "[  OK  ] Started x.", qemu.KNOWN + "\r",
-                                   "x [FAILED] y"), [])
-        other = qemu.KNOWN.replace(", which the host refuses", "")
-        self.assertEqual(self.show(other), [other])  # any other failure, however similar
-        unit = pathlib.Path(__file__).parents[2] / ("template/files/etc/systemd/system/"
-                                                    "qubes-sync-time.service.d/30_anyqube.conf")
-        self.assertIn(f"\nDescription={qemu.KNOWN.removeprefix('[FAILED] Failed to start ')[:-1]}\n",
-                      unit.read_text(encoding="utf-8"))
+        self.assertEqual(self.show("work login: ", "[  OK  ] Started x.", "x [FAILED] y"), [])
+        clock = "[FAILED] Failed to start Update time from ClockVM."
+        self.assertEqual(self.show(clock + "\r"), [clock])  # no failure is hidden
         self.console.started = True
         self.now += 100
-        self.assertEqual(self.show(other, "[ *** ] A start job is running for x (1s / 2s)"), [])
+        self.assertEqual(self.show(clock, "[ *** ] A start job is running for x (1s / 2s)"), [])
         self.assertEqual(self.show("ANYQUBE-INIT FAIL x"), ["x"])
 
     def test_control_characters(self):
@@ -508,6 +533,19 @@ class Terminal(unittest.TestCase):
         termios.tcflow(2, termios.TCOOFF)
         self.in_time(qemu.say, "lost")
         self.in_time(qemu.finish, 0.5)
+
+    @in_terminal
+    def test_other_programs_wait_for_the_terminal(self):
+        self.assertFalse(qemu.behind())
+        termios.tcflow(2, termios.TCOOFF)
+        qemu.stop_waiting()
+        self.assertFalse(qemu.behind())
+        for _ in range(qemu.MAX_WAITING // 2 + 2):  # the thread has one of them
+            self.in_time(qemu.say, "x")
+        self.assertTrue(qemu.behind())
+        termios.tcflow(2, termios.TCOON)
+        self.in_time(qemu.finish)
+        self.assertFalse(qemu.behind())
 
     @in_terminal
     def test_the_newest_messages_are_kept(self):

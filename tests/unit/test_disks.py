@@ -65,9 +65,10 @@ class Disks(unittest.TestCase):
             (self.folder / name).write_bytes(b"x")
         self.settings = {name: str(self.folder / name)
                          for name in ("private", "template", "modules", "kernel", "initrd")}
-        patch = mock.patch.object(disks, "MIN_FREE", 0)
-        patch.start()
-        self.addCleanup(patch.stop)
+        for name, value in ("MIN_FREE", 0), ("WAIT", 0):
+            patch = mock.patch.object(disks, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
 
     def open(self, **change):
         files = disks.open_all({**self.settings, **change})
@@ -102,6 +103,24 @@ class Disks(unittest.TestCase):
             third = self.folder / "third"
             third.write_bytes(good)
             self.open(private=str(third))
+
+    def test_waits_for_the_qemu_of_a_killed_runner(self):
+        """It can have the disk for longer than the lock on the name."""
+        code = ("import fcntl, sys, time; file = open(sys.argv[1]); fcntl.flock(file, 2)\n"
+                "print(flush=True); time.sleep(1)")
+        for wait, works in (10, True), (0.3, False):
+            with self.subTest(wait), mock.patch.object(disks, "WAIT", wait), subprocess.Popen(
+                    [sys.executable, "-c", code, self.settings["private"]],
+                    stdout=subprocess.PIPE) as old:
+                old.stdout.readline()
+                began = time.monotonic()
+                if works:
+                    for file in self.open().values():
+                        file.close()
+                else:
+                    with self.assertRaisesRegex(ValueError, "already in use"):
+                        self.open()
+                self.assertLess(time.monotonic() - began, 5)
 
     def run_fake(self, console, control, seconds=0.0, signals=None, program=FAKE):
         """What the runner says and returns for a QEMU that writes this."""

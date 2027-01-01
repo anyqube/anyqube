@@ -33,9 +33,6 @@ PROGRESS, REPAIRS, FAILED, FATAL = 300, 400, 470, 500
 SLOW_SECONDS = 10  # systemd repeats the line of a slow step twice a second
 STEP = re.compile(r"\[[ *]+\] (?:\(\d+ of \d+\) )?A start job is running for (.+)")
 PROBLEM = re.compile(r"\[(?:FAILED|DEPEND| TIME )\] .+")
-# It fails at every start, because the qube may not ask the host for the time. Only our file for
-# qubes-sync-time.service in template/files sets this description. See docs/design.md.
-KNOWN = "[FAILED] Failed to start Update time from ClockVM, which the host refuses."
 
 
 MAX_WAITING = 1000  # messages that the terminal has not taken yet
@@ -61,6 +58,11 @@ def say(text, output=2):
         with contextlib.suppress(queue.Empty):  # the thread has just taken it
             waiting.get_nowait()
     waiting.put_nowait((output, data))  # only this thread adds messages, so there is room
+
+
+def behind():
+    """Whether so many messages wait that the runner should take no more from other programs."""
+    return waiting is not None and waiting.qsize() > MAX_WAITING // 2
 
 
 def deliver(messages):
@@ -173,7 +175,7 @@ class Console:
     def fedora(self, text):
         if self.started:
             return
-        if PROBLEM.fullmatch(text) and text != KNOWN:
+        if PROBLEM.fullmatch(text):
             self.tell(text, FAILED)
         elif (step := STEP.fullmatch(text)) and time.monotonic() >= self.next:
             self.next = time.monotonic() + SLOW_SECONDS
@@ -260,12 +262,13 @@ def disk_options(files):
 
 
 def start(spawn, settings, vhost, cid, console, files=None, windows=None, card=None,
-          name="the VM"):
+          name="the VM", outputs=()):
     """Start a paused VM. The open device vhost already has the CID.
 
     spawn(arguments, fds, ...) starts a child process that inherits fds. files are the
     disks from disks.open_all, or None. windows is the memory from window_memory.create, or None.
-    card is the socket to passt, or None for a VM without a network card.
+    card is the socket to passt, or None for a VM without a network card. outputs are the
+    held_lines.HeldLines of the daemons, which are read while the VM runs.
     Returns the process, a function that lets the VM run, and one that waits for its end
     and returns 0 if the VM powered itself off, or else what happened."""
     ours, theirs = socket.socketpair()
@@ -332,8 +335,12 @@ def start(spawn, settings, vhost, cid, console, files=None, windows=None, card=N
                                 "layer": disks.TEMPORARY, "swap": disks.TEMPORARY})
         pressed, more, inputs = 0, True, [ours, *([copy.pipe] if copy else [])]
         while more:
-            ready = select.select(
-                [*inputs, *(connection.watched if connection else [])], [], [], 0.5)[0]
+            # A daemon whose lines cannot be shown waits, and the runner goes on.
+            ready = select.select([*inputs, *(connection.watched if connection else []),
+                                   *(() if behind() else outputs)], [], [], 0.5)[0]
+            for output in outputs:
+                if output in ready:
+                    output.read()
             if connection:
                 connection.look()
                 if news := connection.news():
@@ -421,6 +428,10 @@ def start(spawn, settings, vhost, cid, console, files=None, windows=None, card=N
             # success into an error, and nothing else: the VM can write what it wants.
             if copy.failed and result == 0:
                 return "the VM reported a failure"
+        # Without the VM they can end by themselves, but not by a signal.
+        killed = [name for name, daemon in (daemons or {}).items() if (daemon.poll() or 0) < 0]
+        if killed and not why and result == 0:
+            return f"its {killed[0]} was killed while the VM stopped"
         if why and desktop and not desktop.connected and signals is None:
             return f"the VM was killed because {why}"
         if why and result == 0:

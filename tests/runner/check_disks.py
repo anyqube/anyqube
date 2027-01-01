@@ -39,6 +39,10 @@ LOGS = pathlib.Path(BUILD, "runner-logs")  # of a test that failed, whole
 FIX = {"kernel": f"{BUILD}/vmlinuz", "initrd": f"{BUILD}/runner-initramfs.cpio", "memory": 256}
 
 
+# What QubesDB and qrexec write when a qube stops, also normally.
+STOPS = "vchan closed|reconnecting|terminating|qrexec-agent has disconnected"
+
+
 def check(what, ok):
     print("ok:" if ok else "FAIL:", what, flush=True)
     if not ok:
@@ -103,6 +107,8 @@ class Qube:
               f"{time.monotonic() - began:.1f} s, {self.said()[-300:]!r}",
               found and self.runner.returncode == code and text in self.said()
               and not processes(self.name))
+        if code == 0:
+            check("  and shows no line that looks like an error", not re.search(STOPS, self.said()))
         # A second start of a running qube is no case here, so the lock is that of this one.
         check("  and nothing holds its lock", wait_for(lambda: lock_free(self.name), 2))
 
@@ -453,6 +459,7 @@ def calls(ran):
 
     def refused(qube, target, reason):
         found = call(qube.name, target)
+        time.sleep(1)  # the line goes through the runner, and a second one would too
         lines = [line for line in qube.said().splitlines() if line.startswith(
             f"qrexec-policy: refused test.Host from {qube.name} to {target}: {reason}")]
         check(f"{qube.name}: a call to {target} is refused and logged: {found} {lines}",
@@ -554,9 +561,12 @@ exec REAL "$@"
                  lockdown.FIRST_USER + cid), signal.SIGKILL)
     cut_off("the VM is killed", clients)
     b.ends("the VM is killed", 1, "")
+    # The others come only if the daemons notice it before the runner stops them.
+    check("  and what was held back is shown", "\nterminating\n" in b.said())
     clients = [running("a", text) for text in ends]
     os.kill(alive("qrexec-daemon", "a")[0], signal.SIGKILL)
     a.ends("its qrexec-daemon died", 1, "stopped cleanly because its qrexec-daemon ended")
+    check("  and what QubesDB wrote is shown", "vchan closed\n" in a.said())
     check("  and the disk was stopped cleanly", not needs_recovery(first))
     cut_off("qrexec-daemon died", clients)
 
@@ -617,6 +627,7 @@ def fedora():
     began = time.monotonic()
     os.kill(processes("a")[-1], signal.SIGKILL)
     a.ends("its QubesDB daemon died", 1, "stopped cleanly because its QubesDB ended")
+    check("  and what qrexec wrote is shown", "qrexec-agent has disconnected\n" in a.said())
     check("  and the disk was stopped cleanly", not needs_recovery(first))
     check("  in under 30 seconds", time.monotonic() - began < 30)
 
