@@ -3,6 +3,7 @@
 import os
 import pathlib
 import queue
+import select
 import signal
 import subprocess
 import sys
@@ -157,8 +158,10 @@ class HeldLines(unittest.TestCase):
         lines.finish(False)
 
     def test_a_signal_while_the_runner_is_busy(self):
-        """It is not forgotten, also if it is for a program that was already looked at."""
+        """It is not forgotten, also for a program that was already looked at. An error of one
+        program does not reach the runner, which does something else, or the other programs."""
         one, two = (held_lines.HeldLines(held_lines.QUBESDB) for _ in range(2))
+        broken = mock.Mock(**{"read.side_effect": OSError, "fileno.return_value": one.pipe})
         said = []
         self.addCleanup(signal.signal, signal.SIGIO, signal.SIG_DFL)
 
@@ -168,13 +171,33 @@ class HeldLines(unittest.TestCase):
                 os.write(one.end, b"second\n")
                 time.sleep(0.1)
         with mock.patch.object(qemu, "say", say):
-            held_lines.read_at_once([one, two])
+            held_lines.read_at_once([broken, one, two])
             os.write(two.end, b"first\n")
             time.sleep(0.1)
+            self.assertEqual(said, ["first", "second"])
+            os.write(two.end, b"later\n")  # and it is not busy for ever
+            time.sleep(0.1)
+            self.assertEqual(said, ["first", "second", "later"])
             held_lines.stop_reading_at_once()
-        self.assertEqual(said, ["first", "second"])
         for lines in one, two:
             lines.finish(False)
+
+    def test_bytes_that_are_no_text(self):
+        lines = held_lines.HeldLines(held_lines.QUBESDB)
+        os.write(lines.end, b"b\xffd\n")
+        lines.finish(False)
+        self.assertEqual(self.said, ["b\ufffdd"])
+
+    def test_another_process_that_never_stops_writing(self):
+        lines = held_lines.HeldLines(held_lines.QUBESDB)
+        self.addCleanup(signal.alarm, 0)
+        with subprocess.Popen(["yes"], stdout=lines.end) as child:
+            self.addCleanup(child.kill)
+            select.select([lines], [], [], 5)
+            signal.alarm(10)  # ends the test if this never ends
+            lines.finish(False)
+            child.kill()
+        self.assertEqual(set(self.said), {"y"})
 
     def test_too_many_are_shown(self):
         lines = self.lines(held_lines.QUBESDB, "vchan closed\n" * held_lines.MAX_HELD)
@@ -241,6 +264,7 @@ class HeldLines(unittest.TestCase):
         with self.assertRaises(run.Refused):
             self.run_qube(start=refuse)
         self.assertEqual(self.said, ["early", "vchan closed"])
+        self.assertEqual(signal.getsignal(signal.SIGIO), signal.SIG_IGN)
 
     def test_at_once_while_the_programs_start(self):
         """The runner waits for a program then, and does not look at the pipe itself."""

@@ -15,6 +15,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).parents[2] / "runner"))
 import disks  # noqa: E402
 import qemu  # noqa: E402
 
+WAIT = disks.WAIT
+
 FAKE = """
 import os, sys, time
 control = int(sys.argv[1])
@@ -108,6 +110,7 @@ class Disks(unittest.TestCase):
         """It can have the disk for longer than the lock on the name."""
         code = ("import fcntl, sys, time; file = open(sys.argv[1]); fcntl.flock(file, 2)\n"
                 "print(flush=True); time.sleep(1)")
+        self.assertGreater(WAIT, 1)  # the real one; 0.4 seconds were seen on a fast computer
         for wait, works in (10, True), (0.3, False):
             with self.subTest(wait), mock.patch.object(disks, "WAIT", wait), subprocess.Popen(
                     [sys.executable, "-c", code, self.settings["private"]],
