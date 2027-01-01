@@ -256,3 +256,7 @@ repository, in CI or in a bug report.
 ## Licence
 
 GPL-2.0-or-later. See [LICENSE](LICENSE).
+
+## ✉️ Get in touch
+
+Did you stumble upon this project and have an idea, a question or a challenge to share? I would be happy to hear from you: contact-anyqube(at)14all.org
