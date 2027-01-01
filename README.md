@@ -126,8 +126,10 @@ anyqube start test-qube
 
 - `create` answers `created test-qube in` and the folder with the files of the qube.
 - `start` can ask for your password. Then it says `test-qube is running`, and after up to a minute
-  `programs of the qube can now open windows`. **Wait for that line.** Lines about `qrexec` before it, such as
-  `Permission denied` or `refused`, do no harm. This terminal stays busy as long as the qube runs.
+  `programs of the qube can now open windows`. **Wait for that line.** Another line,
+  `test-qube is ready and takes commands`, says that Fedora has started, but not yet that windows work.
+- If the start takes long, lines that begin with `test-qube |` show what the qube is doing.
+- This terminal stays busy as long as the qube runs.
 
 ### 3. Install a program in it (xeyes)
 

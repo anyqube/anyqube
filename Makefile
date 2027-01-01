@@ -7,7 +7,7 @@ PROGRAMS := $(B)/programs
 # A directory that keeps the downloaded packages for the next run. Without it, none is kept.
 PACKAGES ?=
 # The parts of test-runner-fedora. CI spreads them over its jobs.
-FEDORA_TESTS ?= terminal network qrexec xorg windows fedora anyqube xterm hangs
+FEDORA_TESTS ?= terminal network qrexec xorg windows fedora anyqube xterm hangs messages
 
 .PHONY: all test test-vm test-memory test-qubesdb test-qrexec test-template test-runner-fedora test-passt test-windows test-runner-windows runner-parts video clean
 VCHAN_SRC := $(addprefix vchan-vsock/,init.c io.c ring.c socket.c)

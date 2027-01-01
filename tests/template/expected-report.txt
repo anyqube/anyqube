@@ -3,9 +3,9 @@ ANYQUBE-STATE degraded
 ANYQUBE-TARGET multi-user.target active
 ANYQUBE-TARGET emergency.target inactive
 ANYQUBE-TARGET rescue.target inactive
+ANYQUBE-TIMER qubes-sync-time.timer inactive
 ANYQUBE-FAILED qubes-db.service
 ANYQUBE-FAILED qubes-qrexec-agent.service
-ANYQUBE-FAILED qubes-sync-time.service
 ANYQUBE-NOT-STARTED qubes-relabel-root.service
 ANYQUBE-NOT-STARTED qubes-relabel-rw.service
 ANYQUBE-NOT-STARTED qubes-sysinit.service

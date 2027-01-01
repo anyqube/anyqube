@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Starts qubes with disks. Called by run.sh: "disks", "full" and "guid" use the tiny VM, and
-"anyqube", "fedora", "hangs", "network", "qrexec", "terminal", "windows", "xorg" and "xterm" the
+"anyqube", "fedora", "hangs", "messages", "network", "qrexec", "terminal", "windows", "xorg" and "xterm" the
 template. All private disks are fake and made here."""
 import array
 import contextlib
@@ -25,6 +25,7 @@ sys.path.insert(0, "runner")
 import check_anyqube as with_anyqube  # noqa: E402
 import check_startup as with_startup  # noqa: E402
 import check_guid as with_guid  # noqa: E402
+import check_messages as with_messages  # noqa: E402
 import check_network as with_network  # noqa: E402
 import check_xterm as with_xterm  # noqa: E402
 import lockdown  # noqa: E402
@@ -36,6 +37,10 @@ DISKS = RUN / "disks"
 BUILD = "/mnt/build"
 LOGS = pathlib.Path(BUILD, "runner-logs")  # of a test that failed, whole
 FIX = {"kernel": f"{BUILD}/vmlinuz", "initrd": f"{BUILD}/runner-initramfs.cpio", "memory": 256}
+
+
+# What QubesDB and qrexec write when a qube stops, also normally.
+STOPS = "vchan closed|reconnecting|terminating|qrexec-agent has disconnected"
 
 
 def check(what, ok):
@@ -75,8 +80,10 @@ def lock_free(name):
 
 
 class Qube:
-    def __init__(self, name, console=True, path="", program="runner/run.py", **settings):
-        """path is a directory whose programs replace those of the same name."""
+    def __init__(self, name, console=True, path="", program="runner/run.py", terminal=None,
+                 **settings):
+        """path is a directory whose programs replace those of the same name. terminal is where the
+        messages go; without it said() has them."""
         self.log = RUN / f"{name}.log"
         self.log.unlink(missing_ok=True)
         (RUN / name).write_text(json.dumps({"version": 1, **FIX, **{
@@ -86,7 +93,7 @@ class Qube:
         with open(self.errors, "wb") as errors:
             self.runner = subprocess.Popen(
                 [program, *(["--console", self.log] if console else []), RUN / name],
-                stdout=subprocess.DEVNULL, stderr=errors,
+                stdout=terminal or subprocess.DEVNULL, stderr=terminal or errors,
                 env={**os.environ, "PATH": f"{path}:{os.environ['PATH']}"} if path else None)
 
     def said(self):
@@ -100,6 +107,8 @@ class Qube:
               f"{time.monotonic() - began:.1f} s, {self.said()[-300:]!r}",
               found and self.runner.returncode == code and text in self.said()
               and not processes(self.name))
+        if code == 0:
+            check("  and shows no line that looks like an error", not re.search(STOPS, self.said()))
         # A second start of a running qube is no case here, so the lock is that of this one.
         check("  and nothing holds its lock", wait_for(lambda: lock_free(self.name), 2))
 
@@ -314,15 +323,15 @@ exec REAL "$1" $(($2 > 3 ? $2 - 1 : 4)) "$3"
 """)
     qubes = []
     for name, text, options in [  # all at the same time
-            ("nodaemon", "the VM says: no settings: QubesDB did not start", {"path": nobody}),
-            ("nozone", "the VM says: the setting /qubes-timezone is missing",
+            ("nodaemon", "nodaemon | no settings: QubesDB did not start", {"path": nobody}),
+            ("nozone", "nozone | the setting /qubes-timezone is missing",
              {"path": without("/qubes-timezone")}),
-            ("noseed", "the VM says: the setting /qubes-random-seed is missing",
+            ("noseed", "noseed | the setting /qubes-random-seed is missing",
              {"path": without("/qubes-random-seed")}),
             ("nocheck", "the VM crashed or restarted", {"initrd": initrd("nocheck", no_script)}),
-            ("noxen", "the VM says: qubes-sysinit did not work",
+            ("noxen", "noxen | qubes-sysinit did not work",
              {"initrd": initrd("noxen", other_template)}),
-            ("waits", "the VM says: qubes-sysinit did not work",
+            ("waits", "waits | qubes-sysinit did not work",
              {"initrd": initrd("waits", other_wait)})]:
         disk = new_private(name, "256M")
         qubes.append((Qube(name, private=disk, **options), text, disk))
@@ -450,6 +459,7 @@ def calls(ran):
 
     def refused(qube, target, reason):
         found = call(qube.name, target)
+        time.sleep(1)  # the line goes through the runner, and a second one would too
         lines = [line for line in qube.said().splitlines() if line.startswith(
             f"qrexec-policy: refused test.Host from {qube.name} to {target}: {reason}")]
         check(f"{qube.name}: a call to {target} is refused and logged: {found} {lines}",
@@ -551,9 +561,12 @@ exec REAL "$@"
                  lockdown.FIRST_USER + cid), signal.SIGKILL)
     cut_off("the VM is killed", clients)
     b.ends("the VM is killed", 1, "")
+    # The others come only if the daemons notice it before the runner stops them.
+    check("  and what was held back is shown", "\nterminating\n" in b.said())
     clients = [running("a", text) for text in ends]
     os.kill(alive("qrexec-daemon", "a")[0], signal.SIGKILL)
     a.ends("its qrexec-daemon died", 1, "stopped cleanly because its qrexec-daemon ended")
+    check("  and what QubesDB wrote is shown", "vchan closed\n" in a.said())
     check("  and the disk was stopped cleanly", not needs_recovery(first))
     cut_off("qrexec-daemon died", clients)
 
@@ -594,7 +607,7 @@ def fedora():
         for vm in processes("-nodefaults")))
     check("both disks are in use", needs_recovery(first) and needs_recovery(second))
     check(f"the owner sees the repair: {b.said()!r}", re.search(
-        "the VM says: fsck.ext4: .*lost-file", b.said()) and "has been repaired" in b.said())
+        r"b \| fsck.ext4: .*lost-file", b.said()) and "has been repaired" in b.said())
     a.runner.send_signal(signal.SIGTERM)
     b.runner.send_signal(signal.SIGINT)
     a.ends("SIGTERM", 0, "stopping")
@@ -614,6 +627,7 @@ def fedora():
     began = time.monotonic()
     os.kill(processes("a")[-1], signal.SIGKILL)
     a.ends("its QubesDB daemon died", 1, "stopped cleanly because its QubesDB ended")
+    check("  and what qrexec wrote is shown", "qrexec-agent has disconnected\n" in a.said())
     check("  and the disk was stopped cleanly", not needs_recovery(first))
     check("  in under 30 seconds", time.monotonic() - began < 30)
 
@@ -628,7 +642,7 @@ def fedora():
         lambda: "not stopped cleanly the last time" in b.said(), 10))
     b.runner.kill()
     wait_for(lambda: not processes(), 10)
-    says = "the VM says: /rw is not on the private disk"
+    says = " | /rw is not on the private disk"
     third = new_private("c", "256M")
     for qube, what, text in [  # all three run at the same time
             (Qube("log", private=first, initrd=initrd("no-rw", no_rw)), "/rw is temporary", says),
@@ -1290,6 +1304,7 @@ temporary = set(os.listdir("/var/tmp"))
 tests = {
     "disks": tiny, "fedora": fedora, "full": full, "qrexec": qrexec,
     "hangs": lambda: with_startup.run(sys.modules[__name__]),
+    "messages": lambda: with_messages.run(sys.modules[__name__]),
     "guid": lambda: with_guid.run(sys.modules[__name__]),
     "network": lambda: with_network.run(sys.modules[__name__]),
     "anyqube": lambda: with_anyqube.run(sys.modules[__name__]),

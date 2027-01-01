@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Usage: run.sh [anyqube|disks|fedora|full|guid|hangs|network|qrexec|terminal|windows|xorg|xterm]
+# Usage: run.sh [anyqube|disks|fedora|full|guid|hangs|messages|network|qrexec|terminal|windows|xorg|xterm]
 # Builds a tiny VM with QubesDB in it and runs check.py, which starts it with the runner.
 # With an argument it runs check_disks.py instead; "disks", "full" and "guid" need the tiny VM too.
 # The runner then also starts qrexec-daemon, so these refuse to run on a Qubes computer.

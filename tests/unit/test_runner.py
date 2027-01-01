@@ -152,10 +152,11 @@ class Runner(unittest.TestCase):
                     mock.patch.object(run.shutil, "which", return_value="/x"), \
                     mock.patch.object(run.disks, "open_all", return_value={"private": None}), \
                     mock.patch.object(run.disks, "needs_recovery", side_effect=[False, broken]), \
-                    mock.patch.object(qemu, "say", said.append), \
+                    mock.patch.object(qemu, "say", lambda text, output=2: output == 2 and
+                                      said.append(text)), \
                     mock.patch.object(qemu, "start", return_value=(
                         None, mock.Mock(), lambda *_: "how it ended")), \
-                    mock.patch.object(signal, "signal"), mock.patch("builtins.print"):
+                    mock.patch.object(signal, "signal"):
                 self.assertEqual(run.run("work", {"private": "/x"}, None), "how it ended")
                 self.assertEqual(said, [f"the private disk can no longer be read: {broken}"])
 

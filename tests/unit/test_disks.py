@@ -65,9 +65,10 @@ class Disks(unittest.TestCase):
             (self.folder / name).write_bytes(b"x")
         self.settings = {name: str(self.folder / name)
                          for name in ("private", "template", "modules", "kernel", "initrd")}
-        patch = mock.patch.object(disks, "MIN_FREE", 0)
-        patch.start()
-        self.addCleanup(patch.stop)
+        for name, value in ("MIN_FREE", 0), ("WAIT", 0):
+            patch = mock.patch.object(disks, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
 
     def open(self, **change):
         files = disks.open_all({**self.settings, **change})
@@ -103,6 +104,24 @@ class Disks(unittest.TestCase):
             third.write_bytes(good)
             self.open(private=str(third))
 
+    def test_waits_for_the_qemu_of_a_killed_runner(self):
+        """It can have the disk for longer than the lock on the name."""
+        code = ("import fcntl, sys, time; file = open(sys.argv[1]); fcntl.flock(file, 2)\n"
+                "print(flush=True); time.sleep(1)")
+        for wait, works in (10, True), (0.3, False):
+            with self.subTest(wait), mock.patch.object(disks, "WAIT", wait), subprocess.Popen(
+                    [sys.executable, "-c", code, self.settings["private"]],
+                    stdout=subprocess.PIPE) as old:
+                old.stdout.readline()
+                began = time.monotonic()
+                if works:
+                    for file in self.open().values():
+                        file.close()
+                else:
+                    with self.assertRaisesRegex(ValueError, "already in use"):
+                        self.open()
+                self.assertLess(time.monotonic() - began, 5)
+
     def run_fake(self, console, control, seconds=0.0, signals=None, program=FAKE):
         """What the runner says and returns for a QEMU that writes this."""
         started = []
@@ -128,18 +147,18 @@ class Disks(unittest.TestCase):
 
     def test_text_of_the_vm(self):
         note = "ANYQUBE-INIT NOTE "
-        text = (f"{note}a\x1b[2J\x9b\r\nx {note}no\n{note}{'b' * 1000}\n" + f"{note}c\n" * 150)
+        text = (f"{note}a\x1b[2J\x9b\r\nx {note}no\n{note}{'b' * 1000}\n" + f"{note}c\n" * 450)
         said, result = self.run_fake(text, SHUTDOWN)
         self.assertEqual(result, 0)
-        self.assertEqual(said, ["the VM says: a[2J", "the VM says: " + "b" * 200,
-                                *["the VM says: c"] * 98, "the VM says more, which is not shown"])
+        self.assertEqual(said, ["the VM | a[2J", "the VM | " + "b" * 200,
+                                *["the VM | c"] * 397, "the VM | more, which is not shown"])
         self.assertEqual((self.folder / "log").read_bytes(), text.encode("latin-1"))
         self.assertIn("read-only", " ".join(self.arguments))
 
     def test_failure_text_only_makes_it_worse(self):
         fail = "\nANYQUBE-INIT FAIL first\nANYQUBE-INIT FAIL second"
         said, result = self.run_fake(fail, SHUTDOWN)
-        self.assertEqual((said, result), (["the VM says: first"], "the VM reported a failure"))
+        self.assertEqual((said, result), (["the VM | first"], "the VM reported a failure"))
 
     def test_killed_from_outside(self):
         killed = FAKE + "os.kill(os.getpid(), 9)\n"

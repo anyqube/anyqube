@@ -8,6 +8,7 @@
 #include <fcntl.h>
 #include <linux/dm-ioctl.h>
 #include <linux/fs.h>
+#include <poll.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -19,6 +20,7 @@
 #include <sys/stat.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 static void stop(void)
@@ -244,33 +246,81 @@ static void copy_files(const char *from, const char *to)
     closedir(d);
 }
 
+// Reads what fsck.ext4 -C writes: "STEP DONE ALL NAME" in each line, many per second. Shows the last
+// of them every 10 seconds. Returns 0 at the end.
+static int show_progress(int fd, int read_now)
+{
+    static char line[64], got[4096];
+    static size_t length;
+    static unsigned int step;
+    static unsigned long done, all;
+    static time_t next;
+    struct timespec now;
+    ssize_t n = read_now ? read(fd, got, sizeof(got)) : 1;
+
+    for (ssize_t i = 0; read_now && i < n; i++) {
+        if (got[i] != '\n') {
+            if (length < sizeof(line) - 1) // the name at the end may be cut
+                line[length++] = got[i];
+            continue;
+        }
+        line[length] = 0;
+        length = 0;
+        if (sscanf(line, "%u %lu %lu", &step, &done, &all) != 3 || !all)
+            step = 0;
+    }
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    if (!next)
+        next = now.tv_sec + 10;
+    if (step && now.tv_sec >= next) {
+        next = now.tv_sec + 10;
+        fprintf(stderr, "ANYQUBE-INIT PROGRESS checking the private disk: step %u of 5, %.0f %%\n",
+                step, 100.0 * done / all);
+    }
+    return n > 0;
+}
+
 // Checks and repairs the private disk with the template's own program, before the Qubes
 // scripts do so without telling the host. boot.sh shows the NOTE lines there.
 static void repair_private(const char *disk)
 {
-    static char out[65536], rest[4096];
+    static char out[65536], rest[4096], number[16];
     size_t used = 0;
-    ssize_t n;
-    int fds[2], status;
+    ssize_t n = 1;
+    int fds[2], more[2], status;
     pid_t pid;
 
-    if (mount("proc", "/proc", "proc", 0, "") || pipe(fds) || (pid = fork()) < 0)
+    if (mount("proc", "/proc", "proc", 0, "") || pipe(fds) || pipe(more) || (pid = fork()) < 0)
         die("start fsck.ext4");
     if (!pid) {
         dup2(fds[1], 1);
         dup2(fds[1], 2);
         close(fds[0]);
         close(fds[1]);
+        close(more[0]);
+        snprintf(number, sizeof(number), "%d", more[1]);
         // -f: also when the disk is marked clean. -p: only repairs that need no decision.
-        execl("/usr/sbin/fsck.ext4", "fsck.ext4", "-f", "-p", disk, (char *)NULL);
+        // -C: writes its progress to this pipe.
+        execl("/usr/sbin/fsck.ext4", "fsck.ext4", "-f", "-p", "-C", number, disk, (char *)NULL);
         _exit(127);
     }
     close(fds[1]);
-    while ((n = used < sizeof(out) - 1 ? read(fds[0], out + used, sizeof(out) - 1 - used)
-                                       : read(fds[0], rest, sizeof(rest))) > 0)
-        if (used < sizeof(out) - 1)
+    close(more[1]);
+    struct pollfd from[] = { { .fd = fds[0], .events = POLLIN }, { .fd = more[0], .events = POLLIN } };
+    while (n > 0) { // until fsck.ext4 has closed its output
+        if (poll(from, 2, 1000) < 0)
+            die("poll");
+        if (!show_progress(more[0], from[1].revents))
+            from[1].fd = -1; // poll leaves it out
+        if (!from[0].revents)
+            continue;
+        n = used < sizeof(out) - 1 ? read(fds[0], out + used, sizeof(out) - 1 - used)
+                                   : read(fds[0], rest, sizeof(rest));
+        if (n > 0 && used < sizeof(out) - 1)
             used += n;
+    }
     close(fds[0]);
+    close(more[0]);
     if (waitpid(pid, &status, 0) != pid || umount("/proc"))
         die("fsck.ext4");
     if (WIFEXITED(status) && !WEXITSTATUS(status))

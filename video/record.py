@@ -30,6 +30,8 @@ SHORT = 1.5  # seconds that are left of a waiting time
 REST = 2  # seconds to look at a result
 TYPED = 3  # seconds to look at a command and its comment before Enter
 MUCH = 15  # lines of output after which a terminal is emptied before the next step
+# What the recorder waits for in the output of anyqube
+WINDOWS, DELETE = "programs of the qube can now open windows", "Type yes to delete"
 ENVIRONMENT = {"HOME": str(HOME), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LANG": "C.UTF-8",
                "DISPLAY": DISPLAY, "XAUTHORITY": "/tmp/cookies"}
 # The ~/.bashrc of the recording. One line for each prompt, with the exit code of the command before it.
@@ -403,7 +405,7 @@ class Recorder:
         self.type(start)
         time.sleep(1)
         with self.waiting():
-            self.until("windows can open", lambda: "can now open windows" in self.said(
+            self.until("windows can open", lambda: WINDOWS in self.said(
                 "first terminal") or len(self.state("first terminal")) > count, 300)
         if len(self.state("first terminal")) > count:
             raise Failed("the qube has ended")
@@ -485,7 +487,7 @@ class Recorder:
         self.run("first terminal", show, 20)
 
         def answer():
-            self.until("it asks", lambda: "Type yes to delete" in self.said("first terminal"), 20)
+            self.until("it asks", lambda: DELETE in self.said("first terminal"), 20)
             time.sleep(REST)
             self.type("yes")
         self.run("first terminal", delete, 20, answer)

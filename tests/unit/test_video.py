@@ -114,6 +114,14 @@ class Video(unittest.TestCase):
         self.assertEqual(steps["second terminal"][0][1], "anyqube run test-qube xterm")
         self.assertRegex(steps["packages"][1][1], r"^sudo apt install make [a-z0-9 +.-]+ tmux$")
 
+    def test_anyqube_still_says_what_the_recorder_and_the_guide_wait_for(self):
+        runner = (TOP / "runner/qemu.py").read_text(encoding="utf-8")
+        self.assertIn(f'say("{record.WINDOWS}")', runner)
+        self.assertIn(f"`{record.WINDOWS}`", self.text)
+        self.assertIn('say(f"{start.name} is ready and takes commands")', runner)
+        self.assertIn("`test-qube is ready and takes commands`", self.text)
+        self.assertIn(record.DELETE, (TOP / "bin/anyqube").read_text(encoding="utf-8"))
+
     def test_a_missing_text_is_an_error(self):
         def without(pattern):
             return re.sub(pattern, "", self.text, count=1, flags=re.M)
