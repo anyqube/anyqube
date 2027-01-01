@@ -1,7 +1,5 @@
 ![Anyqube: compartments in the style of Qubes OS, on any operating system. Ubuntu is under construction, other systems are undecided.](docs/anyqube-header.svg)
 
-# Anyqube
-
 Let your qubes run anywhere.
 
 > An independent project, not affiliated with or endorsed by the Qubes OS Project.

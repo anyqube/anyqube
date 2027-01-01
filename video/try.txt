@@ -36,4 +36,4 @@ tidy up: anyqube delete test-qube
 tidy up: # to remove Anyqube too, delete its folders and its line in ~/.bashrc
 to stop: # press Ctrl-C in the first terminal
 while it waits: waiting time, shortened
-2c11b09bef36afbd476864db306f350fdce246aa46e55af24c18272fdd77077b
+e6f33b47892556e8ed4f59aec332a43f1d875dcb3d60d03305062b36df72935e
