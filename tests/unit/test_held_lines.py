@@ -156,6 +156,26 @@ class HeldLines(unittest.TestCase):
         self.assertEqual(said, ["first", "second"])
         lines.finish(False)
 
+    def test_a_signal_while_the_runner_is_busy(self):
+        """It is not forgotten, also if it is for a program that was already looked at."""
+        one, two = (held_lines.HeldLines(held_lines.QUBESDB) for _ in range(2))
+        said = []
+        self.addCleanup(signal.signal, signal.SIGIO, signal.SIG_DFL)
+
+        def say(text):
+            said.append(text)
+            if text == "first":
+                os.write(one.end, b"second\n")
+                time.sleep(0.1)
+        with mock.patch.object(qemu, "say", say):
+            held_lines.read_at_once([one, two])
+            os.write(two.end, b"first\n")
+            time.sleep(0.1)
+            held_lines.stop_reading_at_once()
+        self.assertEqual(said, ["first", "second"])
+        for lines in one, two:
+            lines.finish(False)
+
     def test_too_many_are_shown(self):
         lines = self.lines(held_lines.QUBESDB, "vchan closed\n" * held_lines.MAX_HELD)
         self.assertEqual(self.said, [])
