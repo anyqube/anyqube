@@ -9,7 +9,7 @@ PACKAGES ?=
 # The parts of test-runner-fedora. CI spreads them over its jobs.
 FEDORA_TESTS ?= terminal network qrexec xorg windows fedora anyqube xterm hangs messages
 
-.PHONY: all test test-vm test-memory test-qubesdb test-qrexec test-template test-runner-fedora test-passt test-windows test-runner-windows runner-parts clean
+.PHONY: all test test-vm test-memory test-qubesdb test-qrexec test-template test-runner-fedora test-passt test-windows test-runner-windows runner-parts video clean
 VCHAN_SRC := $(addprefix vchan-vsock/,init.c io.c ring.c socket.c)
 VCHAN_HDR := $(wildcard vchan-vsock/*.h)
 
@@ -78,6 +78,10 @@ test-runner-windows: runner-parts $(B)/window
 
 test-passt:
 	tests/passt/run.sh
+
+# Records the video of README.md anew. Not needed to use Anyqube: see DEVELOPMENT.md.
+video:
+	video/record.py
 
 $(B):
 	mkdir -p $@

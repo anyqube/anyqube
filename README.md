@@ -1,4 +1,4 @@
-# Anyqube
+![Anyqube: compartments in the style of Qubes OS, on any operating system. Ubuntu is under construction, other systems are undecided.](docs/anyqube-header.svg)
 
 Let your qubes run anywhere.
 
@@ -47,6 +47,11 @@ data or harmful software.
 This takes you from a fresh Ubuntu 26.04 to a program of Fedora in its own window. You install a small
 program in a qube, use it, and delete everything again.
 
+![The four steps below, from the packages to the deleted qube](video/try.gif)
+
+*The video shows the same four steps. Where it says "waiting time, shortened", it skips a part. It leaves out the
+password that Ubuntu may ask for.*
+
 You need:
 
 - **Ubuntu 26.04 on a computer with KVM**, which nearly every PC has. If it is switched off in the
@@ -57,10 +62,14 @@ You need:
 
 ### 1. Install
 
-Open a terminal on Ubuntu. First the packages that Anyqube needs:
+Open a terminal on Ubuntu. Lines that begin with `#` are explanations, and you need not type them. First the
+packages that Anyqube needs:
 
+<!-- video: packages -->
 ```
+# get the list of packages (Ubuntu asks for your password)
 sudo apt update
+# install dependencies (Ubuntu downloads them)
 sudo apt install make gcc git curl cpio rpm kmod e2fsprogs pkg-config libc6-dev libsystemd-dev \
     libx11-dev libx11-xcb-dev libxext-dev libxcb1-dev libxcb-shm0-dev libxcb-util-dev libpng-dev \
     libnotify-dev libconfig-dev qemu-system-x86 passt nftables tmux
@@ -71,7 +80,9 @@ next command, and no line begins with `Error`.
 
 Then download Anyqube into your home folder:
 
+<!-- video: download -->
 ```
+# download Anyqube
 git clone https://github.com/anyqube/anyqube.git
 ```
 
@@ -80,15 +91,21 @@ It says `Cloning into 'anyqube'` and ends with `done`.
 Make the command `anyqube` work in every folder and every new terminal. The first command adds one line to
 `~/.bashrc`, the second one reads it in this terminal. Both print nothing:
 
+<!-- video: PATH -->
 ```
+# make the command anyqube work in every new terminal
 echo 'export PATH="$HOME/anyqube/bin:$PATH"' >> ~/.bashrc
+# and in this terminal
 source ~/.bashrc
 ```
 
 Build it:
 
+<!-- video: build -->
 ```
+# go to the folder of Anyqube
 cd anyqube
+# build it, which downloads Fedora once
 make
 ```
 
@@ -97,22 +114,29 @@ the end the terminal waits for the next command, and the last lines name no erro
 
 ### 2. Create and start a qube
 
+<!-- video: create and start -->
 ```
+# create a qube
 anyqube create test-qube
+# start the qube (Ubuntu may ask for your password)
 anyqube start test-qube
 ```
 
 - `create` answers `created test-qube in` and the folder with the files of the qube.
 - `start` can ask for your password. Then it says `test-qube is running`, and after up to a minute
-  `programs of the qube can now open windows`. **Wait for that line.** Lines about `qrexec` before it, such as
-  `Permission denied` or `refused`, do no harm. This terminal stays busy as long as the qube runs.
+  `programs of the qube can now open windows`. **Wait for that line.** Another line,
+  `test-qube is ready and takes commands`, says that Fedora has started, but not yet that windows work.
+- If the start takes long, lines that begin with `test-qube |` show what the qube is doing.
+- This terminal stays busy as long as the qube runs.
 
 ### 3. Install a program in it (xeyes)
 
 Open a second terminal on Ubuntu:
 
+<!-- video: second terminal -->
 ```
-anyqube run test-qube xterm    # opens a terminal of Fedora in its own window
+# open a terminal of Fedora in its own window
+anyqube run test-qube xterm
 ```
 
 It can ask for your password too. Then a white window opens. Its red border and the name `[test-qube]` in
@@ -120,8 +144,12 @@ its title say that it belongs to this qube.
 
 Click into this window of Fedora and type there, not in the terminal of Ubuntu:
 
+<!-- video: window of Fedora -->
 ```
+# the red border and the name show its qube
+# install xeyes
 sudo dnf install xeyes
+# start xeyes: the eyes follow the mouse
 xeyes
 ```
 
@@ -133,15 +161,19 @@ xeyes
 
 ### 4. Tidy up
 
-Close both windows, the eyes first. Then press Ctrl-C in the first terminal. It says that the qube is
+Close both windows, the eyes first. Then **press Ctrl-C in the first terminal**. It says that the qube is
 stopping. After some seconds you can type there again.
 
 `xeyes` is gone now: programs that you install this way last until the qube stops. Files in `/home` of the
 qube stay until you delete it. In the first terminal:
 
+<!-- video: tidy up -->
 ```
+# show your qubes
 anyqube list
+# delete test-qube and its files
 anyqube delete test-qube
+# to remove Anyqube too, delete its folders and its line in ~/.bashrc
 ```
 
 - `list` shows `test-qube` and `stopped`.
@@ -224,3 +256,7 @@ repository, in CI or in a bug report.
 ## Licence
 
 GPL-2.0-or-later. See [LICENSE](LICENSE).
+
+## ✉️ Get in touch
+
+Did you stumble upon this project and have an idea, a question or a challenge to share? I would be happy to hear from you: contact-anyqube(at)14all.org

@@ -53,6 +53,40 @@ the template with your qubes: `make test-template` deletes and downloads it, and
 in that directory. `make test-runner-fedora` also keeps there what it downloads.
 `FEDORA_TESTS="windows fedora"` runs only these parts of it.
 
+## Record the video of README.md
+
+```
+make video    # about 6 minutes, and a download of 860 MB
+```
+
+It types the commands of the guide in
+[README.md](README.md) on a virtual screen and replaces
+`video/try.gif` and `video/try.txt`. Commit both. Run it when `make test` says that a text of the
+guide changed, or when the programs look different.
+
+- It needs what the guide needs, and `ffmpeg`, `xdotool`, `openbox`, `xterm`, `xvfb` and
+  `fonts-dejavu-core`. They are only for the recording.
+- `sudo` must not ask for a password, and no qube may run on this computer.
+- Two things in the video are not as on a new computer: `sudo apt install` really runs, but the packages must be
+  there already, so it installs nothing; and `git clone` shows the address on GitHub, but gets the files of
+  this checkout.
+- What `apt` changes stays in memory. It uses the sources of Ubuntu without the mirror of this computer, because
+  that can show its country.
+- It works in `build/video` and shows that as `/home/you`. It uses neither your desktop nor your qubes, and shows
+  no name of a user or computer. Times are in UTC.
+- `PACKAGES=$PWD/build/packages make video` copies downloaded packages from there, see above. This is only a trial:
+  it writes `build/video/new.gif` and keeps the video of README.md, which must show the download.
+- **Every text in the video comes from README.md:** its title and the four chapter names from the headings, the
+  comments and commands from the blocks below the marks `<!-- video: ... -->`, "press Ctrl-C" from the words in
+  bold, and the note about waiting times from the line below the video. Change them only there, and record again.
+- The marks, and which commands there are and in which order, belong to `video/record.py`. For another story,
+  change that file too. The comments need no change of the code: each command has one line with `# ` above it.
+- A command stands still for 3 seconds before Enter, a title for 1 second for every 2 words, at least 3.
+- After more than 15 lines of output the recorder empties a terminal before the next step. It types nothing for
+  that, and the qube does not notice.
+- If a step fails or you stop the recording, it stops the qube and keeps the old video. It names the step that
+  failed.
+
 ## Build what a VM needs
 
 For `./bin/anyqube`, `make` is enough, and the checkout can be in your home folder. This section and

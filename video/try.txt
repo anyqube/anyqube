@@ -1,0 +1,39 @@
+# What video/try.gif shows, and its SHA-256. "make video" writes both files.
+title: Try a Fedora program in a qube, and throw it away
+title: 1. Install
+title: 2. Create and start a qube
+title: 3. Install a program in it (xeyes)
+title: 4. Tidy up
+packages: # get the list of packages (Ubuntu asks for your password)
+packages: sudo apt update
+packages: # install dependencies (Ubuntu downloads them)
+packages: sudo apt install make gcc git curl cpio rpm kmod e2fsprogs pkg-config libc6-dev libsystemd-dev libx11-dev libx11-xcb-dev libxext-dev libxcb1-dev libxcb-shm0-dev libxcb-util-dev libpng-dev libnotify-dev libconfig-dev qemu-system-x86 passt nftables tmux
+download: # download Anyqube
+download: git clone https://github.com/anyqube/anyqube.git
+PATH: # make the command anyqube work in every new terminal
+PATH: echo 'export PATH="$HOME/anyqube/bin:$PATH"' >> ~/.bashrc
+PATH: # and in this terminal
+PATH: source ~/.bashrc
+build: # go to the folder of Anyqube
+build: cd anyqube
+build: # build it, which downloads Fedora once
+build: make
+create and start: # create a qube
+create and start: anyqube create test-qube
+create and start: # start the qube (Ubuntu may ask for your password)
+create and start: anyqube start test-qube
+second terminal: # open a terminal of Fedora in its own window
+second terminal: anyqube run test-qube xterm
+window of Fedora: # the red border and the name show its qube
+window of Fedora: # install xeyes
+window of Fedora: sudo dnf install xeyes
+window of Fedora: # start xeyes: the eyes follow the mouse
+window of Fedora: xeyes
+tidy up: # show your qubes
+tidy up: anyqube list
+tidy up: # delete test-qube and its files
+tidy up: anyqube delete test-qube
+tidy up: # to remove Anyqube too, delete its folders and its line in ~/.bashrc
+to stop: # press Ctrl-C in the first terminal
+while it waits: waiting time, shortened
+e6f33b47892556e8ed4f59aec332a43f1d875dcb3d60d03305062b36df72935e
